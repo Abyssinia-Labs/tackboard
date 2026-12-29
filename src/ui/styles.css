@@ -670,6 +670,7 @@ body:has(.give) .bar + .view { padding-bottom: 330px; }
 .corner:has(.slip.far) { left: 12px; right: 12px; bottom: 16px; width: auto; max-width: 480px; margin: 0 auto; }
 /* With nothing to send, what is under a board stays in reach. */
 body:has(.strip) .corner:has(.slip.far):not(:has(.send)) { bottom: 60px; }
+body:has(.strip) .corner:has(.slip.far .send) { bottom: 8px; }
 /* What you write comes first. */
 body:has(.pop) .slip.far { display: none; }
 /* No keys to press there. */
