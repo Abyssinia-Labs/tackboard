@@ -1,10 +1,11 @@
 /** What the Mac app shows before there is a design, and its Settings: which agents there are, and how to connect them. */
 import type { ComponentChildren } from "preact";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Known } from "../agents";
 import { type Prefs, ask, copy, inApp } from "./app";
 import { DevicesRows, useDevices } from "./devices";
 import { api, count } from "./lib";
+import { MacsCtx } from "./macs";
 import { Icon, Key, Maker } from "./parts";
 
 type Setup = { agents: Known[]; browser: boolean; address: string; designs: number; bytes: number; version: string };
@@ -37,6 +38,13 @@ function Big({ children, off, does }: { children: ComponentChildren; off?: boole
 }
 const Browser = () => <><p class="also">Also missing</p><div class="sheet"><Line icon={<Icon i="web" s={18} />} name="Google Chrome" says="Agents use it to check what they drew. Edge, Brave and Chromium work too."><Get from="https://www.google.com/chrome/" what="Google Chrome" /></Line></div></>;
 
+/** On the first-run page: a Mac on this network has Tackboard already, so its boards can come here. macOS asks once whether Tackboard may look. */
+function Others() {
+  const x = useContext(MacsCtx), near = x?.m.near, [wrong, say] = useState<string | null>(null); useEffect(() => { void ask({ near: true }); }, []); if (!near || x!.m.macs.length) return null;
+  const connect = (id: string) => { say(null); void api("near-ask", { id }).then(() => ask({ show: "devices", for: "" }), e => say(saysWrong(e))); };
+  return <>{near.list.length > 0 && <div class="sheet near-by">{near.list.slice(0, 3).map(o => <Line key={o.id} icon={<Icon i="laptop" s={26} />} name={`${o.name} has Tackboard, too`} says="If it’s yours, bring your boards and comments here"><button type="button" class="btn" aria-label={`Connect ${o.name}`} onClick={() => connect(o.id)}>Connect</button></Line>)}</div>}{wrong && <p class="fine wrong" role="alert">{wrong}</p>}</>;
+}
+
 const WISH = "Design a settings page for my app on Tackboard";
 /** Which of the three it is follows from how this Mac is now, so nothing has to be remembered. */
 export function Start() {
@@ -45,14 +53,14 @@ export function Start() {
   if (on.length) return <main class="own start"><h1>Now ask for a design</h1><p>Say it where you talk to your agent. The design shows up here by itself, while it is being drawn.</p>
     <div class="sheet"><div class="wish"><q>{WISH}</q><Copy text={WISH} label="Copy" main /></div></div>
     <div class="sheet">{[...on, ...here.filter(a => !a.connected)].map(a => <Line key={a.id} icon={<Maker of={a.id} />} name={a.name} says={a.connected ? "Connected" : "Found, but not connected"}>{!a.connected && <button type="button" class="btn" disabled={!!busy} onClick={() => void connect([a.id])}>Connect</button>}</Line>)}</div>
-    {!s.browser && <Browser />}{fault}<p class="fine">Was an agent already running? Start it again first. It only finds Tackboard when it starts.</p></main>;
+    {!s.browser && <Browser />}{fault}<p class="fine">Was an agent already running? Start it again first. It only finds Tackboard when it starts.</p><Others /></main>;
   if (!here.length) return <main class="own start"><h1>First, get an agent</h1><p>A coding agent does the drawing. Neither Claude Code nor Codex was found on this Mac.</p>
     <div class="sheet">{s.agents.map(a => <Line key={a.id} icon={<Maker of={a.id} />} name={a.name} says={FROM[a.id]}><Get from={GET[a.id]} what={a.name} /></Line>)}<Another address={s.address} /></div>
-    {!s.browser && <Browser />}<Big does={() => void look()}>Look again</Big>{fault}</main>;
+    {!s.browser && <Browser />}<Big does={() => void look()}>Look again</Big>{fault}<Others /></main>;
   return <main class="own start"><h1>Which agents draw for you?</h1><p>Tackboard shows what your coding agents design, and brings them your comments. Connect the ones you use.</p>
     <div class="sheet">{here.map(a => { const is = pick.includes(a); return <button key={a.id} type="button" class="line2" role="checkbox" aria-checked={is} disabled={!!busy} onClick={() => setOff(is ? [...off, a.id] : off.filter(x => x !== a.id))}><i class={`box${is ? "" : " no"}`}>{is && <Icon i="check" s={15} />}</i><Maker of={a.id} /><div><b>{a.name}</b><span>Found on this Mac</span></div></button>; })}<Another address={s.address} gap /></div>
     {!s.browser && <Browser />}<Big off={!pick.length || !!busy} does={() => void connect(pick.map(a => a.id))}>{busy ? "Connecting…" : pick.length > 1 ? "Connect both" : pick[0] ? `Connect ${pick[0].name}` : "Pick an agent"}</Big>{fault}
-    <p class="fine">This adds Tackboard to {pick.length > 1 ? "their" : "its"} settings and leaves the rest as it is. You can disconnect {pick.length > 1 ? "them" : "it"} later.</p></main>;
+    <p class="fine">This adds Tackboard to {pick.length > 1 ? "their" : "its"} settings and leaves the rest as it is. You can disconnect {pick.length > 1 ? "them" : "it"} later.</p><Others /></main>;
 }
 
 /** A window that can't be resized is as tall as what is in it. */

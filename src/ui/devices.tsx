@@ -64,28 +64,52 @@ function Type({ act, shut, wrong, calm }: { act: (code: string) => Promise<unkno
     <div class="end"><p class={wrong ? "fine wrong" : "fine"} role="status">{busy ? "Looking for your other Mac" : wrong}</p><button type="button" class="btn" onClick={shut}>Cancel</button><button class="btn main" disabled={!ready}>{busy ? "Connecting…" : "Connect"}</button></div></form></Card>;
 }
 
+/** Macs on the same network. */
+function Nearby({ m, ask: pick, code, shut }: { m: Macs; ask: (id: string) => void; code: () => void; shut: () => void }) {
+  const { list, blocked } = m.near;
+  return <Card title="Which one is your other Mac?" beneath={<><p class="fine">{keeps(m.macs.length)}</p><button type="button" class="btn" onClick={shut}>Cancel</button></>}><div class="found">
+    {list.map((x, i) => <Line key={x.id} icon={<Icon i="laptop" s={26} />} name={x.name} says="On the same network, with Tackboard open"><button type="button" class={`btn${i ? "" : " main"}`} aria-label={`Connect ${x.name}`} onClick={() => pick(x.id)}>Connect</button></Line>)}
+    {!list.length && (blocked ? <Line icon={<Icon i="laptop" s={26} />} name="Tackboard may not look for it" says="Allow it in System Settings, under Local Network."><button type="button" class="btn" onClick={() => void ask({ show: "network" })}>Open Settings</button></Line> : <Line icon={<Icon i="laptop" s={26} />} name="Looking for it" says="Tackboard has to be open there, with Connect a Mac chosen once." />)}
+    <Line icon={<Icon i="plus" s={26} />} name="It isn’t in the list" says="Open Tackboard on it. If it is somewhere else, use a code."><button type="button" class="btn" onClick={code}>Use a code</button></Line></div></Card>;
+}
+/** The same number on both screens. This Mac asked, or it was asked. */
+function Compare({ s, act, code, again, wrong }: { s: NonNullable<Macs["near"]["step"]>; act: (what: string) => void; code: () => void; again: () => void; wrong: string | null }) {
+  const slow = useSlow(!!s.number), [a, b] = s.number?.split(" ") ?? [], number = <div class="num" role="img" aria-label={s.number ? `The number: ${s.number}` : "The number isn’t here yet"}><span>{a}</span><span>{b}</span></div>, own = s.side === "host";
+  if (s.wrong) return <Card title={`${s.name} isn’t connected`} says={s.wrong}><div class="end"><span class="grow" /><button type="button" class="btn" onClick={code}>Use a code</button><button type="button" class="btn main" onClick={again}>Try again</button></div></Card>;
+  const end = (says: string, off: string, no: string, go: boolean) => <div class="end"><p class={wrong ? "fine wrong" : "fine"} role="status">{wrong ?? says}</p>{!s.me && <button type="button" class="btn" onClick={() => act(no)}>{off}</button>}{go && !s.me && <button type="button" class="btn main" onClick={() => act("near-yes")}>Connect</button>}</div>;
+  if (!own) return <Card title={`Connect to ${s.name}?`} says={`Your boards, comments and agents’ work will be on both Macs. ${s.name} has to show this number.`}>{number}{end(s.me ? `Now choose Connect on ${s.name}` : "", "It’s a different number", "near-no", !!s.number)}</Card>;
+  if (s.they) return <Card title={`${s.name} agreed`} says={`Does it show ${s.number}?`}>{number}{end(s.me ? "Connecting…" : "", "It’s a different number", "near-no", true)}</Card>;
+  return <Card title={`Now look at your ${s.name}`} says="It shows this number, too. If it is the same, choose Connect there.">{number}{end(slow && !s.number ? `${s.name} doesn’t answer yet. Is Tackboard open there?` : `Waiting for ${s.name}`, "Cancel", "near-over", false)}</Card>;
+}
+
 const Choose = ({ kind, begin }: { kind: Kind; begin: (k: Kind) => void }) => (kind === "phone" ? <Line icon={<Icon i="phone" s={26} />} name="Open your designs on your phone" says="From anywhere, while a Mac of yours is awake"><button type="button" class="btn" onClick={() => begin("phone")}>Connect a phone</button></Line> : <Line icon={<Icon i="laptop" s={26} />} name="Use Tackboard on another Mac" says="The same boards, for you and your agents"><button type="button" class="btn" onClick={() => begin("mac")}>Connect a Mac</button></Line>);
 const TOLD = { sending: "Sending your designs", getting: "Getting its designs" };
 function MacLine({ x, out }: { x: Mac; out: () => void }) {
   const now = x.sending ? "sending" : x.getting && x.here ? "getting" : null, n = now && x[now]!;
   return <Line icon={<Icon i="laptop" s={26} />} name={x.name} says={stands(x)} more={now && n && <><div class="prog" role="progressbar" aria-label={TOLD[now]} aria-valuemin={0} aria-valuemax={n.of} aria-valuenow={n.done}><i style={{ width: `${Math.max(4, Math.round((n.done / n.of) * 100))}%` }} /></div><span>{TOLD[now]}, {n.done} of {n.of}. Go on working.</span></>}><button type="button" class="btn" aria-label={`Disconnect ${x.name}`} onClick={out}>Disconnect</button></Line>;
 }
-type View = "list" | "scan" | "show" | "type";
+type View = "list" | "scan" | "near" | "show" | "type";
 export function DevicesPage() {
-  const { p, m, wrong, say, act } = useDevices(), [view, set] = useState<View>("list"), [making, make] = useState(false), [more, open] = useState(false), began = useRef(false), had = useRef<number | null>(null), now = useRef({ p, m, view }); now.current = { p, m, view };
-  const begin = (k: Kind) => { say(null); had.current = k === "phone" ? now.current.p!.phones.length : null; set(k === "phone" ? "scan" : "show"); make(true); void act(k === "phone" ? "phone-code" : "mac-code").then(() => make(false)); };
-  /** Back to what is connected. A code nobody used is no good any more. */
-  const stop = () => { const { p, m } = now.current; set("list"); open(false); say(null); if (p?.code) void act("phone-code-over"); if (m?.code) void act("mac-over"); if (m?.joined || m?.left) void act("mac-seen"); };
+  const { p, m, wrong, say, act } = useDevices(), [view, set] = useState<View>("list"), [making, make] = useState(false), [more, open] = useState(false), began = useRef(false), had = useRef<number | null>(null), now = useRef({ p, m, view }), asked = useRef<{ over: string; made: Promise<unknown> } | null>(null); now.current = { p, m, view };
+  /** In the app, Macs on the same network come first. A browser can't look for them. */
+  const begin = (k: Kind) => { if (k === "mac" && inApp) { say(null); set("near"); void ask({ near: true }); } else code(k); };
+  const code = (k: Kind) => { say(null); had.current = k === "phone" ? now.current.p!.phones.length : null; set(k === "phone" ? "scan" : "show"); make(true); const made = act(k === "phone" ? "phone-code" : "mac-code").then(() => make(false)); asked.current = { over: k === "phone" ? "phone-code-over" : "mac-over", made }; };
+  /** The code is no good any more, also when it was still being made. */
+  const drop = () => { const a = asked.current; asked.current = null; if (a) void a.made.then(() => act(a.over)); };
+  /** Back to what is connected. */
+  const stop = () => { const { m } = now.current; set("list"); open(false); say(null); drop(); if (m?.near.step) void act(m.near.step.side === "guest" && m.near.step.number ? "near-no" : "near-over"); if (m?.joined || m?.left) void act("mac-seen"); };
   // Settings says what to connect. The window is put away and not closed, so it can come back to another one.
   useEffect(() => { if (!p || !m || began.current) return; began.current = true; const k = new URLSearchParams(location.search).get("for"); if (k === "phone" || k === "mac") begin(k); }, [p, m]);
-  useEffect(() => { const shown = (e: Event) => { const k = (e as CustomEvent<Kind | "" | undefined>).detail; if (now.current.p && k && now.current.view === "list") begin(k); }; addEventListener("shown", shown); addEventListener("shut", stop); return () => { removeEventListener("shown", shown); removeEventListener("shut", stop); }; }, []);
+  useEffect(() => { const shown = (e: Event) => { const k = (e as CustomEvent<Kind | "" | undefined>).detail; if (now.current.p && k && now.current.view === "list" && !now.current.m?.near.step) begin(k); }; addEventListener("shown", shown); addEventListener("shut", stop); return () => { removeEventListener("shown", shown); removeEventListener("shut", stop); }; }, []);
   // One more than before: the code was used.
   useEffect(() => { if (p && view === "scan" && !p.code && had.current !== null && p.phones.length > had.current) { had.current = null; set("list"); open(false); } }, [p]);
-  useEffect(() => { if (m?.joined && (view === "show" || view === "type")) { set("list"); open(false); void act("mac-seen"); } }, [m]);
-  useTall([!!p && !!m, view]); if (!p || !m) return wrong ? <main class="own set"><p class="fine wrong" role="alert">{wrong}</p></main> : null;
+  useEffect(() => { if (m?.joined && !m.near.step) { if (view !== "scan") set("list"); open(false); void act("mac-seen"); } }, [m]);
+  useTall([!!p && !!m, view, !!m?.near.step]); if (!p || !m) return wrong ? <main class="own set"><p class="fine wrong" role="alert">{wrong}</p></main> : null;
   const none = !p.phones.length && !m.macs.length, shut = () => { stop(); if (none) { if (inApp) void ask({ close: true }); else history.back(); } };
+  const step = m.near.step; if (step) return <Compare s={step} act={what => void act(what)} code={() => { void act("near-over"); code("mac"); }} again={() => { void act("near-over"); begin("mac"); }} wrong={wrong} />;
+  if (view === "near") return <><Nearby m={m} ask={id => void act("near-ask", { id })} code={() => code("mac")} shut={shut} /><Wrong text={wrong} /></>;
   if (view === "scan") return <><Scan p={p} making={making} again={() => begin("phone")} shut={shut} /><Wrong text={wrong} /></>;
-  if (view === "show") return <><Show m={m} making={making} again={() => begin("mac")} type={() => { if (m.code) void act("mac-over"); set("type"); }} shut={shut} /><Wrong text={wrong} /></>;
+  if (view === "show") return <><Show m={m} making={making} again={() => begin("mac")} type={() => { drop(); set("type"); }} shut={shut} /><Wrong text={wrong} /></>;
   if (view === "type") return <Type act={code => act("mac-type", { code })} shut={shut} wrong={wrong} calm={() => say(null)} />;
   const room = { phone: p.phones.length < p.most, mac: m.macs.length < m.most }, lost = m.macs.length ? m.state === "lost" : p.state === "lost", old = p.state === "old" || m.state === "old";
   return <main class="own set"><div class="wintitle">Your other devices</div><div class="sheet">

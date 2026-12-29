@@ -4,9 +4,9 @@
 # sh mac/build.sh --practice <folder> makes one to try things with. It has a name, designs, a port and agents' settings of its own, all in that folder.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd); root=$(dirname "$here"); sign=${TACKBOARD_SIGN:--}
-name=Tackboard id=dev.abyssinia.Tackboard.mac agent=dev.abyssinia.tackboard scheme=tackboard out="$root/out" env=""
+name=Tackboard id=dev.abyssinia.Tackboard.mac agent=dev.abyssinia.tackboard scheme=tackboard near=_tackboard._tcp out="$root/out" env=""
 if [ "${1:-}" = --practice ]; then
-  mkdir -p "$2"; out=$(cd "$2" && pwd); name="Tackboard Practice" id=dev.abyssinia.Tackboard.practice agent=dev.abyssinia.tackboard.practice scheme=tackboard-practice
+  mkdir -p "$2"; out=$(cd "$2" && pwd); name="Tackboard Practice" id=dev.abyssinia.Tackboard.practice agent=dev.abyssinia.tackboard.practice scheme=tackboard-practice near=_tackboard-try._tcp
   port=${TACKBOARD_PORT:?"Set TACKBOARD_PORT to a free port for the practice copy."}; mkdir -p "$out/designs" "$out/claude" "$out/codex"
   env="<key>TACKBOARD_HOME</key><string>$out/designs</string><key>TACKBOARD_PORT</key><string>$port</string><key>CLAUDE_CONFIG_DIR</key><string>$out/claude</string><key>CODEX_HOME</key><string>$out/codex</string>"
 elif [ -n "${1:-}" ]; then mkdir -p "$1"; out=$(cd "$1" && pwd); fi
@@ -41,6 +41,7 @@ cat > "$app/Contents/Info.plist" <<P
   <key>NSHumanReadableCopyright</key><string>© 2026 Abyssinia Labs LLC. MIT licence.</string><key>LSMinimumSystemVersion</key><string>15.0</string><key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string><key>NSHighResolutionCapable</key><true/>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
   <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>$id</string><key>CFBundleURLSchemes</key><array><string>$scheme</string></array></dict></array><key>TackboardScheme</key><string>$scheme</string>
+  <key>NSLocalNetworkUsageDescription</key><string>So your Macs with Tackboard find each other. A code works without it.</string><key>NSBonjourServices</key><array><string>$near</string></array><key>TackboardNear</key><string>$near</string>
   <key>TackboardBuild</key><string>$(cat "$work/build")</string><key>TackboardAgent</key><string>$agent</string><key>TackboardEnvironment</key><dict>$env</dict>$feed
 </dict></plist>
 P

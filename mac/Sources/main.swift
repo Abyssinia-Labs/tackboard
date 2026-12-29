@@ -6,12 +6,13 @@ import AppKit
   private lazy var page = Page(path: "/", title: "Tackboard", size: NSSize(width: 1280, height: 800), least: NSSize(width: 480, height: 420), name: "Main") { [unowned self] in await answer($0) }
   private lazy var prefs = Page(path: "/-/settings", title: "Settings", size: NSSize(width: 640, height: updates?.on == nil ? 875 : 939), least: nil, name: "Settings") { [unowned self] in await answer($0) }
   private lazy var devices = Page(path: "/-/devices", title: "Your other devices", size: NSSize(width: 640, height: 480), least: nil, name: "Devices") { [unowned self] in await answer($0) }
+  private lazy var near = Near(service) { [unowned self] in connect("") }
   private var ready = false, updates: Updates?
 
   func applicationDidFinishLaunching(_ n: Notification) { updates = Updates(); NSApp.mainMenu = menu(); page.bring(); Task { await begin() } }
   private func begin() async {
     do {
-      try await service.start(); ready = true; page.open(service.at); watch.start(); await watch.refresh()
+      try await service.start(); ready = true; page.open(service.at); watch.changed = { [weak self] in self?.near.check() }; watch.start(); if near.on { near.start() }; await watch.refresh()
       try? Bundle.main.bundlePath.write(to: Place.home.appending(path: "app"), atomically: true, encoding: .utf8)
     } catch { page.say("Tackboard didn’t start", error.localizedDescription, "Try again") { [weak self] in Task { await self?.begin() } } }
   }
@@ -33,17 +34,21 @@ import AppKit
   }
   private func show(_ path: String) { page.go(path); page.bring() }
 
+  /// The window for other devices. `what` is what to connect there, and nothing when it is only shown.
+  private func connect(_ what: String) {
+    if devices.web.url == nil { devices.open(service.at, what.isEmpty ? "" : "?for=\(what)") } else { devices.run("dispatchEvent(new CustomEvent('shown', { detail: '\(what)' }))") }; devices.bring()
+  }
   private func answer(_ ask: [String: Any]) async -> Any? {
     switch ask["show"] as? String {
     case "folder": NSWorkspace.shared.activateFileViewerSelecting([Place.home])
     case "login": service.openLoginItems()
-    case "devices":
-      let what = ["phone", "mac"].first { $0 == ask["for"] as? String } ?? ""
-      if devices.web.url == nil { devices.open(service.at, what.isEmpty ? "" : "?for=\(what)") } else { devices.run("dispatchEvent(new CustomEvent('shown', { detail: '\(what)' }))") }; devices.bring()
+    case "devices": connect(["phone", "mac"].first { $0 == ask["for"] as? String } ?? "")
+    case "network": NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!)
     case "update": updates?.check()
     case "notifications": NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")")!)
     default: break
     }
+    if ask["near"] != nil { near.start() }
     if ask["connected"] != nil { Task { await watch.allow() } }
     guard let p = ask["prefs"] as? [String: Any] else { return nil }
     if let on = p["stay"] as? Bool { try? await service.set(stay: on) }

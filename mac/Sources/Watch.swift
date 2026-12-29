@@ -7,6 +7,8 @@ import UserNotifications
   private var soon: Task<Void, Never>?, listening: Task<Void, Never>?
   private let center = UNUserNotificationCenter.current(), keep = UserDefaults.standard
   private(set) var muted = false
+  /// Something is different in Tackboard.
+  var changed: () -> Void = {}
   var on: Bool { get { keep.object(forKey: "notify") as? Bool ?? true } set { keep.set(newValue, forKey: "notify"); check() } }
 
   init(_ service: Service, looking: @escaping () -> Bool, show: @escaping (String) -> Void, gone: @escaping () async -> Void) {
@@ -17,7 +19,7 @@ import UserNotifications
     listening = Task {
       var last = Date.now
       while !Task.isCancelled {
-        check(); do { let lines = try await service.changes(); defer { last = .now }; for try await l in lines where l.hasPrefix("data:") { check() } } catch {}
+        check(); do { let lines = try await service.changes(); defer { last = .now }; for try await l in lines where l.hasPrefix("data:") { check(); changed() } } catch {}
         try? await Task.sleep(for: .seconds(1))
         // An update takes a few seconds, and then it is back. After more than that, nobody is going to start it but this app.
         if Date.now.timeIntervalSince(last) > 15 { await gone(); last = .now }

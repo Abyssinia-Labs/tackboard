@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 import { browser, hasChrome } from "./browser";
-import { type Home, Homes } from "./pair";
+import { Air, type Home, Homes } from "./pair";
 import { until } from "./relay";
 
 setDefaultTimeout(25_000);
@@ -11,12 +11,12 @@ const APP = `window.asked=[];window.webkit={messageHandlers:{tackboard:{postMess
 beforeAll(async () => { if (!hasChrome) return; [h, b, c] = await Promise.all([Homes.up("Studio Mac", "MacBook Air"), browser(), browser()]); [a, z] = h.all as [Home, Home]; await a.draw(); await Promise.all([b, c].map(x => x.cdp("Page.addScriptToEvaluateOnNewDocument", { source: APP }))); }, 40_000);
 afterAll(async () => { await Promise.all([h?.end(), b?.end(), c?.end()]); });
 const says = (b: B, t: string) => b.until(`document.body.innerText.includes(${JSON.stringify(t)})`), has = (b: B, t: string) => b.js(`document.body.innerText.includes(${JSON.stringify(t)})`), press = async (b: B, name: string) => { await b.until(`!!(window.it=[...document.querySelectorAll("button")].find(e=>e.innerText.trim()===${JSON.stringify(name)}&&!e.disabled))`); await b.js("it.click()"); };
-const open = async (b: B, m: Home, p: string, tall = 480) => { await b.size(640, tall); await b.go(`${m.s.at}/-/${p}`); }, tiles = (b: B) => b.js(`[...document.querySelectorAll(".fours b")].map(e=>e.innerText.trim()).join(" ")`);
+const open = async (b: B, m: Home, p: string, tall = 480) => { await b.size(640, tall); await b.go(`${m.s.at}/-/${p}`); }, typing = (b: B) => b.until(`document.activeElement?.ariaLabel==="The code from your other Mac"`), tiles = (b: B) => b.js(`[...document.querySelectorAll(".fours b")].map(e=>e.innerText.trim()).join(" ")`);
 
 test.skipIf(!hasChrome)("one Mac shows a code, the other takes it, and both say who is connected", async () => {
   await open(b, a, "settings", 920); await says(b, "Use Tackboard on another Mac"); await says(b, "Only on this Mac. 1 design"); await shot(b, "settings"); await press(b, "Connect a Mac"); expect(await b.js(`asked.filter(m=>m.show).map(m=>[m.show,m.for])`)).toEqual([["devices", "mac"]]);
-  await open(b, a, "devices?for=mac", 424); await says(b, "Type this on your other Mac"); await b.until(`/^\\w{4}( \\w{4}){3}$/.test([...document.querySelectorAll(".fours b")].map(e=>e.innerText.trim()).join(" "))`); await shot(b, "code"); const code = await tiles(b); expect((await a.macs()).code.text).toBe(code);
-  await open(c, z, "devices?for=mac", 424); await press(c, "Type a code"); await says(c, "Type the code from your other Mac"); expect(await c.js(`document.activeElement.ariaLabel`)).toBe("The code from your other Mac"); await until(async () => !(await z.macs()).code);
+  await open(b, a, "devices?for=mac", 424); await press(b, "Use a code"); await says(b, "Type this on your other Mac"); await b.until(`/^\\w{4}( \\w{4}){3}$/.test([...document.querySelectorAll(".fours b")].map(e=>e.innerText.trim()).join(" "))`); await shot(b, "code"); const code = await tiles(b); expect((await a.macs()).code.text).toBe(code);
+  await open(c, z, "devices?for=mac", 424); await press(c, "Use a code"); await press(c, "Type a code"); await says(c, "Type the code from your other Mac"); await typing(c); await until(async () => !(await z.macs()).code);
   // Typed, in small letters, and one letter too many.
   await c.type(code.slice(0, 11).toLowerCase().replace(" ", "-")); expect(await tiles(c)).toBe(`${code.slice(0, 11)} `); expect(await c.js(`[...document.querySelectorAll(".fours b")].findIndex(e=>e.classList.contains("at"))`)).toBe(2); await c.size(640, 386); await shot(c, "type"); expect(await c.js(`[...document.querySelectorAll("button")].find(e=>e.innerText==="Connect").disabled`)).toBe(true);
   await c.type(`${code.slice(11)}9`); expect(await tiles(c)).toBe(code); await c.key("Enter");
@@ -34,5 +34,27 @@ test.skipIf(!hasChrome)("a Mac that is away says when it was here, and one that 
   await b.js(`dispatchEvent(new Event("shut"))`); await b.until(`!document.body.innerText.includes("isn’t connected any more")`); expect([...b.errs, ...c.errs]).toEqual([]);
 }, 40_000);
 test.skipIf(!hasChrome)("a wrong code says so, and what was typed can be put right", async () => {
-  await open(c, z, "devices?for=mac", 386); await press(c, "Type a code"); await c.type("AAAABBBBCCCCDDDD"); await press(c, "Connect"); await says(c, "No Mac shows this code. Look again, or show a new one there."); expect(await tiles(c)).toBe("AAAA BBBB CCCC DDDD"); await shot(c, "type-wrong"); await press(c, "Cancel"); await c.until(`asked.some(m=>m.close)`); expect(await has(c, "No Mac shows")).toBe(false);
+  await open(c, z, "devices?for=mac", 386); await press(c, "Use a code"); await press(c, "Type a code"); await typing(c); await c.type("AAAABBBBCCCCDDDD"); await press(c, "Connect"); await says(c, "No Mac shows this code. Look again, or show a new one there."); expect(await tiles(c)).toBe("AAAA BBBB CCCC DDDD"); await shot(c, "type-wrong"); await press(c, "Cancel"); await c.until(`asked.some(m=>m.close)`); expect(await has(c, "No Mac shows")).toBe(false);
 }, 30_000);
+/** These two come after the ones above, when both Macs are on their own again. */
+test.skipIf(!hasChrome)("Macs on the same network show the same number, and both have to agree", async () => {
+  await open(b, a, "devices?for=mac", 342); await says(b, "Looking for it"); await b.until(`asked.some(m=>m.near)`);
+  const air = new Air([a, z]);
+  try {
+    await says(b, "On the same network, with Tackboard open"); await says(b, "MacBook Air"); await shot(b, "nearby"); await open(c, z, "devices", 410);
+    await press(b, "Connect"); await says(b, "Now look at your MacBook Air"); await says(c, "Connect to Studio Mac?"); const num = (x: B) => x.js(`document.querySelector(".num")?.innerText.replace(/\\s+/g," ").trim()??""`), ready = (x: B) => x.until(`/^\\d{3}\\s+\\d{3}$/.test(document.querySelector(".num")?.innerText.trim()??"")`);
+    await Promise.all([ready(b), ready(c)]); expect(await num(b)).toBe(await num(c)); expect(await b.js(`[...document.querySelectorAll("button")].some(e=>e.innerText.trim()==="Connect")`)).toBe(false); await b.size(640, 386); await shot(b, "compare"); await shot(c, "confirm");
+    // A different number: nothing is connected, and it says so on the other Mac.
+    await press(c, "It’s a different number"); await says(b, "MacBook Air isn’t connected"); await shot(b, "different"); await press(b, "Try again"); await says(b, "Which one is your other Mac?"); await press(b, "Connect"); await Promise.all([ready(b), ready(c)]);
+    await press(c, "Connect"); await says(c, "Now choose Connect on Studio Mac"); await says(b, "MacBook Air agreed"); await says(b, `Does it show ${await num(b)}?`); await shot(b, "agreed"); expect((await z.macs()).macs).toEqual([]);
+    await press(b, "Connect"); await says(b, "Connected just now. Not yours? Disconnect it."); await says(c, "Connected just now. Not yours? Disconnect it."); await h.level(); expect([...b.errs, ...c.errs]).toEqual([]);
+  } finally { await air.end(); }
+}, 40_000);
+test.skipIf(!hasChrome)("the first-run page offers a Mac that has Tackboard already, and macOS saying no is explained", async () => {
+  const g = await Homes.up("Studio Mac", "MacBook Air"), air = new Air(g.all);
+  try {
+    const n = g.all[1]!; await c.size(1040, 720); await c.go(`${n.s.at}/`); await says(c, "Studio Mac has Tackboard, too"); await says(c, "If it’s yours, bring your boards and comments here"); await c.until(`asked.some(m=>m.near)`); await Bun.sleep(400); await shot(c, "start");
+    await c.js(`document.querySelector(".near-by button").click()`); await c.until(`asked.some(m=>m.show==="devices")`); await until(async () => (await n.macs()).near.step?.number, 8000); await n.post("near-over");
+    await air.end(); await n.post("near", { seen: [], blocked: true }); await open(c, n, "devices?for=mac", 342); await n.post("near", { seen: [], blocked: true }); await says(c, "Tackboard may not look for it"); await shot(c, "blocked"); await press(c, "Open Settings"); expect(await c.js(`asked.some(m=>m.show==="network")`)).toBe(true); expect(c.errs).toEqual([]);
+  } finally { await air.end(); await g.end(); }
+}, 40_000);

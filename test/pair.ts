@@ -25,3 +25,10 @@ export class Homes {
   level = async (...hs: Home[]) => { let vs: any[] = []; await until(async () => { vs = await Promise.all((hs.length ? hs : this.all).map(h => h.macs())); return vs.every(v => v.macs.length && v.macs.every((m: any) => m.here && m.level && !m.behind)); }, 8000).catch(e => { throw new Error(`Not level: ${JSON.stringify(vs.map(v => v.macs))}`, { cause: e }); }); };
   async end() { await Promise.all(this.all.map(h => h.s.end())); await this.r.stop(); }
 }
+
+type Said = { id: string; name: string; to: string | null; asked: boolean };
+/** The local network, as the Mac app sees it. Whoever is in `all` sees the others, and what `more` announces. */
+export class Air { said = new Map<Home, Said>(); more: Omit<Said, "asked">[] = []; private on = true; private done: Promise<void>;
+  constructor(private all: Home[]) { this.done = (async () => { while (this.on) { for (const h of this.all) { const seen = [...this.said].filter(([o]) => o !== h).map(([, s]) => s); this.said.set(h, await h.post("near", { seen: [...seen, ...this.more] }).catch(() => this.said.get(h)!)); } await Bun.sleep(20); } })(); }
+  end = async () => { this.on = false; await this.done; };
+}

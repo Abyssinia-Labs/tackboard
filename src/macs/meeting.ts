@@ -22,7 +22,7 @@ export class Meeting implements Ear {
   welcome(_: Caller, __: Welcome) { if (this.side === "host") void hashOf(this.place.guest.token).then(hash => this.line.say({ t: "members", all: [{ id: this.place.guest.id, hash, ms: this.ms }] })); }
   came(_: Caller, l: Here) { this.to = l.line; this.answered = this.confirm = null; if (this.side === "guest") { this.greet(); } }
   private greet() { const { to } = this; if (this.hail) clearTimeout(this.hail); this.hail = setTimeout(() => { if (!this.talk && this.to === to && !this.over) this.greet(); }, 4000); void call(this.ends(), this.place.psk).then(c => { if (this.to !== to || this.talk || !to) return; this.answered = c.answered; this.line.send(to, c.hello); }); }
-  went(_: Caller, l: Here) { if (l.line !== this.to) return; this.to = null; const t = this.talk; this.talk = null; t?.end(); }
+  went(_: Caller, l: Here) { if (l.line !== this.to) return; this.to = null; const t = this.talk; this.talk = null; t?.end(); if (t && !this.over) this.on.lost("gone"); }
   live(_: Caller, line: string, b: Bytes) { if (line === this.to) this.turn = this.turn.then(() => this.hear(line, b)).catch(() => {}); }
   private async hear(line: string, b: Bytes) {
     if (this.over || line !== this.to) return; if (this.talk) return void this.talk.pipe.hear(b);

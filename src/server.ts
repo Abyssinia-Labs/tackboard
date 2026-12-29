@@ -99,6 +99,12 @@ export async function serve() {
     "mac-type": async b => { await macs.type(String(b.code ?? "")); return macs.view(); },
     "mac-over": async () => { macs.cancel(); return macs.view(); },
     "mac-out": async b => { await macs.disconnect(String(b.id)); return macs.view(); },
+    /** From the Mac app: what it sees on the network. */
+    "near": async b => macs.near.heard(b),
+    "near-ask": async b => { macs.near.ask(String(b.id)); return macs.view(); },
+    "near-yes": async () => { await macs.near.yes(); return macs.view(); },
+    "near-no": async () => { macs.near.no(); return macs.view(); },
+    "near-over": async () => { macs.near.over(); return macs.view(); },
     "mac-same": async b => { await macs.early.answer(Number(b.id), !!b.same); return macs.view(); },
     "mac-without": async b => { await macs.without([String(b.design)]); return macs.view(); },
     "only-here": b => store.tx(() => { const project = store.get<Project>("select * from project where slug=?", String(b.ref)); if (!project) throw new UserError("There is no such project."); if (!shared.on) throw new UserError("There is no other Mac."); shared.apart(project.id, !!b.on); }),
