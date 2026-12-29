@@ -158,7 +158,9 @@ Agents often write to you on a phone, and a link to `tackboard.localhost` opens 
 
 From then on, agents give you a link for the phone beside the one for the Mac. On the phone you can open designs, use boards, comment, reply and send your review. Keeping, choosing, building, renaming, archiving and exporting stay on the Mac, and so do its settings. The Mac refuses everything that isn't in [`src/phones/list.ts`](src/phones/list.ts), whatever the page asks for.
 
-- **Links inside another app.** Many apps open links in a browser of their own, which has never seen Tackboard. It asks "Is it you?" once, and the passkey does the rest. Some of those browsers can't use passkeys. The page then offers to open the link in Safari.
+- **A link opens in the browser you connected**, and goes straight to the design. If that browser has forgotten the phone's key, or you use another one, the page asks "Is it you?" and the passkey brings the key back.
+- **Apps that show links in a browser of their own** ask the same, once for each app. Some of those browsers can't use passkeys. The page then offers to open the link in Safari, or to copy it. This part was tried in the iPhone simulator, not yet on a real iPhone.
+- **On a Mac**, a link for the phone offers to open the design in Tackboard there.
 - **While the Mac sleeps**, what is open on the phone stays there. You can write and send, and your agent gets it when the Mac wakes. A page you leave open notices after about a minute that the Mac is gone. Under Phones, **Keep this Mac awake while it's plugged in** helps with that. On battery it does nothing, and a laptop with its lid closed still sleeps.
 - **Disconnect**, also under Phones, locks a phone out at once. If the Mac isn't online just then, the phone still can't reach your designs: the Mac itself no longer knows it.
 - A passkey is saved with your other passwords. If those are shared between your devices, as with iCloud Keychain, your other devices can use this connection too. Disconnect ends it for all of them.

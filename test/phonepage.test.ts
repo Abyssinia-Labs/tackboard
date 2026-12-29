@@ -36,6 +36,12 @@ test.skipIf(!hasChrome)("a code connects this phone, and the code is in no addre
   await fresh(await x.code()); await says("Studio Mac"); expect(await b.js("document.body.innerText")).toContain("1 design, the last one drawn just now"); expect(await b.js("location.href")).toBe(`${at}/`); await shot("on-the-phone"); await press("Connect"); await says("This phone is connected"); await shot("connected"); await says("Order page");
   expect((await x.get("phones")).phones).toMatchObject([{ here: true }]); await press("Got it"); expect(b.errs).toEqual([]);
 }, 20_000);
+test.skipIf(!hasChrome)("a link that opens in the browser you connected goes straight to the design, and asks nothing", async () => {
+  // Everything the page asks and says from its first moment on.
+  const { identifier } = await b.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `window.asked=0;window.told="";for(const k of ["get","create"]){const f=CredentialsContainer.prototype[k];CredentialsContainer.prototype[k]=function(...a){window.asked++;return f.apply(this,a)}}new MutationObserver(()=>{window.told+=document.body?.innerText??""}).observe(document,{childList:true,subtree:true})` });
+  await fresh(`${at}/#${x.at}/photo`); await b.until(`${drawn}?.body.innerText.includes("Bread")`); expect(await b.js("window.asked")).toBe(0); const told = await b.js("window.told"); expect(told).toContain("Photo"); for (const no of ["Is it you?", "This phone isn’t connected yet", "Connect this phone"]) expect(told).not.toContain(no);
+  await b.cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+}, 20_000);
 test.skipIf(!hasChrome)("boards show as they do on the Mac: with their pictures, and without their scripts", async () => {
   await fresh(`${at}/#${x.at}/photo`); await b.until(`${drawn}?.querySelector("img")?.naturalWidth===40`); expect(await b.js(`${drawn}.body.innerText`)).toContain("Bread"); expect(await b.js(`${drawn}.querySelector("img").src`)).toStartWith("blob:");
   // Not even a script that is put in later runs there, and nothing is asked of anybody but the relay.
