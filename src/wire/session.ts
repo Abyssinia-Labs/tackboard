@@ -11,6 +11,10 @@
 import { type Bytes, fromText, join, utf8, words } from "./bytes";
 import { KEY, type Known, type Lock, type Pair, TAG, pair, receiver, sender } from "./hpke";
 
+/** What the two sides say inside a line. The host says its number first, so a page that is newer can tell. */
+export const TALK = 1;
+/** How much a host sends before the guest says it has it, so that something small never waits long behind something large. */
+export const AHEAD = 1024 * 1024;
 const STEP = { hello: 1, answer: 2, confirm: 3, data: 4 } as const;
 export type Ends = { group: string; host: string; guest: string };
 const bytesOf = (e: Ends) => join(...[e.group, e.host, e.guest].map(s => { const b = fromText(s, 16); if (!b) throw new Error("That isn't an id."); return b; }));

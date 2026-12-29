@@ -10,10 +10,10 @@ export class Relay {
   groups = new Map<string, { group: Group; db: Database; sockets: Set<Socket>; wake: number }>(); server!: ReturnType<typeof Bun.serve<Data>>;
   /** Added to the clock. */ ahead = 0; /** Everything a device was sent, and everything that came in: what somebody who has the server sees. */ seen: (string | Uint8Array)[] = []; /** What becomes of bytes on their way to a device. */ tamper: Tamper | null = null; calls = 0; down = false;
   now = () => Date.now() + this.ahead;
-  constructor(readonly port = 0, readonly files: ((path: string) => Response | null) = () => null) { this.up(); }
+  constructor(public port = 0, readonly files: ((path: string) => Response | null) = () => null) { this.up(); }
   up() {
     const me = this; this.down = false;
-    this.server = Bun.serve<Data>({ port: this.server?.port ?? this.port, hostname: "127.0.0.1",
+    this.server = Bun.serve<Data>({ port: this.port, hostname: "127.0.0.1",
       async fetch(r, s) {
         const url = new URL(r.url), group = /^\/g\/([\w-]{22})$/.exec(url.pathname)?.[1]; if (!group) return me.files(url.pathname) ?? new Response("Not found", { status: 404 }); me.calls++; me.seen.push(r.url);
         const g = me.of(group), data: Data = { group, line: null!, tag: null, refused: null, heard: 0 }; let tag: Tag | null = null;
@@ -27,13 +27,14 @@ export class Relay {
         close(ws) { const d = ws.data; if (d.refused || !d.line) return; const g = me.groups.get(d.group); g?.sockets.delete(ws); g?.group.went(d.line); },
       },
     });
+    this.port = this.server.port!; // It comes back where it was.
   }
   of(id: string) {
     let g = this.groups.get(id); if (g) return g; const db = new Database(":memory:"), sockets = new Set<Socket>(), made = { db, sockets, wake: Infinity, group: null as unknown as Group };
     const place: Place = { sql: <T>(q: string, ...a: any[]) => db.query(q).all(...a) as T[], now: this.now, lines: () => [...sockets].map(s => s.data.line), wake: async at => { made.wake = at; }, wipe: async () => { for (const t of ["member", "mail"]) db.exec(`drop table if exists ${t}`); made.wake = Infinity; } };
     made.group = new Group(place); this.groups.set(id, (g = made)); return g;
   }
-  get at() { return `http://127.0.0.1:${this.server.port}`; }
+  get at() { return `http://127.0.0.1:${this.port}`; }
   /** Every line is cut, as when the network goes. */
   cut() { for (const g of this.groups.values()) for (const s of g.sockets) s.terminate(); }
   /** Time goes by, and what was due happens. */

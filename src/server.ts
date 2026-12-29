@@ -7,6 +7,8 @@ import { Deliver } from "./deliver";
 import { Images } from "./images";
 import { usable } from "./inside";
 import { Mcp } from "./mcp";
+import { allowed } from "./phones/allowed";
+import { Phones } from "./phones/phones";
 import { Shots, browserHere } from "./shots";
 import { Store, type Comment, type Event, type Session } from "./store";
 import { MOST_STEPS } from "./steps";
@@ -31,7 +33,7 @@ export function page(html: string): string {
 
 export async function serve() {
   const ui = await screens();
-  const store = new Store(HOME), deliver = new Deliver(store), shots = new Shots(join(HOME, "pictures"), LOCAL), images = new Images(join(HOME, "images")), mcp = new Mcp(store, deliver, shots, images);
+  const store = new Store(HOME), deliver = new Deliver(store), shots = new Shots(join(HOME, "pictures"), LOCAL), images = new Images(join(HOME, "images")), phones: Phones = new Phones({ store, name: macName, ask: (what, b) => forPhones(what, b), watch: (o, put, reload) => watch(o, put, reload), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "phones" }]); } }), mcp = new Mcp(store, deliver, shots, images, phones);
   const flush = setInterval(() => { try { store.flushSeen(); } catch (e) { console.error(e); } }, 30_000);
   const started = Date.now();
   /** The last events, so a page that was away for a moment catches up instead of loading everything again. */
@@ -86,7 +88,31 @@ export async function serve() {
     /** For the Mac app, which counts and tells while no page is open. It keeps what it told, and says it here. */
     notice: async b => { const list = store.overview().flatMap(p => p.designs.flatMap(d => d.waits)), told = Array.isArray(b.told) ? b.told.map(String) : null; return { count: list.length, notice: told && noticeOf(freshOf(list, told)), told: tell(told ?? [], list) }; },
     "go-on": b => store.tx(() => store.goOnFrom(store.resolve(b.design).design, Number(b.from))),
+    /** Phones, all of it only from this Mac. */
+    "phone-code": async () => { await phones.invite(); return phones.view(); },
+    "phone-code-over": async () => { phones.cancel(); return phones.view(); },
+    "phone-out": async b => { phones.disconnect(String(b.id)); return phones.view(); },
+    "keep-awake": async b => { phones.keepAwake(b.on === true); return phones.view(); },
   };
+  /** One design, as a page shows it. */
+  const designAt = (ref: string, version?: number) => {
+    const { project, design } = store.resolve(ref), away = store.archived(project.id, design.id); if (away) throw new Archived(`The ${away.kind} ${away.name} is archived.`, away);
+    const d = store.view(design, version || undefined); return { ...d, sessions: d.sessions.map(x => ({ ...x, now: deliver.now(x), failed: deliver.failed.get(x.id) ?? null })) };
+  };
+  const blob = (hash: string) => { if (!/^[0-9a-f]{40}$/.test(hash)) return null; try { return store.blob(hash); } catch { return null; } };
+  const boardPage = (hash: string) => { const html = blob(hash); return html === null ? null : page(html); }, usePage = async (hash: string) => { const html = blob(hash); return html === null ? null : usable(html, await images.within(html), MOST_STEPS); };
+  /** A board's picture by its name, such as "<hash>-390x844@640.png". */
+  const pictureAt = async (name: string) => {
+    const m = /^([0-9a-f]{40})-(\d+)x(\d+)@(\d+)\.png$/.exec(name); if (!m) return null; const [w, h, to] = [Number(m[2]), Number(m[3]), Number(m[4])]; if (w > 20000 || h > 20000 || ![320, 640, 1280, 2560].includes(to)) return null;
+    return { path: await shots.get({ hash: m[1]!, w, h, scale: Math.min(2, to / w) }), type: "image/png" };
+  };
+  /** Changes from `from` on, for one page: `reload` when some of them are forgotten already. */
+  const watch = ({ from, design }: { from: number; design: number }, put: (es: Event[]) => void, reload: () => void) => {
+    const send = (es: Event[]) => { const m = design ? es.filter(e => e.design === undefined || e.design === design || e.type !== "board") : es; if (m.length) put(m); };
+    viewers.add(send); if (from) { if (from < (recent[0]?.seq ?? store.seq)) reload(); else send(recent.filter(e => e.seq > from)); } return () => { viewers.delete(send); };
+  };
+  /** The same for a phone, and only what is on its list: it never gets to the addresses below. */
+  const forPhones = allowed({ store, acts, design: designAt, board: boardPage, use: usePage, picture: async n => (blob(n.slice(0, 40)) === null ? null : pictureAt(n)), image: n => images.file(n) });
 
   async function route(r: Request): Promise<Response> {
     const url = new URL(r.url), path = url.pathname;
@@ -100,14 +126,12 @@ export async function serve() {
     if (path === "/mcp") return mcp.handle(r);
     if (path === "/health") return Response.json({ app: APP, version: VERSION, build: ui.id, by: process.env.TACKBOARD_BY ?? null, pid: process.pid, home: HOME, up: Date.now() - started, commits: store.commits, writes: store.writes, memory: Math.round(process.memoryUsage().rss / 1e6), viewers: viewers.size, pictures: { drawn: shots.drawn, most: shots.most } });
     if (path.startsWith("/render/")) {
-      const hash = path.slice(8); if (!/^[0-9a-f]{40}$/.test(hash)) return text("Not found", 404);
-      let html: string; try { html = store.blob(hash); } catch { return text("Not found", 404); }
-      return new Response(page(html), { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": boardCsp(host), "cache-control": "public, max-age=31536000, immutable", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" } });
+      const html = boardPage(path.slice(8)); if (html === null) return text("Not found", 404);
+      return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": boardCsp(host), "cache-control": "public, max-age=31536000, immutable", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" } });
     }
     if (path.startsWith("/use/")) {
-      const hash = path.slice(5); if (!/^[0-9a-f]{40}$/.test(hash)) return text("Not found", 404);
-      let html: string; try { html = store.blob(hash); } catch { return text("Not found", 404); }
-      return new Response(usable(html, await images.within(html), MOST_STEPS), { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": usableCsp, "cache-control": "no-store", "referrer-policy": "no-referrer", "x-dns-prefetch-control": "off", "x-content-type-options": "nosniff" } });
+      const html = await usePage(path.slice(5)); if (html === null) return text("Not found", 404);
+      return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": usableCsp, "cache-control": "no-store", "referrer-policy": "no-referrer", "x-dns-prefetch-control": "off", "x-content-type-options": "nosniff" } });
     }
     if (path.startsWith("/image/")) {
       const f = images.file(path.slice(7)); if (!f) return text("Not found", 404);
@@ -115,16 +139,13 @@ export async function serve() {
     }
     if (path === "/events") {
       const from = Number(r.headers.get("last-event-id") ?? url.searchParams.get("from") ?? 0), design = Number(url.searchParams.get("design") ?? 0);
-      const mine = (es: Event[]) => design ? es.filter(e => e.design === undefined || e.design === design || e.type !== "board") : es;
       const enc = new TextEncoder(); let off = () => {};
       return new Response(new ReadableStream<Uint8Array>({
         start(c) {
           const put = (s: string) => { try { c.enqueue(enc.encode(s)); if ((c.desiredSize ?? 0) < -1000) { off(); c.close(); } } catch { off(); } }; // A page that stopped reading is dropped; it reconnects and catches up.
-          const send = (es: Event[]) => { const m = mine(es); if (m.length) put(`id: ${m[m.length - 1]!.seq}\ndata: ${JSON.stringify(m)}\n\n`); };
-          const beat = setInterval(() => put(":\n\n"), 25_000);
-          off = () => { viewers.delete(send); clearInterval(beat); };
-          viewers.add(send); put(`retry: 500\n\n`);
-          if (from) { if (from < (recent[0]?.seq ?? store.seq)) put(`event: reload\ndata: {}\n\n`); else send(recent.filter(e => e.seq > from)); }
+          put(`retry: 500\n\n`); let over = () => {}; const beat = setInterval(() => put(":\n\n"), 25_000);
+          off = () => { over(); clearInterval(beat); };
+          over = watch({ from, design }, es => put(`id: ${es[es.length - 1]!.seq}\ndata: ${JSON.stringify(es)}\n\n`), () => put(`event: reload\ndata: {}\n\n`));
         },
         cancel() { off(); },
       }), { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
@@ -146,7 +167,7 @@ export async function serve() {
       const harness = typeof b.harness === "string" && /^[a-z0-9-]{1,40}$/.test(b.harness) ? b.harness : "terminal";
       const session = store.get<Session>("select * from session where harness=? and ext_id=? and ended is null", harness, ext) ?? await store.tx(() => store.session(harness, ext));
       store.touch(session.id);
-      return Response.json(await call(b.tool, b.args, { store, deliver, shots, images, session, signal: r.signal }));
+      return Response.json(await call(b.tool, b.args, { store, deliver, shots, images, phones, session, signal: r.signal }));
     }
     if (path === "/api/version") return Response.json({ build: ui.id, app: appHere() }, { headers: { "cache-control": "no-store" } });
     if (path === "/api/setup") return Response.json({ agents: agents(), browser: !!browserHere(), address: ADDRESS_FOR_AGENTS, designs: store.overview().reduce((n, p) => n + p.designs.length, 0), bytes: await sizeOf(HOME), version: VERSION });
@@ -154,17 +175,11 @@ export async function serve() {
     if (path === "/api/decided") { const { design, board } = store.resolve(url.searchParams.get("of") ?? ""); return Response.json(store.decided(board ?? { id: 0, design_id: design.id })); }
     if (path === "/api/brief") return Response.json(store.brief(store.resolve(url.searchParams.get("ref") ?? "").design));
     if (path === "/api/archive" && r.method === "GET") return Response.json(store.archive());
-    if (path === "/api/design") {
-      const { project, design } = store.resolve(url.searchParams.get("ref") ?? ""), away = store.archived(project.id, design.id);
-      if (away) return Response.json({ error: `The ${away.kind} ${away.name} is archived.`, archived: away }, { status: 410 });
-      const v = Number(url.searchParams.get("version") ?? 0), d = store.view(design, v || undefined);
-      return Response.json({ ...d, sessions: d.sessions.map(x => ({ ...x, now: deliver.now(x), failed: deliver.failed.get(x.id) ?? null })) });
-    }
+    if (path === "/api/design") return Response.json(designAt(url.searchParams.get("ref") ?? "", Number(url.searchParams.get("version") ?? 0)));
+    if (path === "/api/phones") return Response.json(phones.view(), { headers: { "cache-control": "no-store" } });
     if (path.startsWith("/picture/")) {
-      const m = /^([0-9a-f]{40})-(\d+)x(\d+)@(\d+)\.png$/.exec(path.slice(9)); if (!m) return text("Not found", 404);
-      const [w, h, to] = [Number(m[2]), Number(m[3]), Number(m[4])]; if (w > 20000 || h > 20000 || ![320, 640, 1280, 2560].includes(to)) return text("Not found", 404);
-      const file = await shots.get({ hash: m[1]!, w, h, scale: Math.min(2, to / w) });
-      return new Response(Bun.file(file), { headers: { "content-type": "image/png", "cache-control": file.endsWith(".early") ? "no-store" : "public, max-age=31536000, immutable" } });
+      const f = await pictureAt(path.slice(9)); if (!f) return text("Not found", 404);
+      return new Response(Bun.file(f.path), { headers: { "content-type": f.type, "cache-control": f.path.endsWith(".early") ? "no-store" : "public, max-age=31536000, immutable" } });
     }
     if (path.startsWith("/api/") && path.slice(5) in acts && r.method === "POST") return Response.json(await acts[path.slice(5)]!(await r.json()) ?? {});
     if (path === "/api/export" && r.method === "POST") {
@@ -185,15 +200,16 @@ export async function serve() {
       hostname: "127.0.0.1", port: PORT, idleTimeout: 0, maxRequestBodySize: 64 * 1024 * 1024,
       async fetch(r) {
         try { return await route(r); }
-        catch (e) { if (e instanceof UserError) return Response.json({ error: e.message, ...(e instanceof NameTaken ? { taken: true } : {}) }, { status: 400 }); if (e instanceof SyntaxError) return Response.json({ error: "That isn't JSON." }, { status: 400 }); console.error(e); return Response.json({ error: `Tackboard had a problem: ${e instanceof Error ? e.message : e}` }, { status: 500 }); }
+        catch (e) { if (e instanceof Archived) return Response.json({ error: e.message, archived: e.archived }, { status: 410 }); if (e instanceof UserError) return Response.json({ error: e.message, ...(e instanceof NameTaken ? { taken: true } : {}) }, { status: 400 }); if (e instanceof SyntaxError) return Response.json({ error: "That isn't JSON." }, { status: 400 }); console.error(e); return Response.json({ error: `Tackboard had a problem: ${e instanceof Error ? e.message : e}` }, { status: 500 }); }
       },
     });
   } catch (e) { store.close(); throw e; }
 
+  phones.start();
   let stopping = false;
   async function stop(code: number) {
     if (stopping) return; stopping = true;
-    clearInterval(flush); deliver.stop(); shots.stop();
+    clearInterval(flush); phones.stop(); deliver.stop(); shots.stop();
     await Promise.race([server.stop(false), Bun.sleep(800)]);
     try { store.close(); } catch {}
     process.exit(code);
@@ -201,6 +217,11 @@ export async function serve() {
   process.on("SIGTERM", () => stop(0)); process.on("SIGINT", () => stop(0));
   return { server, store, stop };
 }
+
+/** Something in the archive, and where to bring it back from. */
+class Archived extends UserError { constructor(message: string, readonly archived: { ref: string; name: string }) { super(message); } }
+/** What this Mac is called in its own settings, so a phone can say which one it opens. */
+const macName = (() => { let name: string | null = null; return () => (name ??= process.env.TACKBOARD_MAC || Bun.spawnSync(["/usr/sbin/scutil", "--get", "ComputerName"], { stderr: "ignore" }).stdout.toString().trim() || "This Mac"); })();
 
 /** The Mac app leaves where it is beside the designs, so a page in a browser only offers it when it's there. */
 const appHere = () => { try { const at = readFileSync(join(HOME, "app"), "utf8").trim(); return at.endsWith(".app") && existsSync(at); } catch { return false; } };

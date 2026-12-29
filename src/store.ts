@@ -74,7 +74,7 @@ type Sent = { was: (Pick<Comment, "id"> & Partial<Comment>)[]; quiet: { id: numb
 /** `out`: the boards that were noted as left out by it. */
 type Built = { build: number; out: number[] };
 type Deleted = { comment: Record<string, string | number | null>; msgs: { who: string; text: string; options: string | null; at: number }[] };
-export type Event = { seq: number; type: "board" | "comment" | "version" | "design" | "session" | "variant" | "page"; project?: number; design?: number; board?: number; rev?: number; id?: number };
+export type Event = { seq: number; type: "board" | "comment" | "version" | "design" | "session" | "variant" | "page" | "phones"; project?: number; design?: number; board?: number; rev?: number; id?: number };
 /** What the person can rename and archive. */
 export type Kind = "project" | "design" | "board";
 
@@ -119,6 +119,9 @@ create index if not exists called_off_new on called_off(session_id) where told i
 create index if not exists comment_unsent on comment(design_id) where state = 'waiting';
 create table if not exists moved(design_id integer not null, slug text not null, board_id integer not null, was text not null, at integer not null, primary key(design_id, slug)) without rowid;
 create table if not exists moved_comment(design_id integer not null, n integer not null, comment_id integer not null, primary key(design_id, n)) without rowid;
+create table if not exists phone(id text primary key, name text not null, psk blob not null, hash text not null, added integer not null, seen integer not null) without rowid;
+create table if not exists phones(key text primary key, value text not null) without rowid;
+create table if not exists had_mail(id text primary key, at integer not null) without rowid;
 `;
 /** Columns that came later. They may be empty, so an older build can still write to the same file. */
 const ADDED = [["comment", "asked_rev", "integer"], ["comment", "asked_at", "integer"], ["comment", "trail", "text"], ["comment", "built", "text"], ["comment", "undo_to", "text"], ["comment", "withdrawn", "integer"], ["comment", "boards", "text"], ["comment", "review", "integer"], ["page", "undo_to", "text"], ["page", "differs", "text"], ["page", "sample", "integer"],
