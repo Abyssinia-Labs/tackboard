@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { version } from "../package.json";
 
 /** The name of the command, the MCP server, the address and the data folder. The tools stay canvas_…, because a canvas is what people and agents ask for. */
 export const APP = "tackboard";
-export const VERSION = "0.2.0";
+export const VERSION: string = version;
 /** One program with everything inside: the page, and the hook for Claude Code. scripts/program.ts makes it. */
 export const PACKED = (globalThis as { TACKBOARD_PACKED?: { files: Record<string, string>; hook: string } }).TACKBOARD_PACKED;
 export const HOME = process.env.TACKBOARD_HOME ? resolve(process.env.TACKBOARD_HOME) : join(homedir(), "Library", "Application Support", "Tackboard");
