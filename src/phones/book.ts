@@ -2,13 +2,12 @@
 import { type Bytes, random, toText } from "../wire/bytes";
 import { type Pair, pair } from "../wire/hpke";
 import { MAIL_AGE } from "../wire/session";
+import type { Group } from "../caller";
 import type { Store } from "../store";
 import type { Unplaced } from "./allowed";
 
 /** `psk` is what only it and this Mac know. `hash` is for the relay, and of a token that this Mac never sees. */
 export type Phone = { id: string; name: string; psk: Bytes; hash: string; added: number; seen: number };
-/** How this Mac gets into a group at the relay. */
-export type Group = { group: string; me: string; token: string };
 
 export class Book {
   private mine: Pair | null = null;
