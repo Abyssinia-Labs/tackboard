@@ -1,6 +1,6 @@
 /** What the page can ask of the Mac app around it. In a browser there is none, and nothing here does anything. */
-export type Prefs = { /** Agents can draw while the app is closed. */ stay: boolean; /** Something else runs Tackboard on this Mac, so that isn't for the app to say. */ others: boolean; /** macOS doesn't allow it yet. */ blocked: boolean; notify: boolean; /** macOS doesn't let the app send notifications. */ muted: boolean };
-type Ask = { copy: string } | { drag: true } | { zoom: true } | { show: "folder" | "login" | "notifications" } | { prefs: Partial<Pick<Prefs, "stay" | "notify">> } | { connected: true };
+export type Prefs = { /** Agents can draw while the app is closed. */ stay: boolean; /** Something else runs Tackboard on this Mac, so that isn't for the app to say. */ others: boolean; /** macOS doesn't allow it yet. */ blocked: boolean; notify: boolean; /** macOS doesn't let the app send notifications. */ muted: boolean; /** It looks for new versions of itself. Only a released copy can, so elsewhere there is nothing here. */ updates?: boolean | null };
+type Ask = { copy: string } | { drag: true } | { zoom: true } | { show: "folder" | "login" | "notifications" | "update" } | { prefs: Partial<Pick<Prefs, "stay" | "notify" | "updates">> } | { connected: true };
 const shell = () => (window as unknown as { webkit?: { messageHandlers?: { tackboard?: { postMessage: (m: Ask) => Promise<unknown> } } } }).webkit?.messageHandlers?.tackboard;
 
 /** The app marks its page before anything on it runs. */

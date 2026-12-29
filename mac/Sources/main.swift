@@ -4,10 +4,10 @@ import AppKit
   private let service = Service()
   private lazy var watch = Watch(service, looking: { [unowned self] in NSApp.isActive && page.window.isVisible && !page.window.isMiniaturized }, show: { [unowned self] in show($0) }, gone: { [unowned self] in await again(after: service.at) })
   private lazy var page = Page(path: "/", title: "Tackboard", size: NSSize(width: 1280, height: 800), least: NSSize(width: 480, height: 420), name: "Main") { [unowned self] in await answer($0) }
-  private lazy var prefs = Page(path: "/-/settings", title: "Settings", size: NSSize(width: 640, height: 680), least: nil, name: "Settings") { [unowned self] in await answer($0) }
-  private var ready = false
+  private lazy var prefs = Page(path: "/-/settings", title: "Settings", size: NSSize(width: 640, height: updates?.on == nil ? 680 : 744), least: nil, name: "Settings") { [unowned self] in await answer($0) }
+  private var ready = false, updates: Updates?
 
-  func applicationDidFinishLaunching(_ n: Notification) { NSApp.mainMenu = menu(); page.bring(); Task { await begin() } }
+  func applicationDidFinishLaunching(_ n: Notification) { updates = Updates(); NSApp.mainMenu = menu(); page.bring(); Task { await begin() } }
   private func begin() async {
     do {
       try await service.start(); ready = true; page.open(service.at); watch.start(); await watch.refresh()
@@ -36,6 +36,7 @@ import AppKit
     switch ask["show"] as? String {
     case "folder": NSWorkspace.shared.activateFileViewerSelecting([Place.home])
     case "login": service.openLoginItems()
+    case "update": updates?.check()
     case "notifications": NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")")!)
     default: break
     }
@@ -43,11 +44,13 @@ import AppKit
     guard let p = ask["prefs"] as? [String: Any] else { return nil }
     if let on = p["stay"] as? Bool { try? await service.set(stay: on) }
     if let on = p["notify"] as? Bool { watch.on = on; if on { await watch.allow() } }
+    if let on = p["updates"] as? Bool { updates?.set(on: on) }
     await watch.refresh()
-    return ["stay": service.stay, "others": service.others, "blocked": service.blocked, "notify": watch.on, "muted": watch.muted]
+    return ["stay": service.stay, "others": service.others, "blocked": service.blocked, "notify": watch.on, "muted": watch.muted, "updates": updates?.on.map { $0 as Any } ?? NSNull()]
   }
 
   @objc private func settings() { if ready, prefs.web.url == nil { prefs.open(service.at) }; if ready { prefs.bring() } }
+  @objc private func check() { updates?.check() }
   @objc private func home() { page.bring() }
   @objc private func again() { (NSApp.keyWindow === prefs.window ? prefs : page).web.reload() }
   @objc private func back() { page.web.goBack() }
@@ -60,7 +63,7 @@ import AppKit
     let line = NSMenuItem.separator, window = sub("Window", [item("Minimize", #selector(NSWindow.performMiniaturize), "m"), item("Zoom", #selector(NSWindow.performZoom)), line(), item("Tackboard", #selector(home), "0", mine: true)])
     let help = sub("Help", [item("Keys", #selector(keys), mine: true)]), main = NSMenu()
     main.items = [
-      sub("Tackboard", [item("About Tackboard", #selector(NSApplication.orderFrontStandardAboutPanel(_:))), line(), item("Settings…", #selector(settings), ",", mine: true), line(), item("Hide Tackboard", #selector(NSApplication.hide), "h"), item("Hide Others", #selector(NSApplication.hideOtherApplications), "h", [.command, .option]), line(), item("Quit Tackboard", #selector(NSApplication.terminate), "q")]),
+      sub("Tackboard", [item("About Tackboard", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))] + (updates?.on == nil ? [] : [item("Check for Updates…", #selector(check), mine: true)]) + [line(), item("Settings…", #selector(settings), ",", mine: true), line(), item("Hide Tackboard", #selector(NSApplication.hide), "h"), item("Hide Others", #selector(NSApplication.hideOtherApplications), "h", [.command, .option]), line(), item("Quit Tackboard", #selector(NSApplication.terminate), "q")]),
       sub("File", [item("Close Window", #selector(NSWindow.performClose), "w")]),
       sub("Edit", [item("Undo", Selector(("undo:")), "z"), item("Redo", Selector(("redo:")), "z", [.command, .shift]), line(), item("Cut", #selector(NSText.cut), "x"), item("Copy", #selector(NSText.copy), "c"), item("Paste", #selector(NSText.paste), "v"), item("Select All", #selector(NSText.selectAll), "a")]),
       sub("View", [item("Back", #selector(back), "[", mine: true), item("Forward", #selector(forward), "]", mine: true), item("Reload", #selector(again), "r", mine: true), line(), item("Enter Full Screen", #selector(NSWindow.toggleFullScreen), "f", [.command, .control])]),

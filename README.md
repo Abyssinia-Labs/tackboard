@@ -43,11 +43,22 @@ bun src/cli.ts start
 - **If Tackboard runs already**, from its source for example, the app opens that one, starts nothing of its own and leaves it on when you quit. When that one has been gone for 15 seconds, the app starts its own.
 - The number on the Dock icon is how many boards wait for you. A notification comes only while you look at something else.
 - In a browser, a button in the list of designs opens the same place in the app. It uses `tackboard://open/<project>/<design>/<board>`.
-- It doesn't look for new versions yet. After a newer one takes its place, it starts the newer service the next time it opens.
+- **New versions.** The downloaded app asks GitHub once a day whether there is one, and you decide when to install it. **Check for Updates…** in the menu asks at once, and Settings turns the daily look off. It takes only what was signed with Tackboard's own key. The app starts again, and its service with it; your designs stay as they are. Version 0.2.0 can't do this yet, so replace that one by hand. An app you made yourself never looks, or it would be replaced by one you didn't make.
 
 `mac/Sources` is the window, the Dock and the service around the page; the page is the same as in a browser and asks the app for the rest through `src/ui/app.ts`. The app answers only Tackboard's own page, never what runs in a board. `mac/icon.swift` draws the icon.
 
 To try things without touching your designs or your agents' settings: `TACKBOARD_PORT=<a free port> sh mac/build.sh --practice <folder>`. That app has another name, and everything it writes is in that folder, except for its login file, `dev.abyssinia.tackboard.practice.plist`. Turn off **Stay ready for my agents** in it before you delete it.
+
+### Making a release
+
+1. Raise `version` in `package.json`, commit, and write what is new in a Markdown file. The app shows that text to people before they install.
+2. `sh mac/release.sh <notes.md>` signs the app, has Apple check it, and leaves `Tackboard.zip` and `appcast.xml` in `out/release`. It publishes nothing. The secrets come from Kist, a vault on this Mac; the script names them.
+3. Publish both files with the command it prints. Installed apps read `appcast.xml` from the newest release, so a release without it stops updates until the next one.
+4. Put the version and the checksum it prints into the Homebrew entry.
+
+The private half of the update key signs every version, and `mac/update-key.pub` is the public half that goes into the app. Lose the private one, and installed apps can't be updated any more.
+
+To try an update, set `TACKBOARD_FEED` to an address on your Mac and `TACKBOARD_UPDATE_KEY` to the public half of a key from `swift mac/key.swift new`, make a practice app, and write its list with `mac/feed.sh`.
 
 ## Finding your way
 
