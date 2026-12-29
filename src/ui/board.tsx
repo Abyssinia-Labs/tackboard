@@ -4,7 +4,7 @@ import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } fro
 import { PAIR, boardAir, leftOf, placeBeside, placeName, seenAround, spotOf, stripOf } from "./layout";
 import type { Page } from "./built";
 import { type Board as B, type Box, type Comment, type Variant, Ctx, areaName, boxOf, busyAt, covers, elementName, find, picture, targetOf, under, within } from "./lib";
-import { Icon, Key, Live, Pic, Pin } from "./parts";
+import { Icon, Img, Key, Live, Pic, Pin } from "./parts";
 import { wordsFor, type Step, type Trail } from "../steps";
 import { fromPlace, placeOf, spotted, trail as trailFor } from "./hold";
 import { ReviewCtx, yourWords, sendWord } from "./review";
@@ -42,7 +42,7 @@ export function Board({ b, k, place, placed, room, cs, pick, hash, was, before, 
     {use.using && use.dead && <Nothing dead={use.dead} k={k} w={b.w * k} h={b.h * k} ask={() => use.comment("pointer")} />}
     {was && before && <div class="before" role="img" aria-label={`${b.name} before the change`}>{use.steps.length ? <Past key={use.run} hash={was} steps={use.steps} name={b.name} w={b.w} h={b.h} scale={k} /> : <Live hash={was} w={b.w} h={b.h} scale={k} onDoc={nothing} />}</div>}
     {/* Always there, so going from one to the other is at once and only what differs moves. */}
-    {image && <div class={`real${built ? " on" : ""}`} role="img" aria-label={`${b.name}, as it was built`} aria-hidden={!built}><img src={image} alt="" /></div>}
+    {image && <div class={`real${built ? " on" : ""}`} role="img" aria-label={`${b.name}, as it was built`} aria-hidden={!built}><Img src={image} alt="" /></div>}
     {twin && built && <>
       <div class="cap"><Says face="built" b={b} page={built.page} /></div>
       <div class="twin" style={{ width: b.w * k, height: b.h * k, left: -b.w * k - PAIR }}><div class="cap"><Says face="design" b={b} page={built.page} small /></div><Pic src={picture(b, 640)} alt="" /><Live hash={b.hash} w={b.w} h={b.h} scale={k} onDoc={nothing} />
@@ -116,17 +116,20 @@ function Over({ r, name, at, k, room, doc }: { r: Box; name: string; at: { x: nu
   return <><div class="over" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} /><span ref={me} class="name" style={{ left: to?.x ?? 0, top: to?.y ?? 0, opacity: to ? "1" : "0" }}>{name}</span></>;
 }
 
+/** Where what floats has to end: above the line at the bottom, or above a keyboard on the screen, with the address that Safari shows over it. */
+const floor = () => { const v = visualViewport, end = innerHeight - stripOf(innerWidth); return v && v.scale === 1 && innerHeight - v.height > 150 ? Math.min(end, v.offsetTop + v.height - 52) : end; };
 const WIDE = 324, /** What is said most about a built page. */ LIKE = "Make this like the design";
 /** Goes beside what you picked, and stays out of its way. What you write joins your review; nothing is sent until you say so. */
 function Compose({ name, steps, text, at: about, built, spot, hint, room, placed, write, shut, done, stage, change }: { name: string; steps?: Step[]; text: string; /** Changes with what it is about. */ at: string; built: boolean; /** Where that is, in the window's own size. */ spot: Box | null; hint: string; room: number; placed: number; write: (text: string) => void; shut: () => void; done: () => void; stage: () => HTMLElement; /** It was added before: what else can be done with it. */ change?: ComponentChildren }) {
-  const { kept, n, send } = useContext(ReviewCtx), box = useRef<HTMLTextAreaElement>(null), me = useRef<HTMLFormElement>(null), [at, setAt] = useState<{ x: number; y: number } | null>(null), [first] = useState(() => !change && !recall("commented")), empty = !text.trim();
+  const { kept, n, send } = useContext(ReviewCtx), box = useRef<HTMLTextAreaElement>(null), me = useRef<HTMLFormElement>(null), [at, setAt] = useState<{ x: number; y: number } | null>(null), [first] = useState(() => !change && !recall("commented")), [end, setEnd] = useState(floor), empty = !text.trim();
   useLayoutEffect(() => { const e = box.current!; e.focus({ preventScroll: true }); e.setSelectionRange(e.value.length, e.value.length); }, [about]);
+  useEffect(() => { const v = visualViewport, f = () => setEnd(floor()); v?.addEventListener("resize", f); return () => v?.removeEventListener("resize", f); }, []);
   useLayoutEffect(() => {
     const t = box.current!; t.style.height = "0"; t.style.height = `${Math.min(220, Math.max(46, t.scrollHeight))}px`;
-    const s = restOf(stage()), wide = Math.min(WIDE, room - 8), seen = seenAround(s, leftOf(room, document.documentElement.clientWidth, boardAir(innerWidth)), room, innerHeight - stripOf(innerWidth));
+    const s = restOf(stage()), wide = Math.min(WIDE, room - 8), seen = seenAround(s, leftOf(room, document.documentElement.clientWidth, boardAir(innerWidth)), room, floor());
     const to = placeBeside(spot ?? { x: 0, y: 0, w: 0, h: 0 }, { w: wide, h: me.current!.offsetHeight }, seen);
     setAt(was => (was && was.x === to.x && was.y === to.y ? was : to));
-  }, [text, about, spot?.x, spot?.y, spot?.w, spot?.h, room, placed]);
+  }, [text, about, spot?.x, spot?.y, spot?.w, spot?.h, room, placed, end]);
   return <form ref={me} class="pop" aria-label={change ? `Your comment on ${name}` : `New comment on ${name}`} style={{ left: at?.x ?? 0, top: at?.y ?? 0, width: Math.min(WIDE, room - 8), opacity: at ? "1" : "0" }} onSubmit={e => { e.preventDefault(); if (!empty) done(); }}>
     <div class="top"><strong>{name}</strong><button type="button" class="tool" aria-label="Close" title="Close (Esc)" onClick={shut}><Icon i="close" s={17} /></button></div>
     {!!steps?.length && <p class="after">{wordsFor(steps)}</p>}

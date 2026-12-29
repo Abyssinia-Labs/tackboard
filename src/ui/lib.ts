@@ -1,24 +1,21 @@
 import { createContext } from "preact";
 import type { Store } from "../store";
+import { type Unsent, way } from "./wire";
 import { KIND, type Paint, type Seen, kindOf, tidy } from "../two";
 
 type Raw = ReturnType<Store["view"]>;
 export type Who = Raw["sessions"][number] & { now: boolean; failed: string | null };
 export type View = Omit<Raw, "sessions"> & { sessions: Who[] };
 export type Board = View["boards"][number];
-export type Comment = View["comments"][number];
+export type Comment = View["comments"][number] & { /** Written on this phone a moment ago, and its Mac hasn't answered yet. */ going?: boolean };
 export type Variant = View["variants"][number];
 export type Overview = ReturnType<Store["overview"]>;
 export type Box = { x: number; y: number; w: number; h: number };
 export type Route = { ref: string | null; /** The page of one project, when no design of it is open. */ project: string | null; board: string | null; version: number | null; /** The boards of one part of the design. */ part: string | null; versions: boolean; /** Looking for something, at the top level. */ find: boolean; /** What was put away, at the top level. */ archive: boolean };
 export const HOME: Route = { ref: null, project: null, board: null, version: null, part: null, versions: false, find: false, archive: false };
 
-export async function api<T = unknown>(path: string, body?: object): Promise<T> {
-  const r = await fetch(`/api/${path}`, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : { cache: "no-store" });
-  const j = await r.json().catch(() => ({ error: "Tackboard didn't answer." }));
-  if (!r.ok) throw Object.assign(new Error(j.error ?? "That didn't work."), { archived: j.archived ?? null, taken: !!j.taken }); return j as T;
-}
-export function readRoute(at: { pathname: string; search: string } = location): Route {
+export const api = <T = unknown>(path: string, body?: object) => way.api(path, body) as Promise<T>;
+export function readRoute(at: { pathname: string; search: string } = way.here()): Route {
   const [, p, d, b] = at.pathname.split("/"), q = new URLSearchParams(at.search), version = Number(q.get("version")) || null;
   return { ref: p && d ? `${p}/${d}` : null, project: d ? null : p || q.get("project"), board: b || null, version, part: b ? null : q.get("part"), versions: q.has("versions") || version !== null, find: q.has("find"), archive: q.has("archive") && !p };
 }
@@ -263,9 +260,13 @@ export const find = (doc: Document | null, id: string): Element | null => doc?.q
 export function within(r: Box, b: { w: number; h: number }): Box { const x = Math.min(b.w - 1, Math.max(0, Math.round(r.x))), y = Math.min(b.h - 1, Math.max(0, Math.round(r.y))); return { x, y, w: Math.max(1, Math.min(b.w - x, Math.round(r.w))), h: Math.max(1, Math.min(b.h - y, Math.round(r.h))) }; }
 export function boxOf(e: Element): Box { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }
 
-export type App = { v: View; /** The same as soon as anything you did is in it, for what goes on after that. */ now: () => View; route: Route; go: (r: Partial<Route>, replace?: boolean) => void; /** `said` is what the page says when it worked. A decision can be undone from there. */ act: (path: string, body: object, said?: string | ((r: any) => string), /** Gives its own answer to a refusal, and then returns true. */ refused?: (e: Error & { taken?: boolean }) => boolean) => Promise<boolean>; say: Say; undo: (id?: number) => void };
+export type App = { v: View; /** The same as soon as anything you did is in it, for what goes on after that. */ now: () => View; route: Route; go: (r: Partial<Route>, replace?: boolean) => void; /** `said` is what the page says when it worked. A decision can be undone from there. */ act: (path: string, body: object, said?: string | ((r: any) => string), /** Gives its own answer to a refusal, and then returns true. */ refused?: (e: Error & { taken?: boolean }) => boolean) => Promise<boolean>; say: Say; undo: (id?: number) => void; /** What isn’t sent yet, for the corner. */ offerSend: (u: Unsent | null) => void };
 /** Says something in the corner. What it is about can be taken back from there: a decision, by its number, or something only this page knows of. */
 export type Say = (text: string, undo?: number | (() => void)) => void;
 /** Shows a board, or all of them for null, unless it is what you are looking at. */
 export function show(go: App["go"], ref: string, board: string | null) { const to = { ...HOME, ref, board }; if (urlOf(readRoute()) !== urlOf(to)) go(to); }
 export const Ctx = createContext<App>(null!);
+
+/** With a finger nobody clicks. What the page says about it, there and with a mouse. */
+export const TOUCH = typeof matchMedia === "function" && matchMedia("(hover: none) and (pointer: coarse)").matches;
+export const Tap = TOUCH ? "Tap" : "Click";

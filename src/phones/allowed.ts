@@ -1,0 +1,103 @@
+/**
+ * Everything a phone may ask this Mac for. What isn't in this list is refused, whatever it is called and however it is asked:
+ * nothing a phone says is ever passed on to the service's own addresses. Of what it may ask, only what is named here is read.
+ */
+import { UserError } from "../config";
+import type { Comment, Design, Rect, Store } from "../store";
+import { ASKS, type Ask, UNDOES } from "./list";
+
+export const REFUSED = "Phones can open designs, use them, comment and send. Do this on the Mac.";
+/** Null: nothing new to say. */
+export type Answer = { type: string; body: Uint8Array };
+type With = Record<string, unknown>;
+
+/** Whether something with this number came before, and that it has now. For a comment also which one it became, and with which words. */
+export type Before = { had(once: string): boolean; firstTime(once: string): boolean; became(once: string, comment: number, words: string): void; is(once: string): { id: number; words: string } | null };
+
+/** What the service does for its own pages too. */
+export type Service = {
+  store: Store; acts: Record<string, (b: any) => Promise<unknown>>;
+  design(ref: string, version?: number): object; board(hash: string): string | null; use(hash: string): Promise<string | null>;
+  /** What came from phones before. */ before: Before;
+  picture(name: string): Promise<{ path: string; type: string } | null>; image(name: string): { path: string; type: string } | null;
+};
+
+const MOST_WORDS = 20_000;
+const text = (x: unknown) => { const s = String(x ?? ""); if (s.length > MOST_WORDS) throw new UserError("That is too long to send."); return s; };
+const word = (x: unknown) => (typeof x === "string" && x.length <= 300 ? x : undefined), number = (x: unknown) => (Number.isFinite(x) ? x as number : undefined);
+const list = (x: unknown) => (Array.isArray(x) ? x.slice(0, 500) : undefined), names = (x: unknown) => list(x)?.flatMap(s => word(s) ?? []);
+const area = (x: any): Rect | undefined => (x && [x.x, x.y, x.w, x.h].every(Number.isFinite) ? { x: x.x, y: x.y, w: x.w, h: x.h } : undefined);
+const to = (x: unknown) => (x === null ? null : number(x)), page = (x: any) => (x && typeof x === "object" ? { name: word(x.name) ?? "", el: word(x.el) } : undefined);
+/** A comment, as a phone may write one. */
+const comment = (b: With) => ({ design: word(b.design), boards: names(b.boards), board: word(b.board), el: word(b.el), rect: area(b.rect), text: text(b.text), to: to(b.to), note: b.note === true, trail: b.trail, built: page(b.built) });
+
+/** A phone that didn't hear the answer says the same thing again, under the same number. */
+const onceOf = (b: With) => (typeof b.once === "string" && /^[\w-]{22}$/.test(b.once) ? b.once : null);
+const json = (x: unknown): Answer => ({ type: "application/json", body: Buffer.from(JSON.stringify(x ?? {})) });
+const html = (s: string | null): Answer => { if (s === null) throw new UserError("That board is gone."); return { type: "text/html", body: Buffer.from(s) }; };
+const file = async (f: { path: string; type: string } | null): Promise<Answer> => { if (!f) throw new UserError("That picture is gone."); return { type: f.type, body: await Bun.file(f.path).bytes() }; };
+
+export function allowed({ store, acts, ...at }: Service): (what: unknown, b: With) => Promise<Answer> {
+  const act = async (name: string, b: object) => json(await acts[name]!(b));
+  const can: Record<Ask, (b: With) => Promise<Answer>> = {
+    overview: async () => json(store.overview()),
+    // Where the project is on this Mac is nobody else's business.
+    design: async b => { const d = at.design(word(b.ref) ?? "", number(b.version)) as { project: object }; return json({ ...d, project: { ...d.project, root: "" } }); },
+    decided: async b => { const { design, board } = store.resolve(word(b.of) ?? ""); return json(store.decided(board ?? { id: 0, design_id: design.id })); },
+    board: async b => html(at.board(word(b.hash) ?? "")), use: async b => html(await at.use(word(b.hash) ?? "")),
+    picture: async b => file(await at.picture(word(b.name) ?? "")), image: async b => file(at.image(word(b.name) ?? "")),
+    seen: b => act("seen", { board: number(b.board), rev: number(b.rev) }),
+    comment: async b => { const once = onceOf(b); if (once && at.before.had(once)) return json({}); const c = comment(b), r = (await acts.comment!(c)) as { id: number }; if (once) { at.before.firstTime(once); at.before.became(once, r.id, c.text.trim()); } return json(r); },
+    draft: b => act("draft", { id: number(b.id), ...(b.text !== undefined && { text: text(b.text) }), ...(b.to !== undefined && { to: to(b.to) }), ...(typeof b.note === "boolean" && { note: b.note }), ...(b.boards !== undefined && { boards: names(b.boards) }), ...(b.delete === true && { delete: true }) }),
+    reply: b => act("reply", { id: number(b.id), text: text(b.text), hold: b.hold === true }),
+    "take-back": b => act("take-back", { id: number(b.id) }),
+    // What a phone can't decide, it can't undo either.
+    undo: async b => { const d = store.get<{ kind: string }>("select kind from decision where id=?", number(b.id) ?? 0); if (!d || !UNDOES.includes(d.kind)) throw new UserError(REFUSED); return act("undo", { id: number(b.id) }); },
+    send: b => { const of = list(b.to)?.flatMap(p => (Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [[p[0], p[1]]] : [])); if (!of) throw new UserError("Choose who gets this first."); return act("send", { design: word(b.design), to: of }); },
+    give: b => act("give", { id: number(b.id), to: number(b.to) }),
+  };
+  return async (what, b) => { if (typeof what !== "string" || !ASKS.has(what)) throw new UserError(REFUSED); return can[what as Ask](b && typeof b === "object" ? b : {}); };
+}
+
+/**
+ * What was written on a phone while this Mac was away: new comments, ones that were there already, and who gets them. A phone
+ * can leave this and nothing else. It runs inside one change.
+ */
+export type Left = { at: number; ref: string; say: With[]; send: [comment: number, session: number][]; to: number | null };
+/** Words that found no place, and what they were about: a design that is archived, has no boards any more, or isn't on this Mac. */
+export type Unplaced = { about: string; why: "archived" | "empty" | "gone"; text: string };
+/** Null when the store says no to it, which it also would the next time. What goes wrong otherwise is thrown on, so that it is tried again. */
+const said = <T>(f: () => T): T | null => { try { return f(); } catch (e) { if (e instanceof UserError) return null; throw e; } };
+/**
+ * The design may have changed meanwhile, and the phone has said that this was sent. So each comment goes where it was meant to,
+ * also when its board is in another design by now, or else on the whole design. If there is no such place, or it was put away, where
+ * nobody would see the comment, its words are handed to `lose`. One that has no place doesn't take the others with it.
+ *
+ * One may be here already: the Mac took it just before it fell asleep, and the phone never heard. It isn't made again, but it is
+ * sent, and gets the words it has on the phone by now, unless they were changed here.
+ */
+export function take(store: Store, b: Partial<Left>, before: Before, lose: (u: Unplaced) => void): void {
+  const at = (ref: unknown) => said(() => store.resolve(word(ref) ?? "")), there = (s: unknown): s is number => Number.isFinite(s) && store.get("select 1 from session where id=?", s as number) !== null, out = new Map<number, { design: Design; to: [number, number][] }>();
+  const goes = (design: Design, comment: number, to: number) => { const o = out.get(design.id) ?? { design, to: [] }; o.to.push([comment, to]); out.set(design.id, o); };
+  for (const raw of list(b.say) ?? []) {
+    if (!raw || typeof raw !== "object") continue; const words = typeof raw.text === "string" ? raw.text.trim() : "", once = onceOf(raw); if (!words) continue; const goesTo = there(raw.to) ? raw.to : b.to;
+    if (once && !before.firstTime(once)) {
+      const was = before.is(once), c = was && store.get<Comment>("select * from comment where id=? and state='waiting'", was.id); if (!c) continue;
+      const d = store.get<Design>("select * from design where id=?", c.design_id)!; if (words !== was.words && store.messages(c.id)[0]?.text === was.words && said(() => { store.editDraft(c, { text: text(raw.text) }); return true; })) before.became(once, c.id, words);
+      if (there(goesTo)) goes(d, c.id, goesTo); continue;
+    }
+    const c = said(() => comment(raw)), on = c?.boards ? null : at(raw.board), home = on ?? at(raw.design) ?? at(b.ref), away = home && store.archived(home.project.id, home.design.id), board = on?.board && !store.archived(on.project.id, on.design.id, on.board.id) ? on.board : null;
+    const about = c && { text: c.text, to: null, state: c.note ? "note" as const : "waiting" as const }; let made: { id: number } | null = null;
+    if (c && about && home && !away) {
+      const { design } = home; if (c.boards) made = said(() => store.commentAll(design, c.boards!, about));
+      if (board) made = said(() => store.comment(design, board, { ...about, el: c.el, rect: c.el ? undefined : c.rect, trail: c.trail, built: c.built })) ?? said(() => store.comment(design, board, { ...about, rect: c.rect ?? { x: 0, y: 0, w: board.w, h: board.h } }));
+      made ??= said(() => store.commentAll(design, store.boards(design.id).map(b => b.slug), about));
+    }
+    if (!made) { lose({ about: home?.design.name ?? word(b.ref) ?? "", why: away ? "archived" : home ? "empty" : "gone", text: words.slice(0, MOST_WORDS) }); continue; }
+    if (once) before.became(once, made.id, words); if (there(goesTo)) goes(home!.design, made.id, goesTo);
+  }
+  // One that was there already may have gone to another design with its board.
+  for (const p of list(b.send) ?? []) if (Array.isArray(p) && there(p[1])) { const d = store.get<Design>("select d.* from comment c join design d on d.id=c.design_id where c.id=? and c.state='waiting'", number(p[0]) ?? 0); if (d) goes(d, p[0], p[1]); }
+  // What can't be sent stays there, and shows as not sent.
+  for (const { design, to } of out.values()) said(() => store.sendReview(design, to));
+}

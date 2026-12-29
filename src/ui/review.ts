@@ -9,7 +9,7 @@ type Of = Pick<View, "version" | "open" | "comments">;
 /** What waits to be sent, as the boards are listed: first what is about all of them. */
 export function toSend(v: Of & Pick<View, "boards">): Comment[] {
   if (v.version !== v.open) return []; const at = new Map(v.boards.map((b, i) => [b.id, i])), place = (c: Comment) => at.get(c.board_id) ?? -1;
-  return v.comments.filter(c => c.state === "waiting" && (c.boards ? c.boards.length > 0 : at.has(c.board_id))).sort((a, b) => place(a) - place(b) || a.n - b.n);
+  return v.comments.filter((c: Comment) => c.state === "waiting" && !c.going && (c.boards ? c.boards.length > 0 : at.has(c.board_id))).sort((a, b) => place(a) - place(b) || a.n - b.n);
 }
 /** Your words in a line of the list: what you say back once something was changed, and otherwise what you asked for. */
 export const yourWords = (c: Pick<Comment, "msgs" | "reply">): string => (c.reply ? c.msgs.findLast(m => m.who === "you") : c.msgs[0])?.text ?? "";

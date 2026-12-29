@@ -26,7 +26,7 @@ export function inside(start: { html: string; images: Record<string, string>; mo
   const listen = EventTarget.prototype.addEventListener, errors: string[] = [], note = (s: string) => { if (errors.length < 8 && !errors.includes(s)) errors.push(s.slice(0, 300)); };
   const me = d.currentScript!;
   // Said on the way out. A script can leave before the frame has loaded, and then the page sees only one load, like any other. The browser may not know any more which frame said it, so it says so itself.
-  const from = location.pathname.split("/").pop()!; listen.call(window, "pagehide", () => tell({ is: "left", from }));
+  const from = me.dataset.from ?? location.pathname.split("/").pop()!; listen.call(window, "pagehide", () => tell({ is: "left", from }));
 
   /* ---- put the board together, with nothing that runs ---- */
   const doc = new DOMParser().parseFromString(start.html, "text/html"), held: { at: Element; attrs: [string, string][]; text: string }[] = [], handlers: [Element, string, string][] = [];

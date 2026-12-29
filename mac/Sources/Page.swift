@@ -66,8 +66,17 @@ final class Web: WKWebView {
     if let s = ask["copy"] as? String { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(s, forType: .string); return (nil, nil) }
     if ask["drag"] != nil { if let e = web.pressed, NSEvent.pressedMouseButtons & 1 == 1 { window.performDrag(with: e) }; return (nil, nil) }
     if ask["zoom"] != nil { switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") { case "None": break; case "Minimize": window.performMiniaturize(nil); default: window.performZoom(nil) }; return (nil, nil) }
+    if ask["close"] != nil { window.performClose(nil); return (nil, nil) }
+    if let tall = ask["tall"] as? Double, !window.styleMask.contains(.resizable) { fit(tall); return (nil, nil) }
     return (await answer(ask), nil)
   }
+  /// As tall as what is in it, as far as the screen allows. The top stays where it is.
+  private func fit(_ tall: Double) {
+    let most = window.screen?.visibleFrame ?? window.frame, h = min(max(tall, 200), most.height); guard abs(h - window.frame.height) >= 1 else { return }
+    window.setFrame(NSRect(x: window.frame.minX, y: max(most.minY, window.frame.maxY - h), width: window.frame.width, height: h), display: true)
+  }
+  /// It is put away and not gone, and a page can have something to end then.
+  func windowWillClose(_ n: Notification) { run("dispatchEvent(new Event('shut'))") }
   func windowDidEnterFullScreen(_ n: Notification) { run("document.documentElement.classList.add('whole')") }
   func windowDidExitFullScreen(_ n: Notification) { run("document.documentElement.classList.remove('whole')") }
 }

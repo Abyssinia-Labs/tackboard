@@ -122,6 +122,9 @@ a.row:hover, .with:hover > a.row { background: var(--hover); }
 .word > span:not(.pin) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .word .need, .word > small { flex: none; font-size: 13px; }
 .word .need { color: var(--ink); }
+/* Mostly it is there before anybody could read this. */
+.word > .soon { animation: soon .2s .7s backwards; }
+@keyframes soon { from { opacity: 0; } }
 .word.on { background: var(--card); box-shadow: var(--ring); color: var(--ink); }
 .said .word { align-items: flex-start; padding: 3px 0; color: var(--card-soft); }
 .said .word:hover, .said .word.on { background: none; box-shadow: none; color: var(--ink); }
@@ -509,6 +512,7 @@ body:has(.strip) .corner { bottom: calc(var(--strip) + 8px); }
 .corner { position: fixed; z-index: 40; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 8px; width: max-content; max-width: min(340px, calc(100vw - 40px)); }
 .slip { padding: 14px 16px; border-radius: 12px; background: var(--card); box-shadow: var(--lift); }
 .slip .does { margin-top: 10px; }
+.lone-words blockquote { max-height: 132px; margin: 8px 0 2px; padding: 8px 10px; border-radius: 8px; background: var(--fill); overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .slip.note { display: flex; align-items: center; gap: 14px; }
 .slip.note p { flex: 1; }
 .slip.note .btn { flex: none; }
@@ -544,7 +548,22 @@ body:has(.pop, .form, .panel, .give, input:focus, textarea:focus) .slip.note kbd
   /* The switch, the button and "?" all fit beside each other; what the line says is still read out. */
   .strip { gap: 8px; } .strip .btn.all .wide { display: none; } .strip .btn.all ~ p { position: absolute; } .strip .ask { margin-left: auto; }
 }
-@media (max-width: 379px) { .strip .btn.all svg { display: none; } }
+@media (max-width: 379px) { .strip .btn.all svg, .strip:not(:has(.look)) .again svg { display: none; } }
+/* On a phone, and in a window as narrow as one. "?" opens the keys there, too, without a button. */
+@media (max-width: 459px) {
+  .strip .ask { display: none; }
+  /* What the line says is there whole or not at all: without room for it, it wraps out of sight and is only read out. */
+  .strip p { display: flex; flex-wrap: wrap; height: 20px; line-height: 20px; }
+  .strip p::before { content: ""; width: 1px; height: 20px; }
+  .strip p > span { flex: none; }
+  .strip .seg:last-of-type { margin-left: auto; }
+  /* What you see, what a tap does and the size: all three beside each other. */
+  .strip:has(.do) .look .long, .strip:has(.look) .again .long { display: none; } .strip:has(.look):has(.do) .seg button { padding: 0 7px; }
+  .strip:has(.look):has(.do) p:not(.warns) { position: absolute; width: 1px; margin: 0; }
+  /* Except for what the switch beside it doesn't say already. */
+  .strip p.warns { position: absolute; left: 0; right: 0; bottom: 100%; display: block; height: auto; margin: 0; padding: 5px 2px; background: var(--ground); white-space: normal; }
+}
+@media (max-width: 379px) { .strip:has(.look):has(.again) { gap: 6px; } .strip:has(.look):has(.again) .seg button { padding: 0 6px; font-size: 13px; } .strip:has(.look) .again { padding: 0 7px; } }
 .bar + .view:has(> .stage) { padding: 12px 12px var(--strip); }
 .bar + .view .pics, .bar + .view .home { margin-top: 0; }
 .card.under { margin: 16px 0 0; padding: 12px 14px 14px; }
@@ -572,7 +591,7 @@ body:has(.pop) .choice { position: static; }
 div:has(> .bar) ~ .give { width: calc(100vw - 24px); }
 body:has(.give) .bar + .view { padding-bottom: 330px; }
 @media (max-width: 640px) {
-  .bar kbd, .where span, .strip p span, .strip kbd, .strip a span, .strip .seg span, .choice .shows { display: none; }
+  .bar kbd, .where span, .strip p span span, .strip kbd, .strip a span, .strip .seg span, .choice .shows { display: none; }
   /* There is no room for a sentence, and the switch says it already. */
   .strip .look ~ p { opacity: 0; }
   .connect { grid-template-columns: 1fr auto; }
@@ -629,3 +648,55 @@ body:has(.give) .bar + .view { padding-bottom: 330px; }
 .own .tog::after { content: ""; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--card); transition: transform .15s cubic-bezier(.2, 0, 0, 1); }
 .own .tog[aria-checked="true"] { background: var(--solid); opacity: 1; }
 .own .tog[aria-checked="true"]::after { transform: translateX(16px); background: var(--on-solid); }
+
+.own.set .sheet + .sheet { margin-top: 14px; }
+.own.set > .fine { margin: 16px 2px 0; }
+.own.scan { padding-top: 64px; }
+.scan > .sheet { display: flex; gap: 30px; align-items: center; padding: 26px; }
+/* A camera reads dark on light, so this stays as it is in the dark. */
+.scan .code { flex: none; box-sizing: border-box; width: 276px; height: 276px; padding: 14px; border-radius: 12px; background: #fff; box-shadow: 0 0 0 1px var(--line); }
+.scan .code svg { display: block; width: 100%; height: 100%; fill: #131514; }
+.scan .code + div { flex: 1; align-self: stretch; display: flex; flex-direction: column; align-items: flex-start; padding: 6px 0; }
+.scan .sheet p { margin-top: 10px; font-size: 16px; line-height: 23px; color: var(--card-soft); }
+.scan .sheet .what { margin: 0; font-size: 24px; line-height: 29px; font-weight: 750; letter-spacing: -.5px; text-wrap: balance; color: inherit; }
+.scan .sheet .fine { margin-top: auto; font-size: 14px; line-height: 20px; }
+.scan .sheet .btn { margin-top: 18px; }
+.scan .beneath { display: flex; gap: 24px; align-items: center; margin: 18px 2px 0; }
+.scan .beneath .fine { flex: 1; margin: 0; }
+.scan .beneath .btn { flex: none; }
+.own.lone { margin: 0 30px; }
+
+/* ---- on a phone ---- */
+.own.ph { display: flex; flex-direction: column; min-height: 100dvh; max-width: 480px; margin: 0 auto; padding: 22px 20px 24px; }
+.ph .brand { display: flex; align-items: center; gap: 11px; font-weight: 700; font-size: 17px; letter-spacing: -.2px; }
+.ph h1 { margin-top: 44px; font-size: 32px; line-height: 37px; letter-spacing: -.8px; text-wrap: balance; }
+.ph .lead { margin-top: 12px; font-size: 17px; line-height: 25px; color: var(--soft); text-wrap: pretty; }
+.ph .sheet { margin-top: 26px; }
+.ph .line2 > .icon { width: 22px; padding: 0; margin-right: 2px; }
+.ph .steps .line2 > i { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 13px 13px 13px 4px; background: var(--solid); color: var(--on-solid); font: 700 14px/1 "Host Grotesk", system-ui, sans-serif; }
+.ph .steps .line2 > div { font-weight: 600; font-size: 16px; line-height: 22px; }
+.ph .base { display: grid; gap: 10px; margin-top: auto; padding-top: 28px; }
+.ph .base .fine { margin-top: 4px; }
+.ph .fine b { color: var(--ink); }
+.own.ph .big, .slip.far .big { min-height: 52px; margin-top: 0; border-radius: 13px; font-size: 17px; }
+.own .big.calm { background: var(--fill); color: var(--ink); }
+.slip.far { padding: 16px; border-radius: 14px; }
+.slip.far b { display: block; font-weight: 700; font-size: 16px; line-height: 21px; }
+.slip.far p { margin-top: 3px; font-size: 14px; line-height: 20px; color: var(--card-soft); }
+.slip.far.brief { display: flex; align-items: center; gap: 14px; padding: 12px; padding-left: 16px; }
+.slip.far.brief > div { flex: 1; }
+.slip.far .big.send { display: flex; align-items: center; width: 100%; margin-top: 14px; padding: 0 16px; background: var(--orange); color: var(--on-orange); font-weight: 700; }
+.corner:has(.slip.far) { left: 12px; right: 12px; bottom: 16px; width: auto; max-width: 480px; margin: 0 auto; }
+body:has(.strip) .corner:has(.slip.far) { bottom: 60px; }
+body:has(.strip) .corner:has(.slip.far .send) { bottom: 8px; }
+/* The page ends that much later, so all of it can be scrolled out from under the note. `--note` is how tall it is: see phone.tsx. */
+body:has(.slip.far:not(.calm)) .view { padding-bottom: calc(var(--strip) + var(--note, 0px) + 24px); }
+/* With nothing to do about it, it stands above the page and lies over nothing. */
+.corner:has(.slip.calm) { bottom: auto; top: 12px; }
+body:has(.bar) .corner:has(.slip.calm), body:has(.strip) .corner:has(.slip.calm) { bottom: auto; }
+body:has(.bar) .corner:has(.slip.calm) { top: 66px; }
+body:has(.slip.calm) .view { padding-top: calc(var(--note, 0px) + 24px); }
+/* What you write comes first. */
+body:has(.pop) .slip.far { visibility: hidden; }
+/* No keys to press there. */
+@media (hover: none) and (pointer: coarse) { kbd, .strip .ask { display: none; } }

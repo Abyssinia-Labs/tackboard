@@ -9,6 +9,7 @@ import { ReviewCtx, type Writing, drewLine, writings, yourWords, sendWord } from
 import { Differences, type Sites } from "./differences";
 import { wordsFor } from "../steps";
 import { By, Dot, Icon, Key, Panel, Part, Pin } from "./parts";
+import { may } from "./wire";
 import { type Of, redraw, reopen, shut, type as typed, unsent, useUnsent, write as open } from "./unsent";
 
 type Props = {
@@ -29,6 +30,9 @@ function useShut(c: Of, b: Board | null) { const { route, go, say } = useContext
 /** The one main button there is. Enter presses it. */
 const lead = (on: boolean) => ({ class: `btn${on ? " main" : ""}`, "data-enter": on ? "" : undefined });
 
+/** What a phone leaves to the Mac. */
+const OnMac = ({ children }: { children: ComponentChildren }) => <p class="soft">{children} on your Mac.</p>;
+
 /** What needs you comes first and has the only main button. The rest is folded up meanwhile. */
 export function Talk(p: Props) {
   const { v, act } = useContext(Ctx), { b, cs, pick, page } = p, all = inOrder(cs), yours = all.filter(c => c.state === "asked" || c.state === "done"), changed = yours.filter(c => c.state === "done" && !c.same), rest = all.filter(c => !yours.includes(c));
@@ -38,7 +42,7 @@ export function Talk(p: Props) {
   const two = pick && b && <Two key={pick.id} {...p} b={b} x={pick} />, other = <>
     {p.since}
     {yours.filter(c => c.state === "asked" || changed.includes(c)).map(said)}
-    {together && <>{look}<div class="does"><button type="button" {...lead(first === changed[0])} onClick={() => act("keep", { ids: changed.map(c => c.id) }, `Kept ${changed.length === 2 ? "both" : `all ${changed.length}`} changes.`)}>{changed.length === 2 ? "Keep both" : `Keep all ${changed.length}`} {first === changed[0] && <Key>⏎</Key>}</button></div></>}
+    {together && (may("keep") ? <>{look}<div class="does"><button type="button" {...lead(first === changed[0])} onClick={() => act("keep", { ids: changed.map(c => c.id) }, `Kept ${changed.length === 2 ? "both" : `all ${changed.length}`} changes.`)}>{changed.length === 2 ? "Keep both" : `Keep all ${changed.length}`} {first === changed[0] && <Key>⏎</Key>}</button></div></> : look)}
     {yours.filter(c => c.state === "done" && c.same).map(said)}
     {b && turn(page) && <Real key={`${page.board_id} ${page.state}`} {...{ b, page }} point={p.point} main={!pick && !yours.length} keys={!pick && !yours.some(c => c.state === "asked")} />}
     {rest.map(c => (plain(c) ? <Line key={c.id} c={c} hot={p.setHot} /> : !busy && stuck(c) ? said(c) : <Folded key={c.id} c={c} {...p} />))}
@@ -67,7 +71,7 @@ function Two({ b, x, side, setSide, neither, more, under, onName }: Props & { b:
   return <>
     <p ref={me} style={wait}>{t.intro} Pick one to see it on the board.</p>
     <div class="two">{([1, 2] as const).map((n, i) => <button key={n} type="button" class="tile" aria-pressed={side === n} aria-label={`Show ${[t.titles[i], !same && `by ${who[i]}`].filter(Boolean).join(", ")} on the board`} onClick={() => setSide(n)}><Part b={b} hash={i ? x.hash : b.hash} els={els[i]!} most={under ? 120 : 150} onDoc={on(i as 0 | 1)} /><span><em style={wait}>{t.titles[i]}{!same && <small>{who[i]}</small>}</em>{side === n && <small class="shows">On the board</small>}<Key>{n}</Key></span></button>)}</div>
-    <div class="does"><button type="button" {...lead(true)} onClick={() => act("choose", { id: x.id, take: side === 2, said: told?.said[i] }, t.did[i])}><span style={wait}>{t.does[i]}</span> <Key>⏎</Key></button><button type="button" class="btn" onClick={() => neither(from)}>Neither</button></div>
+    {!may("choose") ? <OnMac>Choose one</OnMac> : <div class="does"><button type="button" {...lead(true)} onClick={() => act("choose", { id: x.id, take: side === 2, said: told?.said[i] }, t.did[i])}><span style={wait}>{t.does[i]}</span> <Key>⏎</Key></button><button type="button" class="btn" onClick={() => neither(from)}>Neither</button></div>}
     {more > 0 && <p class="soft">{more} more to choose on this board</p>}
   </>;
 }
@@ -75,8 +79,8 @@ function Two({ b, x, side, setSide, neither, more, under, onName }: Props & { b:
 /** One comment, as one line. Pressing it shows it where it is. What needs you says so; what you haven't sent says nothing, because the button below counts it. */
 export function Line({ c, hot }: { c: Comment; hot?: (id: number | null) => void }) {
   const { v } = useContext(Ctx), { open, on } = useContext(ReviewCtx), mine = c.state === "done" || c.state === "asked", words = c.state === "waiting" || c.state === "note" ? unsent(c)?.text.trim() || yourWords(c) : yourWords(c);
-  const lost = (c.state === "sent" || c.state === "working") && fateOf(c, v.sessions.find(s => s.id === c.to_session)).stuck, is = c.state === "waiting" ? null : lost ? "Unread" : WORD[c.state];
-  return <button type="button" class={`word${on === c.id ? " on" : ""}`} aria-current={on === c.id ? "true" : undefined} title={words.length > 30 ? words : undefined} onClick={() => open(c)} onPointerEnter={() => hot?.(c.id)} onPointerLeave={() => hot?.(null)}><Pin n={c.n} on={mine} /><span>{words}</span>{mine ? <b class="need"><Dot />{c.state === "asked" ? "Question" : c.same ? "No change" : "Changed"}</b> : is && <small>{is}</small>}</button>;
+  const lost = (c.state === "sent" || c.state === "working") && fateOf(c, v.sessions.find(s => s.id === c.to_session)).stuck, is = c.going ? "On its way" : c.state === "waiting" ? null : lost ? "Unread" : WORD[c.state];
+  return <button type="button" class={`word${on === c.id ? " on" : ""}`} aria-current={on === c.id ? "true" : undefined} title={words.length > 30 ? words : undefined} onClick={() => open(c)} onPointerEnter={() => hot?.(c.id)} onPointerLeave={() => hot?.(null)}><Pin n={c.n} on={mine} /><span>{words}</span>{mine ? <b class="need"><Dot />{c.state === "asked" ? "Question" : c.same ? "No change" : "Changed"}</b> : is && <small class={c.going ? "soon" : undefined}>{is}</small>}</button>;
 }
 
 const WORD: Record<string, string> = { working: "Working", note: "Note", sent: "Sent" };
@@ -94,7 +98,7 @@ function Said({ b, c, here, bring, gone, hot, setHot, main = false, keys, group,
   const by = (who: string) => { const id = Number(who.slice(1)); return v.sessions.some(s => s.id === id) ? nameOf(v, id) : name; };
   const had = (c.state === "sent" && (c.handed_at !== null || c.reply)) || c.state === "working"; // Then the first agent may be on it.
   const give = (words: string, calm: boolean) => <><button type="button" data-opens class={`btn${calm ? " quiet" : ""}`} aria-expanded={menu} onClick={() => setMenu(!menu)}>{words}</button>{menu && <Agents to={null} not={c.to_session} close={() => setMenu(false)} pick={to => { setMenu(false); if (to) void act("give", { id: c.id, to }, had ? `${nameOf(v, to)} has it now. ${name} is told to leave it.` : undefined); }} />}</>;
-  const keep = (words: string) => <button type="button" {...(c.same ? { class: "btn" } : lead(main))} onClick={() => act("keep", { ids: [c.id] }, c.same ? `Comment ${c.n} is closed.` : `Kept the change from comment ${c.n}.`)}>{words} {!c.same && enter}</button>;
+  const keep = (words: string) => may("keep") && <button type="button" {...(c.same ? { class: "btn" } : lead(main))} onClick={() => act("keep", { ids: [c.id] }, c.same ? `Comment ${c.n} is closed.` : `Kept the change from comment ${c.n}.`)}>{words} {!c.same && enter}</button>;
   /** A reply nobody read comes back into its field. Anything else goes, and an agent that has it is told. */
   const takeBack = async () => {
     const words = c.reply ? last : null, before = c.msgs[c.msgs.length - 2]; if (!(await act("take-back", { id: c.id }, words ? undefined : `Your comment is taken back.${c.edits === null ? ` ${name} is told to leave it.` : ""}`))) return;
@@ -105,7 +109,7 @@ function Said({ b, c, here, bring, gone, hot, setHot, main = false, keys, group,
     case "sent": case "working": { const f = fateOf(c, s); now = <p><strong>{name}</strong> {f.says}</p>; does = <>{f.stuck && give("Choose another", false)}{c.edits !== null ? <button type="button" class="btn" onClick={() => setWrite("edit")}>Edit</button> : !f.stuck && <button type="button" class="btn" onClick={() => setWrite("reply")}>Add to it</button>}{take}{!f.stuck && c.state === "sent" && give("Give it to another", true)}</>; break; }
     case "asked": { const o = last?.options ?? []; does = <>{o.map((o, i) => <button key={o} type="button" data-answer={keys ? i + 1 : undefined} class={`btn${i || !main ? "" : " main"}`} onClick={async () => { if (await act("reply", { id: c.id, text: o })) setWrite(null); }}>{o} {keys && <Key>{i + 1}</Key>}</button>)}{o.length ? <button type="button" class="btn quiet" onClick={() => setWrite("reply")}>Say something else</button> : <button type="button" {...lead(main)} onClick={() => setWrite("reply")}>Answer {enter}</button>}{take}</>; break; }
     case "done":
-      now = c.same && <p class="soft">{c.boards ? "None of these boards has changed since you asked." : c.built ? "The picture of the page is the same as when you asked." : "Nothing on this board has changed since you asked."}</p>;
+      now = !c.same ? !may("keep") && <OnMac>You can keep it</OnMac> : <p class="soft">{c.boards ? "None of these boards has changed since you asked." : c.built ? "The picture of the page is the same as when you asked." : "Nothing on this board has changed since you asked."}</p>;
       does = c.same ? <><button type="button" {...lead(main)} onClick={() => setWrite("reply")}>Not yet {enter}</button>{keep("Fine as it is")}</> : <>{keep("Keep")}<button type="button" class={`btn${group ? " quiet" : ""}`} onClick={() => setWrite("reply")}>Not yet</button></>;
   }
   /** Which boards, when you left some out. */
@@ -133,8 +137,8 @@ function Real({ b, page, point, main, keys }: { b: Board; page: Page; point: Pro
     {!asked && page.sample && <p class="soft">The picture shows sample data, not your signed-in app.</p>}
     {!asked && !page.now && <p class="soft">The design has changed since it built this.</p>}
     {write ? <Write c={c} to={page.to_session} mode={write} close={() => setWrite(null)} away={away} send={send} joins={!asked} ask={asked ? "Your answer" : "What is off?"} />
-      : asked ? <div class="does">{o.map((o, i) => <button key={o} type="button" data-answer={keys ? i + 1 : undefined} class={`btn${i || !main ? "" : " main"}`} onClick={async () => { if (await send(o)) setWrite(null); }}>{o} {keys && <Key>{i + 1}</Key>}</button>)}{o.length ? <button type="button" class="btn quiet" onClick={() => setWrite("reply")}>Say something else</button> : <button type="button" {...lead(main)} onClick={() => setWrite("reply")}>Answer {enter}</button>}</div>
-      : <div class="does"><button type="button" {...lead(main)} onClick={() => act("keep-page", { board: at }, "Kept the built page.")}>Keep {enter}</button><button type="button" class="btn" onClick={() => setWrite("reply")}>Not yet</button></div>}
+      : asked && !may("answer-page") ? <OnMac>Answer it</OnMac> : asked ? <div class="does">{o.map((o, i) => <button key={o} type="button" data-answer={keys ? i + 1 : undefined} class={`btn${i || !main ? "" : " main"}`} onClick={async () => { if (await send(o)) setWrite(null); }}>{o} {keys && <Key>{i + 1}</Key>}</button>)}{o.length ? <button type="button" class="btn quiet" onClick={() => setWrite("reply")}>Say something else</button> : <button type="button" {...lead(main)} onClick={() => setWrite("reply")}>Answer {enter}</button>}</div>
+      : <div class="does">{may("keep-page") && <button type="button" {...lead(main)} onClick={() => act("keep-page", { board: at }, "Kept the built page.")}>Keep {enter}</button>}<button type="button" class="btn" onClick={() => setWrite("reply")}>Not yet</button></div>}
   </article>;
 }
 
@@ -151,7 +155,7 @@ function Decided({ b, n }: { b: Board | null; n: number }) {
         : i.kind === "deleted" ? <><p class="you"><Pin n={i.n} on={false} /><span>{i.text}</span></p><p class="soft">You deleted this before anyone got it.</p></>
         : i.kind === "page" ? <p>You kept the built page.</p>
         : <><p>{i.said}</p>{by !== over && !i.neither && <p class="soft">By {by}</p>}</>}
-      <div class="does"><small>{when(i.at)}</small>{i.undo !== null && <button type="button" class="btn quiet" onClick={() => undo(i.undo!)}>{i.with > 1 ? `Undo all ${i.with}` : "Undo"}</button>}</div>
+      <div class="does"><small>{when(i.at)}</small>{i.undo !== null && (may("keep") || i.kind === "deleted" || (i.kind === "comment" && i.back)) && <button type="button" class="btn quiet" onClick={() => undo(i.undo!)}>{i.with > 1 ? `Undo all ${i.with}` : "Undo"}</button>}</div>
     </article>; })}
   </section>;
 }

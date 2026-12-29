@@ -4,7 +4,8 @@ import AppKit
   private let service = Service()
   private lazy var watch = Watch(service, looking: { [unowned self] in NSApp.isActive && page.window.isVisible && !page.window.isMiniaturized }, show: { [unowned self] in show($0) }, gone: { [unowned self] in await again(after: service.at) })
   private lazy var page = Page(path: "/", title: "Tackboard", size: NSSize(width: 1280, height: 800), least: NSSize(width: 480, height: 420), name: "Main") { [unowned self] in await answer($0) }
-  private lazy var prefs = Page(path: "/-/settings", title: "Settings", size: NSSize(width: 640, height: updates?.on == nil ? 680 : 744), least: nil, name: "Settings") { [unowned self] in await answer($0) }
+  private lazy var prefs = Page(path: "/-/settings", title: "Settings", size: NSSize(width: 640, height: updates?.on == nil ? 812 : 876), least: nil, name: "Settings") { [unowned self] in await answer($0) }
+  private lazy var phones = Page(path: "/-/phones", title: "Phones", size: NSSize(width: 640, height: 480), least: nil, name: "Phones") { [unowned self] in await answer($0) }
   private var ready = false, updates: Updates?
 
   func applicationDidFinishLaunching(_ n: Notification) { updates = Updates(); NSApp.mainMenu = menu(); page.bring(); Task { await begin() } }
@@ -17,7 +18,7 @@ import AppKit
   /// The service was away for a while and is started again. It can be at another address then.
   private func again(after was: URL) async {
     guard (try? await service.start()) != nil, service.at != was else { return }
-    page.open(service.at); if prefs.web.url != nil { prefs.open(service.at) }
+    page.open(service.at); if prefs.web.url != nil { prefs.open(service.at) }; if phones.web.url != nil { phones.open(service.at) }
   }
   /// A window that closes is only put away, so it is there at once when you want it again.
   func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { false }
@@ -36,6 +37,7 @@ import AppKit
     switch ask["show"] as? String {
     case "folder": NSWorkspace.shared.activateFileViewerSelecting([Place.home])
     case "login": service.openLoginItems()
+    case "phones": if phones.web.url == nil { phones.open(service.at) } else if !phones.window.isVisible { phones.run("dispatchEvent(new Event('shown'))") }; phones.bring()
     case "update": updates?.check()
     case "notifications": NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")")!)
     default: break
@@ -52,7 +54,7 @@ import AppKit
   @objc private func settings() { if ready, prefs.web.url == nil { prefs.open(service.at) }; if ready { prefs.bring() } }
   @objc private func check() { updates?.check() }
   @objc private func home() { page.bring() }
-  @objc private func again() { (NSApp.keyWindow === prefs.window ? prefs : page).web.reload() }
+  @objc private func again() { (NSApp.keyWindow === prefs.window ? prefs : NSApp.keyWindow === phones.window ? phones : page).web.reload() }
   @objc private func back() { page.web.goBack() }
   @objc private func forward() { page.web.goForward() }
   @objc private func keys() { page.bring(); page.run("dispatchEvent(new Event('keys'))") }

@@ -25,6 +25,7 @@
     "test",
     "bench",
     "scripts",
-    "site"
+    "site",
+    "relay"
   ]
 }

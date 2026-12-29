@@ -2,6 +2,7 @@
 import type { Snap } from "../inside";
 import { trailOf, type Trail } from "../steps";
 import { find } from "./lib";
+import { way } from "./wire";
 
 /** Not a place of its own when counting the way down to something a script made. The frame counts the same way. */
 const counts = (e: Element) => !/^(script|style|noscript|template|x-none)$/i.test(e.tagName) && !e.hasAttribute("data-veil");
@@ -19,7 +20,7 @@ export function spotted(doc: Document | null, el: string, inside?: string | null
 }
 /** As the frame writes it: "e12/0/2". */
 export const fromPlace = (doc: Document | null, at: string) => { const [el, ...way] = at.split("/"); return el ? spotted(doc, el, way.join("/")) : null; };
-export const trail = (steps: Trail["steps"], e: Element | null, inside?: string): Trail | null => trailOf({ steps, inside, made: inside && e ? e.outerHTML.replace(/ data-id="~\d+"/g, "").slice(0, 400) : undefined });
+export const trail = (steps: Trail["steps"], e: Element | null, inside?: string): Trail | null => trailOf({ steps, inside, made: inside && e ? way.asDrawn(e.outerHTML).replace(/ data-id="~\d+"/g, "").slice(0, 400) : undefined });
 
 const latin = (r: string) => !r || r === "U+0-10FFFF" || /U\+0{1,4}(-|\b)/i.test(r), wait = (ms: number) => new Promise<void>(ok => setTimeout(ok, ms));
 /**
@@ -31,7 +32,7 @@ export async function hold(doc: Document, snap: Snap): Promise<boolean> {
   const cut = new Promise<boolean>(ok => { doc.addEventListener("securitypolicyviolation", e => { if (e.blockedURI.includes("sealed.invalid")) ok(true); }); setTimeout(() => ok(false), 1500); });
   const m = doc.createElement("meta"); m.httpEquiv = "Content-Security-Policy"; m.content = `default-src 'none'; style-src 'unsafe-inline'; img-src data: blob: ${location.origin}/image/; font-src data:; media-src data: blob:`; doc.head.prepend(m);
   const probe = doc.createElement("img"); probe.src = "https://sealed.invalid/"; if (!(await cut)) { m.remove(); return false; }
-  const next = new DOMParser().parseFromString(snap.html, "text/html");
+  const next = new DOMParser().parseFromString(await way.draws(snap.html), "text/html");
   for (const e of next.querySelectorAll("script, noscript, template, iframe, frame, object, embed, link, meta, base, style[data-link]")) e.remove();
   const known = new Set<string>(); let n = 0;
   for (const e of next.body.querySelectorAll("*")) { const id = e.getAttribute("data-id"); if (id && !id.startsWith("~") && !known.has(id)) known.add(id); else if (!e.closest("svg") || e.tagName.toLowerCase() === "svg") { if (counts(e)) e.setAttribute("data-id", `~${n++}`); } else e.removeAttribute("data-id"); }

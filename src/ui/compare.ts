@@ -2,17 +2,15 @@
 import type { Differs } from "../store";
 import { type Area, type Pixels, differ, empty, moved } from "./differ";
 import { type Board, type Box, areaName, boxOf, covers, elementName, find, picture, under } from "./lib";
+import { way } from "./wire";
 
 /** A line of the list: what differs, why, and where in each of the two. */
 export type Line = { what: string; why: string | null; design: Box | null; built: Box | null };
 /** Null: the page is laid out so differently that naming single places would say nothing. */
 export type Unsaid = Line[] | null;
 
-const wait = (ms: number) => new Promise(ok => setTimeout(ok, ms));
 async function pixels(url: string, w: number): Promise<Pixels> {
-  let r = await fetch(url); // A picture that was taken before everything was there isn't kept, and is taken again.
-  for (let i = 0; i < 3 && r.ok && r.headers.get("cache-control") === "no-store"; i++) { await wait(1500); r = await fetch(url); }
-  if (!r.ok) throw new Error(`${url} isn't there.`); const i = await createImageBitmap(await r.blob()), h = Math.max(1, Math.round(w * i.height / i.width)), g = new OffscreenCanvas(w, h).getContext("2d", { willReadFrequently: true })!;
+  const i = await createImageBitmap((await way.file(url)).blob), h = Math.max(1, Math.round(w * i.height / i.width)), g = new OffscreenCanvas(w, h).getContext("2d", { willReadFrequently: true })!;
   g.imageSmoothingQuality = "high"; g.drawImage(i, 0, 0, w, h); i.close(); return g.getImageData(0, 0, w, h);
 }
 

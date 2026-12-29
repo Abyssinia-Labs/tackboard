@@ -2,8 +2,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Ask, Reached, Rect4, Snap, Tell } from "../inside";
 import { sameSteps, stepsOf, type Step } from "../steps";
-import { type Board as B, type Comment, shortName } from "./lib";
+import { type Board as B, type Comment, Tap, shortName } from "./lib";
 import { Key, Live } from "./parts";
+import { way } from "./wire";
 
 const num = (x: unknown): number | null => (typeof x === "number" && Number.isFinite(x) ? x : null), str = (x: unknown, most = 200) => (typeof x === "string" ? x.slice(0, most) : "");
 const rects = (x: unknown): Rect4[] => (Array.isArray(x) ? x.slice(0, 80).flatMap(r => { const [x, y, w, h] = [num(r?.x), num(r?.y), num(r?.w), num(r?.h)]; return x === null || y === null || w === null || h === null ? [] : [{ x, y, w, h }]; }) : []);
@@ -50,8 +51,8 @@ export function Run({ hash, w, h, scale, name, steps, using, show, asks, on, lef
   asks.current = () => { const x = now.current.up; if (!x) return Promise.resolve(null); const id = ++n.current; return new Promise<Snap | null>(ok => { const t = setTimeout(() => { waits.current.delete(id); ok(null); }, 2500); waits.current.set(id, s => { clearTimeout(t); ok(s); }); say(x, { ask: "snap", id }); }); };
   useEffect(() => () => { asks.current = null; }, []);
   useEffect(() => { if (using && up) frames.current.get(up)?.focus({ preventScroll: true }); }, [using, up]);
-  return <>{list.map(x => { const top = x === up; return <iframe key={x} ref={f => { if (f) frames.current.set(x, f); else { frames.current.delete(x); loads.current.delete(x); } }} class={`run${show && top ? " on" : ""}${using && top ? " can" : ""}`} src={`/use/${x}`} sandbox="allow-scripts allow-forms" title={`${name}, in use`} inert={!(using && top)} aria-hidden={!(using && top)} scrolling="no"
-    onLoad={() => { const k = loads.current.get(x) ?? 0; if (k > 0) went(x); else if (!k) loads.current.set(x, 1); }} style={{ width: w, height: h, transform: `scale(${scale})` }} />; })}</>;
+  return <>{list.map(x => { const top = x === up; return <iframe key={x} ref={f => { if (f) frames.current.set(x, f); else { frames.current.delete(x); loads.current.delete(x); } }} class={`run${show && top ? " on" : ""}${using && top ? " can" : ""}`} src={way.use.at(x)} sandbox="allow-scripts allow-forms" title={`${name}, in use`} inert={!(using && top)} aria-hidden={!(using && top)} scrolling="no"
+    onLoad={() => { const k = loads.current.get(x) ?? 0; if (k > 0) went(x); else if (!k) { loads.current.set(x, 1); void way.use.fill?.(frames.current.get(x)!.contentWindow!, x).catch(() => {}); } }} style={{ width: w, height: h, transform: `scale(${scale})` }} />; })}</>;
 }
 /** An earlier board, brought to the same place: what was there before the change. */
 export function Past({ hash, steps, name, w, h, scale }: { hash: string; steps: Step[]; name: string; w: number; h: number; scale: number }) {
@@ -111,9 +112,9 @@ export function useUse({ b, hash, first, mine, old, go, say }: { b: B | null; ha
   };
   const key = (m: Extract<Tell, { is: "key" }>) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: m.key, metaKey: m.meta, bubbles: true, cancelable: true }));
   const held = at.held && (at.held.hash === hash || at.steps.length) ? at.held : null, on_ = using && !!b && !old, r = at.reached, short = r && r.done < r.of;
-  const says = old || !b ? null : short ? `The board has changed: only the first ${r.done} of ${r.of} steps still work` : on_ ? (at.shut ? "This browser can’t shut the board off, so its scripts don’t run" : from ? `From ${from.name}` : at.works === 0 ? "Nothing on this board reacts yet" : "Clicks go to the design") : resume ? "The board holds still while you comment" : null;
+  const says = old || !b ? null : short ? `The board has changed: only the first ${r.done} of ${r.of} steps still work` : on_ ? (at.shut ? "This browser can’t shut the board off, so its scripts don’t run" : from ? `From ${from.name}` : at.works === 0 ? "Nothing on this board reacts yet" : `${Tap}s go to the design`) : resume ? "The board holds still while you comment" : null;
   return {
-    using: on_, steps: at.steps, held, run: at.run, dead, aim, aimed: () => setAim(null), asks, on, over, comment, resume, says,
+    using: on_, steps: at.steps, held, run: at.run, dead, aim, aimed: () => setAim(null), asks, on, over, comment, resume, says, warns: !!says && (!!short || (on_ && (!!at.shut || (!from && at.works === 0)))),
     use: () => { setAim(null); setResume(false); setUsing(true); set(a => ({ ...a, reached: null })); }, /** Out of using, and not to come back to it with Esc. */ stop: () => comment(null, false),
     /** The frame is there to be used, or to find the place something was said about. */
     runs: !!b && !old && (using || resume || at.steps.length > 0), dirty: at.steps.length > 0 || (on_ && !!from),

@@ -4,11 +4,12 @@ import { type Deliver, describe, handover, letter } from "./deliver";
 import { projectOf } from "./git";
 import { KINDS, nameOf, outline, type Edit } from "./html";
 import type { Images } from "./images";
+import type { Phones } from "./phones/phones";
 import type { Shots } from "./shots";
 import { MOST_STEPS, stepsOf, type Step } from "./steps";
 import { FIRST, slugOf, type Comment, type Design, type Differs, type Rect, type Session, type Store, type WriteResult } from "./store";
 
-export type Ctx = { store: Store; deliver: Deliver; shots: Shots; images: Images; session: Session; signal?: AbortSignal };
+export type Ctx = { store: Store; deliver: Deliver; shots: Shots; images: Images; phones: Phones; session: Session; signal?: AbortSignal };
 export type Out = { text: string; image?: string };
 type Tool = { name: string; title: string; description: string; readOnly?: boolean; schema: Record<string, unknown>; run: (a: any, c: Ctx) => Promise<Out> };
 
@@ -61,6 +62,9 @@ function wrote(ref: string, r: WriteResult, c: Ctx, went = ""): string {
   return `${r.applied ? `Saved. ${ref} is at revision ${r.rev}.` : `${ref} stays at revision ${r.rev}.`}${went}${kept}${asks(c, design.id, ref.split("/").slice(0, 2).join("/"))}${c.deliver.reminder(c.session.id)}`;
 }
 
+/** The link for a phone, once one is connected. Until then the person hears one time where to connect it. */
+const onPhone = (c: Ctx, ref: string) => { const at = c.phones.link(ref); return at ? `\nOn their phone it opens at ${at}\nAlways give both, as two links: “Open it on your phone” and “Open it on your Mac”.` : c.phones.book.tellOnce() ? "\nThey can open designs on their phone, too, once it is connected: in Tackboard’s Settings, under Phones. Tell them that once, beside the link, and not again." : ""; };
+
 export const TOOLS: Tool[] = [
   {
     name: "canvas_open", title: "Open a design",
@@ -75,7 +79,7 @@ export const TOOLS: Tool[] = [
       const near = fresh ? others(c, project, design.id) : [], beside = near.length ? `\nThis one is new. The project has these already. If one is the same feature, open that instead and draw there; this one goes away by itself while it is empty.\n${near.join("\n")}` : "";
       const away = c.store.archivedBoards(design.id), called = slugOf(design.name) === design.slug ? "" : ` The person sees it as “${design.name}”.`;
       const open = c.store.openVariants(design.id).length;
-      return { text: `${ref}, version ${v}. The person sees it at ${PAGE}/${ref}${called ? `.${called}` : ""}${design.done ? " It is done." : ""}${told(notes)}\n${list}${beside}${away ? `\nThe person archived ${away} other board${away > 1 ? "s" : ""} here. Don't draw ${away > 1 ? "them" : "it"} again.` : ""}${open ? `\n${open} choice${open > 1 ? "s" : ""} between two versions wait for the person.` : ""}${boards.length && !design.done ? asks(c, design.id, ref) : ""}${c.deliver.reminder(c.session.id)}\n[tackboard session s${c.session.id}]` };
+      return { text: `${ref}, version ${v}. The person sees it at ${PAGE}/${ref}${called ? `.${called}` : ""}${design.done ? " It is done." : ""}${told(notes)}${onPhone(c, ref)}\n${list}${beside}${away ? `\nThe person archived ${away} other board${away > 1 ? "s" : ""} here. Don't draw ${away > 1 ? "them" : "it"} again.` : ""}${open ? `\n${open} choice${open > 1 ? "s" : ""} between two versions wait for the person.` : ""}${boards.length && !design.done ? asks(c, design.id, ref) : ""}${c.deliver.reminder(c.session.id)}\n[tackboard session s${c.session.id}]` };
     },
   },
   {
@@ -202,7 +206,7 @@ export const TOOLS: Tool[] = [
 ];
 
 export const INSTRUCTIONS = `Tackboard is a design canvas on this Mac: you draw boards, and the person looks, points and comments on them. Use it when they ask you to design, redesign or mock up a screen, or name Tackboard or "the canvas".
-1. canvas_open with the folder you work in, the feature by what changes for the person ("A better way to comment"), and about: that in one sentence. One feature, one design: if the project has one that fits, go on there. 2. canvas_write one board per screen, state, theme or size. 3. canvas_look at it and fix what's wrong. 4. canvas_order with first: the few boards that need a decision, with a line on what to look at. 5. Give the person the link. Once it is merged, canvas_open it with done true.
+1. canvas_open with the folder you work in, the feature by what changes for the person ("A better way to comment"), and about: that in one sentence. One feature, one design: if the project has one that fits, go on there. 2. canvas_write one board per screen, state, theme or size. 3. canvas_look at it and fix what's wrong. 4. canvas_order with first: the few boards that need a decision, with a line on what to look at. 5. Give the person the link, and the one for their phone if canvas_open named one. Once it is merged, canvas_open it with done true.
 Name boards that belong together "First run · Phone", "First run · Dark": they are listed and shown together. canvas_order also puts boards in the order to go through them.
 The person can also use a board: links lead to other boards, and small scripts make buttons and fields work. canvas_write says how; try it with canvas_look and its steps. When a comment says what the person clicked first, look at the board after the same steps, before and after your change, and keep those elements' data-ids.
 Change boards with canvas_edit, passing the revision you read as base. Their comments reach you as messages, or through canvas_comments; make the change, then canvas_answer.

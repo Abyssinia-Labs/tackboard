@@ -7,6 +7,7 @@ const ROOT = join(import.meta.dir, ".."), DIST = join(ROOT, "dist");
 type Ui = { id: string; page: string; files: Map<string, { body: Uint8Array<ArrayBuffer>; type: string }> };
 /** Two pins that meet: yours, and your agent's. They are larger here than on the app's icon, so they are still two in a tab. */
 const LOGO = `%3Crect width='32' height='32' rx='7.300' fill='%23131514'/%3E%3Cpath d='M22.400 3.200a6.200 6.200 0 0 1 0 12.400h-4.700a1.500 1.500 0 0 1-1.500-1.500V9.400a6.200 6.200 0 0 1 6.200-6.200z' fill='%23ff6235'/%3E%3Cpath d='M9.600 28.800a6.200 6.200 0 0 1 0-12.400h4.700a1.500 1.500 0 0 1 1.500 1.500v4.700a6.200 6.200 0 0 1-6.200 6.200z' fill='%23f1f4f2'/%3E`;
+export const ICON = `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E${LOGO}%3C/svg%3E`;
 const TYPES: Record<string, string> = { js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8", woff2: "font/woff2" };
 
 async function bundle(id: string) {
@@ -52,7 +53,7 @@ export async function screens(): Promise<Ui> {
     const b = await readBuild(); id = b.id; for (const [f, body] of b.files) add(f, body);
   }
   const names = [...files.keys()], js = names.find(f => f.startsWith("main") && f.endsWith(".js"))!, css = names.find(f => f.endsWith(".css"));
-  const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>Tackboard</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E${LOGO}%3C/svg%3E">${css ? `<link rel="stylesheet" href="/ui/${css}">` : ""}</head><body><div id="app"></div><script type="module" src="/ui/${js}"></script></body></html>`;
+  const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>Tackboard</title><link rel="icon" href="${ICON}">${css ? `<link rel="stylesheet" href="/ui/${css}">` : ""}</head><body><div id="app"></div><script type="module" src="/ui/${js}"></script></body></html>`;
   return { id, page, files };
 }
 if (import.meta.main) console.log(await build());

@@ -1,0 +1,21 @@
+{
+  // Serves go.tackboard.sh: the phone's page as plain files, and the relay between a Mac and its phones. See worker.ts.
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "tackboard-go",
+  "main": "worker.ts",
+  "compatibility_date": "2026-09-25",
+  // Only calls to a group run code. Everything else is a file from out/go, made by `bun run go:build`.
+  "assets": { "directory": "../out/go", "run_worker_first": ["/g/*"] },
+  "durable_objects": { "bindings": [{ "name": "GROUPS", "class_name": "GroupObject" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GroupObject"] }],
+  // For each address that calls: how often it may connect, and how many groups it may make.
+  "ratelimits": [
+    { "name": "CALLS", "namespace_id": "4501", "simple": { "limit": 90, "period": 60 } },
+    { "name": "MAKES", "namespace_id": "4502", "simple": { "limit": 6, "period": 60 } }
+  ],
+  // Nothing about who calls is written down.
+  "observability": { "enabled": false },
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "go.tackboard.sh", "custom_domain": true }]
+}
