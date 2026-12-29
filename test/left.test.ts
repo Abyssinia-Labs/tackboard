@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { AGAIN, Phones } from "../src/phones/phones";
 import { type Design, Store } from "../src/store";
 import { random, toText } from "../src/wire/bytes";
-import { Phone } from "./phone";
+import { Phone, Studio } from "./phone";
 import { Relay, until } from "./relay";
 
 /** The Mac is in this process, so that its disk can be full. */
@@ -81,4 +81,19 @@ test("without any place its words are kept for the person, and the others are ta
   await leave([on("basket", "Rounder"), { ...on("start", "Darker"), board: "loaf/basket-page/start" }, { board: "loaf/order-page/basket", text: "  " }]); await until(() => waits() === 0); expect(said(other)).toEqual([["Darker", "sent"]]); expect(words()).toEqual([["Order page", "archived", "Rounder", "iPhone"]]);
   await leave([on("start", "Nowhere", { board: "cafe/menu/start" })], { ref: "cafe/menu" }); await until(() => waits() === 0); expect(words().at(-1)).toEqual(["cafe/menu", "gone", "Nowhere", "iPhone"]); await s.tx(() => s.putAway("loaf/basket-page/start", true)); await leave([on("start", "Empty", { board: "loaf/basket-page/start" })], { ref: "loaf/basket-page" }); await until(() => waits() === 0); expect(words().at(-1)).toEqual(["Basket page", "empty", "Empty", "iPhone"]);
   mac.stop(); start(); expect(words()).toHaveLength(3); for (const u of mac.view().unplaced) mac.seenUnplaced(u.id); expect(words()).toEqual([]);
+});
+/** What a phone does while the Mac is there, and the Mac's answer never reaches it. */
+const taken = async (text: string) => { const x = await Studio.up(); const p = await x.connect(), once = toText(random(16)), say = { board: `${x.at}/basket`, el: "e1", text, once }; await p.ask("comment", { ...say, to: null, send: false }); const v = await x.get(`design?ref=${x.at}`), id = v.comments[0].id; return { x, p, say, id, to: v.sessions[0].id as number, now: async () => (await x.get(`design?ref=${x.at}`)).comments.map((c: { id: number; state: string; msgs: { text: string }[] }) => [c.id, c.state, c.msgs[0]!.text]) }; };
+test("one the Mac took just before it fell asleep is still sent, once, with the words it has on the phone by then", async () => {
+  const t = await taken("Rounder"), leave = (text: string, to: number | null) => t.p.guest.leave({ at: Date.now(), ref: t.x.at, to: null, say: [{ ...t.say, text, to }], send: [] });
+  try {
+    await leave("Rounder", null); await leave("Rounder buns", null); await until(async () => (await t.now())[0][2] === "Rounder buns"); expect(await t.now()).toEqual([[t.id, "waiting", "Rounder buns"]]);
+    await leave("Rounder buns", t.to); await until(async () => (await t.now())[0][1] === "sent"); await leave("Too late", t.to); await Bun.sleep(300); expect(await t.now()).toEqual([[t.id, "sent", "Rounder buns"]]);
+  } finally { await t.x.end(); }
+}, 20_000);
+test("words that were changed on the Mac meanwhile stay", async () => {
+  const t = await taken("Rounder"); try { await t.x.post("draft", { id: t.id, text: "Much rounder" }); await t.p.guest.leave({ at: Date.now(), ref: t.x.at, to: null, say: [{ ...t.say, text: "Rounder", to: t.to }], send: [] }); await until(async () => (await t.now())[0][1] === "sent"); expect(await t.now()).toEqual([[t.id, "sent", "Much rounder"]]); } finally { await t.x.end(); }
+}, 20_000);
+test("one that came with an earlier parcel is sent by a later one", async () => {
+  const c = on("basket", "Rounder"); await leave([{ ...c, to: null }], { to: null }); await until(() => said().length === 1); expect(said()).toEqual([["Rounder", "waiting"]]); await leave([c]); await until(() => said()[0]![1] === "sent"); expect(said()).toHaveLength(1);
 });

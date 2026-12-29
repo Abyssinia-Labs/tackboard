@@ -201,7 +201,7 @@ export class Phones {
     const g = this.book.group, p = this.book.get(from); if (!g || !p) return; const key = await this.book.key(); let left: Partial<Left>;
     try { left = unpack(await openMail(key, this.ends(g, from), p.psk, b.slice(0, ID), b.slice(ID))).head as unknown as Partial<Left>; } catch { return; } // It isn't from that phone, or was altered.
     const now = Date.now(), n = this.book.unplaced.length; if (!Number.isFinite(left.at) || left.at! < now - MAIL_AGE || left.at! > now + 864e5) return;
-    await this.host.store.tx(() => { if (this.book.get(from) && this.book.firstTime(id)) take(this.host.store, left, id => this.book.firstTime(id), u => this.book.lose(u, p.name)); });
+    await this.host.store.tx(() => { if (this.book.get(from) && this.book.firstTime(id)) take(this.host.store, left, this.book, u => this.book.lose(u, p.name)); });
     if (this.book.unplaced.length !== n) this.host.changed();
   }
   /** One after the other, in the order the relay has them. What still stands in line when the line to the relay ends comes again with the next. */

@@ -122,6 +122,7 @@ create table if not exists moved_comment(design_id integer not null, n integer n
 create table if not exists phone(id text primary key, name text not null, psk blob not null, hash text not null, added integer not null, seen integer not null) without rowid;
 create table if not exists phones(key text primary key, value text not null) without rowid;
 create table if not exists had_mail(id text primary key, at integer not null) without rowid;
+create table if not exists had_comment(once text primary key, comment_id integer not null, words text not null, at integer not null) without rowid;
 `;
 /** Columns that came later. They may be empty, so an older build can still write to the same file. */
 const ADDED = [["comment", "asked_rev", "integer"], ["comment", "asked_at", "integer"], ["comment", "trail", "text"], ["comment", "built", "text"], ["comment", "undo_to", "text"], ["comment", "withdrawn", "integer"], ["comment", "boards", "text"], ["comment", "review", "integer"], ["page", "undo_to", "text"], ["page", "differs", "text"], ["page", "sample", "integer"],

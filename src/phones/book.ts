@@ -42,6 +42,10 @@ export class Book {
   /** Runs inside the change that it is part of. False: it was here before. */
   firstTime(mail: string): boolean { this.run("delete from had_mail where at<?", Date.now() - 2 * MAIL_AGE); if (this.store.get("select 1 from had_mail where id=?", mail)) return false; this.run("insert into had_mail values(?,?)", mail, Date.now()); return true; }
 
+  /** Which comment something with this number became, and with which words, for when more is said about it by that number. */
+  became(once: string, comment: number, words: string) { this.run("delete from had_comment where at<?", Date.now() - 2 * MAIL_AGE); this.run("insert or replace into had_comment(once, comment_id, words, at) values(?,?,?,?)", once, comment, words, Date.now()); }
+  is(once: string): { id: number; words: string } | null { return this.store.get<{ id: number; words: string }>("select comment_id id, words from had_comment where once=?", once); }
+
   /** What was said on a phone and found no place here. It is kept until the person has seen it. */
   get unplaced(): (Unplaced & { id: string; from: string })[] { return this.read("unplaced") ?? []; }
   lose(u: Unplaced, from: string) { this.write("unplaced", [...this.unplaced, { ...u, id: toText(random(8)), from }]); }

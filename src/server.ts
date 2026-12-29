@@ -107,7 +107,7 @@ export async function serve() {
     viewers.add(send); if (from) { if (from < (recent[0]?.seq ?? store.seq)) reload(); else send(recent.filter(e => e.seq > from)); } return () => { viewers.delete(send); };
   };
   /** The same for a phone, and only what is on its list: it never gets to the addresses below. */
-  const forPhones = allowed({ store, acts, design: designAt, board: boardPage, use: usePage, picture: async n => (blob(n.slice(0, 40)) === null ? null : pictureAt(n)), image: n => images.file(n), had: n => phones.book.had(n), firstTime: n => phones.book.firstTime(n) });
+  const forPhones = allowed({ store, acts, design: designAt, board: boardPage, use: usePage, picture: async n => (blob(n.slice(0, 40)) === null ? null : pictureAt(n)), image: n => images.file(n), get before() { return phones.book; } });
 
   async function route(r: Request): Promise<Response> {
     const url = new URL(r.url), path = url.pathname;
