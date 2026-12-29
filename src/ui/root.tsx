@@ -19,7 +19,8 @@ import { Archive, Back } from "./archive";
 import { Does } from "./menu";
 import { All, Home, OneProject, Together } from "./pictures";
 import { Abreast } from "./abreast";
-import { type Review, ReviewCtx, aimOf, heldBy, namesOf, pickFor, pickedFor, toSend, writings, yourWords } from "./review";
+import { MacsCtx, Missing, SameOne, comingAt, notHere, useMacs } from "./macs";
+import { type Review, ReviewCtx, aimOf, heldBy, namesOf, waitLine, pickFor, pickedFor, toSend, writings, yourWords } from "./review";
 import { bring, type Side, SideCtx, holdFocus, useGlide, useSide } from "./side";
 import { Keys, Strip } from "./strip";
 import { Talk, inOrder, ofPage, quiet } from "./talk";
@@ -50,7 +51,7 @@ let passed: Passed = new Map();
 
 export function Root() {
   const [route, setRoute] = useState(readRoute), [v, setV] = useState<View | null>(null), [wrong, setWrong] = useState<string | null>(null), [note, setNote] = useState<Said | null>(null), [lost, setLost] = useState(false), [away, setAway] = useState<{ ref: string; name: string } | null>(null), [all, setAll] = useState<Overview | null>(null), [fresh, setFresh] = useState(false), [unsent, offerSend] = useState<Unsent | null>(null);
-  const asleep = way.useAsleep(), now = useRef(route); now.current = route; if (!route.ref && passed.size) passed = new Map();
+  const macs = useMacs(), late = comingAt(macs?.m, route.ref); const asleep = way.useAsleep(), now = useRef(route); now.current = route; if (!route.ref && passed.size) passed = new Map();
   const say = useCallback<Say>((text, undo) => { setNote(n => ({ key: (n?.key ?? 0) + 1, text, undo })); }, []);
   const go = useCallback((r: Partial<Route>, replace = false) => { const next = { ...now.current, ...r }; next.board ||= null; now.current = next; history[replace ? "replaceState" : "pushState"](null, "", way.href(urlOf(next))); setRoute(next); }, []);
   useEffect(() => { const f = () => { now.current = readRoute(); setRoute(now.current); }; addEventListener("popstate", f); return () => removeEventListener("popstate", f); }, []);
@@ -103,14 +104,15 @@ export function Root() {
   const does = useMemo(() => ({ go, act, say }), []);
   // A click leaves nothing focused, so Space and Enter keep meaning what the page says they do.
   useEffect(() => { const f = (e: MouseEvent) => { const a = document.activeElement as HTMLElement | null; if (e.detail && a?.matches("button, a") && !a.closest(".panel")) a.blur(); }; addEventListener("click", f); return () => removeEventListener("click", f); }, []);
-  return <Does.Provider value={does}>
-    {!route.ref ? all && (route.archive || all.some(p => p.designs.length) ? route.project ? <Project key={route.project} all={all} slug={route.project} fresh={fresh} go={go} /> : <Top all={all} fresh={fresh} route={route} go={go} /> : <Empty archive={() => go({ ...HOME, archive: true })} />) || (!all && way.Nothing && <way.Nothing />)
+  return <Does.Provider value={does}><MacsCtx.Provider value={macs}>
+    {!route.ref ? all && (route.archive || all.some(p => p.designs.length) || notHere(macs?.m).length ? route.project ? <Project key={route.project} all={all} slug={route.project} fresh={fresh} go={go} /> : <Top all={all} fresh={fresh} route={route} go={go} /> : <Empty archive={() => go({ ...HOME, archive: true })} />) || (!all && way.Nothing && <way.Nothing />)
       : wrong && !v && away ? <div class="empty"><h1>{away.name} is archived</h1><p>Nothing in it is deleted. Bring it back to see it, and so that agents can draw on it again.</p><div class="does"><Back at={away.ref} name={away.name} cls="main">Bring it back</Back><button type="button" class="btn quiet" onClick={() => go({ ...HOME })}>See every design</button></div></div>
+      : wrong && !v && late ? <div class="empty"><h1>{late.name} is on its way</h1><p>{late.here ? `It comes from ${late.from}, and shows up here by itself.` : `It isn’t here yet. It comes when ${late.from} is back.`}</p><button type="button" class="btn main" onClick={() => go({ ...HOME })}>See every design</button></div>
       : wrong && !v ? <div class="empty"><h1>That design isn’t here</h1><p>{wrong}</p><button type="button" class="btn main" onClick={() => go({ ...HOME })}>See every design</button></div>
       : app && v && `${v.project.slug}/${v.design.slug}` === route.ref ? <Ctx.Provider value={app}><Design key={route.ref} /></Ctx.Provider> : way.Nothing && <way.Nothing />}
     <div class="corner" aria-live="polite">{way.Corner && <way.Corner unsent={unsent} />}{lost ? <div class="slip">Tackboard stopped. Waiting for it to come back.</div> : note && !(asleep && !note.undo) && <Notice key={note.key} note={note} undo={back} close={() => setNote(n => (n === note ? null : n))} />}<AskFirst />{/* Loading the page again would lose the design while its Mac is away. */ !asleep && <Update />}</div>
     <Keys />
-  </Does.Provider>;
+  </MacsCtx.Provider></Does.Provider>;
 }
 
 type Said = { key: number; text: string; /** What it is about can be taken back. */ undo?: number | (() => void) };
@@ -148,11 +150,11 @@ function Frame({ side, left, least, bar, list, rail, beside, over, under, childr
   useLayoutEffect(() => { focus.current?.(); focus.current = null; }, [shut]);
   return <SideCtx.Provider value={side}><div ref={me} style={{ minHeight: least }}>
     {!narrow ? <><div class={`sidebar${shut ? " shut" : ""}`}><div class="full" inert={shut}>{list}</div><div class="thin" inert={!shut}>{rail}</div></div>
-        {shut && beside && <section class="card beside" aria-label="Comments on this board">{beside}</section>}<div class="view" style={{ marginLeft: left }}>{children}</div></>
+        {shut && beside && <section class="card beside" aria-label="Comments on this board">{beside}</section>}<div class="view" style={{ marginLeft: left }}>{children}</div><SameOne left={left + 20} /></>
       : <><header class="bar" inert={slid}><Toggle />{bar.up && <button type="button" class="tap" aria-label={`Up to ${bar.up}`} title={`Up to ${bar.up} (Esc)`} onClick={bar.to}><Icon i="back" s={18} /></button>}<button type="button" class="where" onClick={() => side.set(false)}>{bar.where && <span>{bar.where}</span>}<strong>{bar.name}</strong></button>
           {bar.others && <Elsewhere others={bar.others} />}{bar.out && <button type="button" class={bar.out.last ? "go send" : "barsend"} aria-label={`Send ${count(bar.out.n, "comment")}`} title="Send your comments (⌘⏎)" onClick={bar.out.go}><span>Send {bar.out.n}</span></button>}{bar.next && <button type="button" class={`go${bar.next.calm ? " calm" : ""}`} onClick={bar.next.go}><span>{bar.next.fresh && <i class="blue" aria-hidden="true" />}{bar.next.text}</span>{bar.next.key && <Key>{bar.next.key}</Key>}<Key>Space</Key></button>}</header>
         <div class="view" inert={slid}>{over && <div class="upper">{over}</div>}{children}{under}</div>
-        <div class={`over-all${slid ? " open" : ""}`} inert={!slid} onClick={e => { if (e.target === e.currentTarget) side.set(true); }}><div class="slide">{list}</div></div></>}
+        <div class={`over-all${slid ? " open" : ""}`} inert={!slid} onClick={e => { if (e.target === e.currentTarget) side.set(true); }}><div class="slide">{list}</div></div><SameOne left={12} /></>}
   </div></SideCtx.Provider>;
 }
 
@@ -441,8 +443,9 @@ function Design() {
   const back = () => { if (use.steps.length) use.show([]); }, flips = (b: boolean) => { choose("design"); setBefore(b); };
   const talk = has ? <Talk key={spot} {...{ b: active, cs, pick, page, side, setSide, neither, hot, setHot }} under={size.narrow} before={before && !real} setBefore={flips} more={picks.length - 1} was={active ? !!answered : wasAll.size > 0} since={active && since && <Changed key={`since ${active.id}`} b={active} since={since} before={before && !real} setBefore={flips} {...{ point, back }} />} gone={new Set(gone)} here={use.here} bring={!active || use.using || draft || edit ? null : c => use.show(c.trail?.steps ?? [])} point={site} onName={name => pick && setNamed({ pick: pick.id, name })} /> : null;
   const only = out?.last ? null : to.kind === "here" ? "Only this one needs you" : !old && allBuilt(v) ? "Built. Nothing needs you" : !old ? heldBy(v) ?? (v.left.length ? "Nothing needs you here" : undefined) : undefined;
+  const aims = [...review, ...wideGoing, ...[...adding, ...(draft?.text.trim() ? [draft] : [])].map(d => ({ to_session: null, board_id: d.board, boards: null, built: d.built ? {} as Comment["built"] : null })), ...(saying?.text.trim() && saying.edit === undefined ? [{ to_session: null, board_id: 0, boards: [], built: null }] : []), ...[...writings].flatMap(w => (w.text.trim() ? [{ to_session: w.to, board_id: active?.id ?? 0, boards: null, built: null }] : []))].map(c => aimOf(v, c, chosen_));
   // When Space leads to another design, building this one has a button of its own above it.
-  const also = hand && next !== hand ? hand : null, foot = <Foot next={next} others={others} out={out} also={(!old && stillToBuild(v) > 0 ? <Unbuilt /> : also && <button type="button" class="go calm" onClick={also.go}><span>{also.text}</span><Key>{also.key}</Key></button>)} nil={only} />;
+  const also = hand && next !== hand ? hand : null, sleeps = toGo ? waitLine(v, aims) : null, foot = <Foot next={next} others={others} out={out} note={sleeps && <p class="sleeps">{sleeps}</p>} also={(!old && stillToBuild(v) > 0 ? <Unbuilt /> : also && <button type="button" class="go calm" onClick={also.go}><span>{also.text}</span><Key>{also.key}</Key></button>)} nil={only} />;
   // In a small window what is said takes room from the board, but not while you are at it.
   const shares = useRef<{ board: number; is: "pick" | boolean } | null>(null), tight = active && aim === active.id && shares.current?.board === active.id ? shares.current.is : pick ? "pick" : loud; shares.current = active && { board: active.id, is: tight };
   const high = size.narrow ? (talk && tight === "pick" ? Math.max(tall * .3, tall - strip - choiceOf(size.vw)) : talk && tight ? tall * .72 : tall - strip) : tall + air - strip, pair = active && image && !old && !size.narrow ? pairOf(active, room, high) : 0, /** Both show, side by side, unless you want only one. */ both = pair > 0 && real && chosen !== "built",
@@ -453,13 +456,12 @@ function Design() {
   const several = overall && v.boards.length > 1, see = { face: giving ? "design" as const : face, picked: giving ? ticked : null, verb: saying ? "Comment on" : "Build", was: wasAll, before: before && overall && !real, flip: (slug: string) => saying ? !v.comments.find(c => c.id === saying.edit)?.reply && writeWide(ref, { ...saying, left: saying.left.includes(slug) ? saying.left.filter(s => s !== slug) : [...saying.left, slug] }) : setPicked(p => { const n = new Set(p); if (!n.delete(slug)) n.add(slug); return n; }) }, /** In a small window what is said about all boards comes before them, or many boards would push it out of sight. */ upper = overall && loud, under = (upper && size.narrow ? tall * .72 : tall) - (pictures || several ? strip - (size.narrow ? 0 : air) : 0);
   const look = !old && page && (image || page.state !== "out") ? { face, set: (f: Face | "both") => { if (f !== "design") setBefore(false); choose(f); }, can: !!image, keyed: !was || real, both: pair ? both : undefined, url: page.url,
     says: !image ? "No picture of the built page yet" : both ? (needsYou(page) && page.differs?.length ? "Point at a line in the list to see it in both" : `${Tap} the built page to comment`) : <><Says face={face} b={active!} page={page} small={size.narrow} />{real && !draft && !size.narrow && `. ${Tap} it to comment`}</> } : null;
-  const aims = [...review, ...wideGoing, ...[...adding, ...(draft?.text.trim() ? [draft] : [])].map(d => ({ to_session: null, board_id: d.board, boards: null, built: d.built ? {} as Comment["built"] : null })), ...(saying?.text.trim() && saying.edit === undefined ? [{ to_session: null, board_id: 0, boards: [], built: null }] : []), ...[...writings].flatMap(w => (w.text.trim() ? [{ to_session: w.to, board_id: active?.id ?? 0, boards: null, built: null }] : []))].map(c => aimOf(v, c, chosen_));
   // While the Mac is away, sending is offered in the corner, which says what happens then.
   const asleep = way.useAsleep(), who = toGo ? namesOf(v, aims) : null, goes = useRef(sendAll), writing = !!draft || !!edit; goes.current = sendAll; useEffect(() => { offerSend(toGo ? { n: toGo, who, writing, send: () => void goes.current() } : null); return () => offerSend(null); }, [toGo, who, writing]);
   const mine_: Review = { aims, gather, n: toGo, kept, send: sendAll, open: openOne, on: edit?.id ?? saying?.edit ?? null, wanted, to: chosen_, pick: choosePick };
   return <LookCtx.Provider value={see}><ReviewCtx.Provider value={mine_}><Frame {...{ left, rail, least }} side={aside} over={size.narrow && upper ? talk : null} under={size.narrow && !upper ? talk : null} beside={open && overall ? <><div class="row"><Icon i="all" /><span class="n">All boards</span><StateAll /></div><div class="said">{talk}</div></> : open && active && single ? <><div class="row"><Shape w={active.w} h={active.h} /><span class="n"><Named b={active} p={single} /></span><State b={since ? changedOnly(active) : active} list={list} /></div><div class="said">{talk}</div></> : null}
     bar={active ? { up: "All boards", to: up, where: v.design.name, name: shortName(active), next, others, out: asleep ? null : out } : { up: route.versions ? v.design.name : v.project.name, to: up, name: route.versions ? "Versions" : part?.name ?? v.design.name, next, others, out: asleep ? null : out }}
-    list={versions ? <Versions /> : <Boards {...{ parts, list, active, foot }} who={toGo ? <Toward open={whom} set={setWhom} /> : <Crew />} still={!!since} talk={size.narrow || aside.shut ? null : talk} tall={size.vh} />}>
+    list={versions ? <Versions /> : <Boards {...{ parts, list, active, foot }} who={<>{!old && <Missing id={v.design.id} />}{toGo ? <Toward open={whom} set={setWhom} /> : <Crew />}</>} still={!!since} talk={size.narrow || aside.shut ? null : talk} tall={size.vh} />}>
     {active ? <><Board key={active.id} b={active} {...{ k, place, placed, room, cs, pick, was, before: before && !real, draft, setDraft, begin: begun, shut, edit, hot, setHot, onGone: setGone, use }} add={addNow} save={c => void save(c)} built={real && image ? { page: page! } : null} image={image} onAim={on => setAim(on ? active.id : null)} hash={pick && side === 2 ? pick.hash : active.hash} spots={real ? sites?.built ?? null : sites && !use.using && !use.steps.length && !before ? sites.design : since && !use.using && (before || !use.steps.length) ? spots?.[before ? "was" : "now"] ?? null : null} twin={both ? { spots: sites?.design ?? [], alone: () => choose("design") } : null} /><Strip {...{ fit, actual, setActual, hint, over, look }} use={old || real ? null : { ...use, use: begin }} left={leftOf(room, size.vw, air)} width={room} /></>
       : live ? <Abreast part={live} {...{ list, room, draft, setDraft, begin: begun, shut, add: addNow, edit, save: (c: Comment) => void save(c), hot, setHot, say, vw: size.vw }} tall={tall + air - strip} />
       : <>{part ? <Together {...{ part, list, room }} tall={under} /> : <All {...{ list, parts, room }} tall={under} />}{(pictures || several) && !giving && <Under look={pictures ? { face, set: choose, keyed: !comparing || real } : null} ask={several ? sayAll : null} left={leftOf(room, size.vw, air)} width={room} />}</>}

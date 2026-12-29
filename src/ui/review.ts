@@ -3,7 +3,7 @@ import { createContext } from "preact";
 import { wordsFor } from "../steps";
 import { type Page, builderOf, toAll } from "./built";
 import { keep, recall } from "./keep";
-import { type Board, type Comment, type Line, type Sessions, type View, agentName, count, defaultTo, fateOf, kindsOf, nameOf, reachOf } from "./lib";
+import { type Board, type Comment, type Line, type Sessions, type View, agentName, asleepOn, count, defaultTo, fateOf, kindsOf, nameOf, reachOf } from "./lib";
 
 type Of = Pick<View, "version" | "open" | "comments">;
 /** What waits to be sent, as the boards are listed: first what is about all of them. */
@@ -27,6 +27,13 @@ export function aimOf(v: Pick<View, "boards" | "pages" | "sessions">, c: Pick<Co
 /** "Claude Code", "Claude Code and Codex" or "3 agents". Null when it is nobody. */
 export function namesOf(v: Sessions, ids: (number | null)[]): string | null {
   const all = [...new Set(ids.filter(id => id !== null))], names = all.map(id => nameOf(v, id, all)); return !all.length ? null : all.length > 2 ? `${all.length} agents` : names.join(" and ");
+}
+/** The other Mac all of it goes to, for the line that says who gets it. */
+export function farOf(v: Sessions, ids: (number | null)[]): string | null { const at = new Set(ids.map(id => v.sessions.find(s => s.id === id)?.mac?.name ?? null)); return at.size === 1 ? [...at][0]! : null; }
+/** Said above Send while a Mac that gets some of it is asleep. */
+export function waitLine(v: Sessions, ids: (number | null)[]): string | null {
+  const off = [...new Set(ids.flatMap(id => asleepOn(v.sessions.find(s => s.id === id)) ?? []))]; if (!off.length) return null; const all = ids.every(id => asleepOn(v.sessions.find(s => s.id === id)));
+  return `${off.join(" and ")} ${off.length > 1 ? "are" : "is"} asleep. ${!all ? "Some of them wait" : ids.length === 1 ? "Your comment waits" : "They wait"} for ${off.length > 1 ? "them" : "it"}, or you pick an agent here.`;
 }
 /** Why an agent is in the list of those who can get it. */
 export function drewLine(v: Pick<View, "boards">, id: number): string | null {

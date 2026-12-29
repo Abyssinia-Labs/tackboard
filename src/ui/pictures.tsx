@@ -6,6 +6,7 @@ import { LookCtx, pageOf, pictureOf } from "./built";
 import { CELL, TALLEST, fillAll, fitAll, phone, topOf } from "./layout";
 import { type Board, type Overview, type Part, type Todo, Ctx, DRAWING, HOME, picture, projectAt, shortName, urlOf, when } from "./lib";
 import { type Found, Fresh, Named, Need, Newer, State, leftWith, marks } from "./list";
+import { MoreOf, OnTheirWay, MacsCtx, notHere } from "./macs";
 import { Icon, Img, Pic } from "./parts";
 import { may, way } from "./wire";
 
@@ -84,7 +85,7 @@ type Open = (ref: string, board?: string | null) => void;
 function Feature({ d, pics, high, project, open }: { d: OneDesign; pics: OneBoard[]; /** Of every picture on the page. */ high: number; /** Said above its name, where there are several. */ project: boolean; open: Open }) {
   const needs = needing(d), told = news(d), todo = new Map(d.todo.map(t => [t.slug, t])), /** Then the words beside them say it for all. */ alike = pics.every(b => b.news === "new"), same = d.todo.length > 1 && d.todo.every(t => t.kind === d.todo[0]!.kind) && pics.every(b => todo.has(b.slug)), /** The design's own name isn't said again on each. */ prefix = `${d.name} · `, again = pics.every(b => b.name.startsWith(prefix)), more = rest(d, pics.map(b => b.slug));
   return <section class="feature"><div class="about-it">{project && <span class="of-it">{d.project}</span>}<h2><Link cls="title-link" href={`/${d.ref}`} go={() => open(d.ref)}>{d.name}</Link></h2>{d.about && <p>{d.about}</p>}
-      <div class="now">{needs && <Need>{needs}</Need>}{d.unsent > 0 && <Need>{leftWith(d.unsent)}</Need>}{!needs && marks(told, 0)}<span>{changed(d)}</span></div></div>
+      <div class="now">{needs && <Need>{needs}</Need>}{d.unsent > 0 && <Need>{leftWith(d.unsent)}</Need>}{!needs && marks(told, 0)}<span>{changed(d)}</span><MoreOf id={d.id} /></div></div>
     <div><div class="strip-of">{pics.map(b => { const t = todo.get(b.slug), said = t && words(t), is = b.news; return <Link key={b.slug} cls="pic" href={`/${d.ref}/${b.slug}`} title={said || undefined} style={{ width: acrossOf(b, high), "--high": `${high}px` }} go={() => open(d.ref, b.slug)}><span class="line"><em>{shortName(again ? { name: b.name.slice(prefix.length) } : b)}</em>{t && same ? null : t ? <Need>{WHY[t.kind]}</Need> : is && !alike ? is === "new" ? <Newer>New</Newer> : <Fresh>Updated</Fresh> : null}</span><Tile boards={[b]} /></Link>; })}</div>
       {more && <Link cls="more-of" href={`/${d.ref}`} go={() => open(d.ref)}>{more}</Link>}</div></section>;
 }
@@ -104,16 +105,16 @@ const placed = (ds: OneDesign[], held: Held) => { const at = new Map(held.order.
 
 /** The first page: one row for each feature, what needs you first and then what changed last. What is done is one line, and leads to its project. */
 export function Home({ all, fresh, found, q, room, tall, open, project, archive }: { all: Overview; /** Asked for since the person came back here. */ fresh: boolean; found: Found[]; q: string; room: number; tall: number; open: Open; project: (slug: string) => void; archive: () => void }) {
-  usePlace("designs"); const ds = useMemo(() => designsOf(all), [all]), held = useHeld(ds, fresh);
+  usePlace("designs"); const macs = useContext(MacsCtx), ds = useMemo(() => designsOf(all), [all]), held = useHeld(ds, fresh);
   if (q) return <main class="pics covers"><div class="grid">{found.map(f => <Link key={f.key} cls="pic" href={`/${f.ref}${f.board ? `/${f.board}` : ""}`} go={() => open(f.ref, f.board)}><span class="line"><em>{f.name}</em>{marks(f.news, f.waiting, f.unsent)}</span><Tile boards={f.cover ? [f.cover] : []} /><span class="line about"><small>{f.project}</small></span></Link>)}</div></main>;
   const now = placed(ds, held), done = all.map(p => ({ ...p, n: p.designs.filter(isDone).length })).filter(p => p.n);
-  return <main class="home">{now.length > 0 ? <Features {...{ held, room, open }} ds={now} tall={tall - 90} project /> : <h1 class="all-done">{ds.every(isDone) ? "Everything is done" : "Nothing drawn yet"}</h1>}<div class="ends">
+  return <main class="home">{now.length > 0 ? <Features {...{ held, room, open }} ds={now} tall={tall - 90} project /> : <h1 class="all-done">{notHere(macs?.m).length ? "Your designs are on their way" : ds.every(isDone) ? "Everything is done" : "Nothing drawn yet"}</h1>}<OnTheirWay /><div class="ends">
     {done.map(p => <Link key={p.slug} cls="done-line" href={projectAt(p.slug)} go={() => project(p.slug)}><Icon i="check" />{p.n} done in {p.name}<Icon i="right" s={15} /></Link>)}{may("archive") && <Link cls="to-archive" href="/?archive" go={archive}>Archive</Link>}</div></main>;
 }
 /** One project: what is open in it, and what is done. */
 export function OneProject({ p, fresh, room, tall, open }: { p: Overview[number]; fresh: boolean; room: number; tall: number; open: Open }) {
   usePlace(`project ${p.slug}`); const ds = useMemo(() => designsOf([p]), [p]), held = useHeld(ds, fresh), now = placed(ds, held), done = ds.filter(isDone).sort((a, b) => b.done! - a.done!), n = Math.max(2, Math.min(8, Math.floor((room + 32) / 280)));
-  return <main class="home">{now.length > 0 && <Features {...{ held, room, open }} ds={now} tall={done.length ? tall * .62 : tall} project={false} />}
+  return <main class="home">{now.length > 0 && <Features {...{ held, room, open }} ds={now} tall={done.length ? tall * .62 : tall} project={false} />}<OnTheirWay project={p.name} />
     {done.length > 0 && <section class={now.length ? "done-ones after" : "done-ones"}><h2 class="sec">Done <small>{done.length}</small></h2><div class="tiles" style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }}>{done.map(d => <Link key={d.id} cls="pic tile2" href={`/${d.ref}`} go={() => open(d.ref)}><span class="line"><em>{d.name}</em></span><Tile boards={picks(d).slice(0, 1)} /><span class="told">{d.about && <span>{d.about}</span>}<small>{day(d.done!)}</small></span></Link>)}</div></section>}
     {!now.length && !done.length && <><h1 class="all-done">Nothing here yet</h1><p class="soft">The first design shows up here as soon as an agent draws one.</p></>}</main>;
 }

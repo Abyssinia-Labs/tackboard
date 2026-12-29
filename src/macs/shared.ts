@@ -99,6 +99,8 @@ export class Shared implements Refs {
 
   private key = (kind: Kind, r: Row) => THINGS[kind].key.map(k => r[k]).join("/");
   private row(kind: Kind, key: string): Row | null { const { table, key: ks } = THINGS[kind], v = key.split("/"); return this.store.get<Row>(`select * from ${table} where ${ks.map(k => `${k}=?`).join(" and ")}`, ...v.map(x => (/^-?\d+$/.test(x) ? Number(x) : x))); }
+  /** The number something has here, or null. */
+  numberOf(kind: Kind, gid: string): number | null { const id = this.store.get<{ id: string }>("select id from gid where kind=? and gid=?", kind, this.is(gid))?.id; return id === undefined ? null : Number(id); }
   private is(gid: string): string { for (let s; (s = this.store.get<{ other: string }>("select other from same where gid=?", gid)); ) gid = s.other; return gid; }
   private known(kind: string, id: unknown): string | null { return this.store.get<{ gid: string }>("select gid from gid where kind=? and id=?", kind, String(id))?.gid ?? null; }
   private know(kind: string, id: string, gid: string) { this.store.run("insert into gid values(?1,?2,?3) on conflict do update set gid=?3", kind, id, gid); }

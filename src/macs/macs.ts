@@ -234,7 +234,7 @@ export class Macs implements Ear {
   /** For the screens. */
   view() {
     const c = this.code; return { state: (this.line?.state ?? "off") as State, name: this.name, joined: this.joined, left: this.wasLeft, macs: this.circle.all().map(p => { const l = this.links.get(p.id); return { id: p.id, name: p.name, here: !!l?.talk, added: p.added, seen: p.seen, behind: (this.shared.had[p.self] ?? 0) < p.top, full: l?.full ?? null, level: l?.level ?? false, sending: l?.sending ?? null, getting: this.getting(p.self) }; }), /** It has something that only a newer version shows. */ old: this.circle.any && (this.shared.newer || [...this.links.values()].some(l => l.newer)), most: LIMITS.leads - 1,
-      asks: this.early.asks(), coming: this.coming().map(c => ({ design: c.design, ref: `${c.project.slug}/${c.slug}`, name: c.name, project: c.project.name, boards: c.boards, from: this.circle.get(c.from)?.name ?? "", here: c.here, without: c.without })), /** Only once the relay knows the place, or whoever is quick finds nobody. */ code: c && !c.used ? { text: c.meeting?.ready ? shown(c.text) : null, until: c.until } : null };
+      asks: this.early.asks(), coming: this.coming().map(c => ({ design: c.design, /** Its number here. Null: nothing of it is here yet. */ id: this.shared.numberOf("design", c.design), ref: `${c.project.slug}/${c.slug}`, name: c.name, project: c.project.name, boards: c.boards, from: this.circle.get(c.from)?.name ?? "", here: c.here, without: c.without })), /** Only once the relay knows the place, or whoever is quick finds nobody. */ code: c && !c.used ? { text: c.meeting?.ready ? shown(c.text) : null, until: c.until } : null };
   }
   seenJoined() { this.joined = null; this.wasLeft = null; this.host.changed(); }
 }
