@@ -1,5 +1,5 @@
 /** The website: what it is built from, and a visit with a real mouse and keys, from a phone to an ultra-wide. */
-import { afterAll, beforeAll, expect, test } from "bun:test"; import { build, type Out } from "../site/build"; import { BREW, LINKS, SITE, TAPPED } from "../site/links"; import { browser } from "./browser";
+import { afterAll, beforeAll, expect, test } from "bun:test"; import { build, type Out } from "../site/build"; import { BREW, LINKS, SITE } from "../site/links"; import { browser } from "./browser";
 
 let out: Out, page: string, web: ReturnType<typeof Bun.serve>;
 beforeAll(async () => { out = await build(); page = String(out.get("index.html")!.body); web = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: r => { const f = out.get(new URL(r.url).pathname.slice(1) || "index.html"); return f ? new Response(f.body, { headers: { "content-type": f.type } }) : new Response("", { status: 404 }); } }); });
@@ -15,7 +15,7 @@ test("it loads nothing from anywhere else, and everything it names is there", ()
 test("its links lead somewhere", () => {
   for (const [, id] of page.matchAll(/href="#([a-z]+)"/g)) expect(page).toContain(` id="${id}"`);
   for (const link of [LINKS.source, LINKS.build, LINKS.problem, LINKS.download]) expect(page).toContain(`href="${link}"`);
-  expect(page.includes(`<code>${BREW}</code>`)).toBe(TAPPED); expect(page).not.toContain("undefined"); expect(page).not.toContain("null");
+  expect(page).toContain(`<code>${BREW}</code>`); expect(page).not.toContain("undefined"); expect(page).not.toContain("null");
 });
 test("a link to it shows a picture and leads to its own address", () => {
   expect(page).toContain(`<link rel="canonical" href="${SITE}">`); expect(page).toContain(`<meta property="og:url" content="${SITE}">`);

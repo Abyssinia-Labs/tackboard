@@ -1,5 +1,5 @@
 /** The page itself: its words, and what stands where. */
-import marks from "./marks.json"; import { BREW, LINKS, SITE, TAPPED, WISH } from "./links"; import { body } from "./loaf"; import { ACTS, scene } from "./scene";
+import marks from "./marks.json"; import { BREW, LINKS, SITE, WISH } from "./links"; import { body } from "./loaf"; import { ACTS, scene } from "./scene";
 
 /** Where the built files are, by name. */
 export type Files = { css: string; js: string; font: string; card: string; pic: (name: string) => string };
@@ -15,7 +15,7 @@ const copy = (text: string, label: string) => `<button type="button" class="copy
 const SAYS = "Tackboard is a design canvas on your Mac. Your coding agents draw real screens on it. You click what’s off, say what you want, and they change it.";
 const PARTS: [id: string, name: string][] = [["see", "How it goes"], ["try", "Try it"], ["ask", "Ask for a design"], ["comment", "Comment on it"], ["build", "Check what was built"], ["several", "Use several agents"], ["mac", "What it puts on your Mac"]];
 const pitch = `<div class="pitch"><h1>Point at what should change</h1><p class="lead">${SAYS}</p><div class="works">${maker("Claude Code")}<span>Claude Code</span>${maker("Codex")}<span>Codex</span><em>and any MCP agent</em></div>
-<div class="on-mac"><a class="get" id="get" href="${LINKS.download}">${icon("down", 20, 2.2)}Download for Mac</a>${TAPPED ? `<div class="brew"><code>${BREW}</code>${copy(BREW, "Copy the command")}</div>` : ""}<p class="need">macOS 15 or later, Apple silicon.<br>Open source, no account.</p></div>
+<div class="on-mac"><a class="get" id="get" href="${LINKS.download}">${icon("down", 20, 2.2)}Download for Mac</a><div class="brew"><code>${BREW}</code>${copy(BREW, "Copy the command")}</div><p class="need">macOS 15 or later, Apple silicon.<br>Open source, no account.</p></div>
 <div class="on-phone"><button type="button" class="get" id="send">${icon("send", 19)}<span>Send this page to my Mac</span></button><a class="second" href="${LINKS.source}">See the source ${icon("out", 14)}</a><p class="need">It’s a Mac app, for macOS 15 or later on Apple silicon. Open source, no account.</p></div>
 <div class="on-other"><button type="button" class="get" id="link">${icon("copy", 19)}<span>Copy the link for your Mac</span></button><p class="need">Tackboard only runs on a Mac so far: macOS 15 or later, Apple silicon. The code is open, so you can follow it or help bring it to your computer.</p></div></div>`;
 /** What takes the button's place once it is clicked, so nobody is left with a file and no idea. */

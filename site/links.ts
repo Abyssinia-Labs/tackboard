@@ -9,6 +9,4 @@ export const LINKS = {
   /** The app, always the newest release: every one names its file Tackboard.zip. */
   download: `${REPO}/releases/latest/download/Tackboard.zip`,
 };
-/** The page shows this command once the tap has Tackboard. Until then it wouldn't work, so it stays off. */
-export const BREW = "brew install abyssinia-labs/tap/tackboard", TAPPED: boolean = false;
-export const WISH = "Design a settings page for my app on Tackboard";
+export const BREW = "brew install abyssinia-labs/tap/tackboard", WISH = "Design a settings page for my app on Tackboard";
