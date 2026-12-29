@@ -229,7 +229,7 @@ async function sizeOf(dir: string): Promise<number> {
 async function exportTo(store: Store, images: Images, design: number, version: number, dir: string): Promise<string[]> {
   const out: string[] = [], root = resolve(dir);
   for (const b of store.boards(design, version)) {
-    const file = join(root, `${b.slug}.html`), html = page(images.beside(store.blob(b.hash), root).replace(/ data-id="e\d+"/g, "")) + "\n";
+    const file = join(root, `${b.slug}.html`), html = page(images.beside(store.blob(b.hash), root).replace(/ data-id="e\d+(-\w+)?"/g, "")) + "\n";
     if (existsSync(file) && readFileSync(file, "utf8") === html) { out.push(file); continue; }
     if (existsSync(file) && !readFileSync(file, "utf8").includes("<!-- tackboard version ")) { /* Not ours: never written over. */ throw new UserError(`${file} already exists and wasn't made by Tackboard. Move it, or export to another folder.`); }
     await Bun.write(file, html.replace("</head>", `<!-- tackboard version ${version} --></head>`)); out.push(file);
