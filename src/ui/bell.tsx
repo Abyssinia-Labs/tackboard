@@ -4,12 +4,13 @@ import { type Waits, freshOf, iconOf, noticeOf, tell, titleOf } from "./away";
 import { keep, recall } from "./keep";
 import { type Route, HOME, agentName } from "./lib";
 import { Does } from "./menu";
+import { may } from "./wire";
 
 const WISH = "notify", TOLD = "told", SENT = "commented to";
 /** Several things that happen together arrive as one, and a tab that you are looking at has the time to say that you know. */
 const GATHER = 1500;
 /** Only an address of this Mac, or a secure one, may show notifications. */
-const can = () => "Notification" in window && isSecureContext, on = () => can() && recall(WISH) === "on" && Notification.permission === "granted";
+const can = () => may("notice") && "Notification" in window && isSecureContext, on = () => can() && recall(WISH) === "on" && Notification.permission === "granted";
 const told = (): string[] | null => { try { return JSON.parse(recall(TOLD) ?? "null"); } catch { return null; } };
 const looking = () => document.visibilityState === "visible";
 /** One tab at a time, so two of them never tell you the same. */

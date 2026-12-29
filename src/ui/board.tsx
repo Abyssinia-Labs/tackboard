@@ -4,7 +4,7 @@ import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } fro
 import { PAIR, boardAir, leftOf, placeBeside, placeName, seenAround, spotOf, stripOf } from "./layout";
 import type { Page } from "./built";
 import { type Board as B, type Box, type Comment, type Variant, Ctx, areaName, boxOf, busyAt, covers, elementName, find, picture, targetOf, under, within } from "./lib";
-import { Icon, Key, Live, Pic, Pin } from "./parts";
+import { Icon, Img, Key, Live, Pic, Pin } from "./parts";
 import { wordsFor, type Step, type Trail } from "../steps";
 import { fromPlace, placeOf, spotted, trail as trailFor } from "./hold";
 import { ReviewCtx, yourWords, sendWord } from "./review";
@@ -42,7 +42,7 @@ export function Board({ b, k, place, placed, room, cs, pick, hash, was, before, 
     {use.using && use.dead && <Nothing dead={use.dead} k={k} w={b.w * k} h={b.h * k} ask={() => use.comment("pointer")} />}
     {was && before && <div class="before" role="img" aria-label={`${b.name} before the change`}>{use.steps.length ? <Past key={use.run} hash={was} steps={use.steps} name={b.name} w={b.w} h={b.h} scale={k} /> : <Live hash={was} w={b.w} h={b.h} scale={k} onDoc={nothing} />}</div>}
     {/* Always there, so going from one to the other is at once and only what differs moves. */}
-    {image && <div class={`real${built ? " on" : ""}`} role="img" aria-label={`${b.name}, as it was built`} aria-hidden={!built}><img src={image} alt="" /></div>}
+    {image && <div class={`real${built ? " on" : ""}`} role="img" aria-label={`${b.name}, as it was built`} aria-hidden={!built}><Img src={image} alt="" /></div>}
     {twin && built && <>
       <div class="cap"><Says face="built" b={b} page={built.page} /></div>
       <div class="twin" style={{ width: b.w * k, height: b.h * k, left: -b.w * k - PAIR }}><div class="cap"><Says face="design" b={b} page={built.page} small /></div><Pic src={picture(b, 640)} alt="" /><Live hash={b.hash} w={b.w} h={b.h} scale={k} onDoc={nothing} />

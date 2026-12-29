@@ -8,6 +8,7 @@ import { keep, recall } from "./keep";
 import { type Board, Ctx, api, count, nameOf, reachOf, whoIs } from "./lib";
 import { Icon, Key } from "./parts";
 import { Agents } from "./talk";
+import { may } from "./wire";
 
 type Brief = ReturnType<Store["brief"]>;
 const noteAt = (ref: string | null) => `build ${ref}`;
@@ -15,7 +16,7 @@ const noteAt = (ref: string | null) => `build ${ref}`;
 export function tookBack(ref: string | null, off: CalledOff): string { if (off.note && !recall(noteAt(ref))) keep(noteAt(ref), off.note); return offLine(off); }
 /** Where the design was handed over, for as long as some of it isn't built. */
 export function Unbuilt() {
-  const { v, route, act } = useContext(Ctx), n = stillToBuild(v); if (!n) return null;
+  const { v, route, act } = useContext(Ctx), n = stillToBuild(v); if (!n || !may("stop-build")) return null;
   return <div class="unbuilt"><span>{count(n, "board")} still to build</span><button type="button" class="btn quiet" onClick={() => void act("stop-build", { design: route.ref }, (r: CalledOff) => tookBack(route.ref, r))}>Take back</button></div>;
 }
 export function Give({ close }: { close: () => void }) {

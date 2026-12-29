@@ -629,3 +629,25 @@ body:has(.give) .bar + .view { padding-bottom: 330px; }
 .own .tog::after { content: ""; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--card); transition: transform .15s cubic-bezier(.2, 0, 0, 1); }
 .own .tog[aria-checked="true"] { background: var(--solid); opacity: 1; }
 .own .tog[aria-checked="true"]::after { transform: translateX(16px); background: var(--on-solid); }
+
+/* ---- on a phone ---- */
+.own.ph { display: flex; flex-direction: column; min-height: 100dvh; max-width: 480px; margin: 0 auto; padding: 22px 20px 24px; }
+.ph .brand { display: flex; align-items: center; gap: 11px; font-weight: 700; font-size: 17px; letter-spacing: -.2px; }
+.ph h1 { margin-top: 44px; font-size: 32px; line-height: 37px; letter-spacing: -.8px; text-wrap: balance; }
+.ph .lead { margin-top: 12px; font-size: 17px; line-height: 25px; color: var(--soft); text-wrap: pretty; }
+.ph .sheet { margin-top: 26px; }
+.ph .line2 > .icon { width: 22px; padding: 0; margin-right: 2px; }
+.ph .steps .line2 > i { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 13px 13px 13px 4px; background: var(--solid); color: var(--on-solid); font: 700 14px/1 "Host Grotesk", system-ui, sans-serif; }
+.ph .steps .line2 > div { font-weight: 600; font-size: 16px; line-height: 22px; }
+.ph .end { display: grid; gap: 10px; margin-top: auto; padding-top: 28px; }
+.ph .end .fine { margin-top: 4px; }
+.ph .fine b { color: var(--ink); }
+.own.ph .big, .slip.far .big { min-height: 52px; margin-top: 0; border-radius: 13px; font-size: 17px; }
+.own .big.calm { background: var(--fill); color: var(--ink); }
+.slip.far { padding: 16px; border-radius: 14px; }
+.slip.far b { display: block; font-weight: 700; font-size: 16px; line-height: 21px; }
+.slip.far p { margin-top: 3px; font-size: 14px; line-height: 20px; color: var(--card-soft); }
+.slip.far.brief { display: flex; align-items: center; gap: 14px; padding: 12px; padding-left: 16px; }
+.slip.far.brief > div { flex: 1; }
+.slip.far .big.send { display: flex; align-items: center; width: 100%; margin-top: 14px; padding: 0 16px; background: var(--orange); color: var(--on-orange); font-weight: 700; }
+.corner:has(.slip.far) { left: 12px; right: 12px; bottom: 16px; width: auto; max-width: 480px; margin: 0 auto; }

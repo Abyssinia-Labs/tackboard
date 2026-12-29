@@ -3,6 +3,7 @@ import { useContext, useEffect } from "preact/hooks";
 import { Board, type Draft } from "./board";
 import { BETWEEN, CAPTION, boardAir, leftOf } from "./layout";
 import { type Board as B, type Comment, type Part, type Todo, Ctx, shortName, urlOf } from "./lib";
+import { way } from "./wire";
 import { State } from "./list";
 import { sameSteps } from "../steps";
 import { useUse } from "./use";
@@ -23,6 +24,6 @@ function One({ b, part, list, room, draft, edit, keys, say, ...rest }: Props & {
   // What is said about a place that its scripts lead to is shown there.
   useEffect(() => { if (steps && !sameSteps(steps, use.steps)) use.show(steps); }, [change?.id, !!mine]);
   return <div class="one"><Board b={b} k={1} place={{ x: 0, y: 0 }} placed={0} pick={null} hash={b.hash} was={null} before={false} draft={mine} edit={change} onGone={nothing} onAim={nothing} built={null} image={null} spots={null} twin={null} {...{ room, cs, use, keys }} {...rest} />
-    <a class="cap" href={urlOf(to)} title="Open this board by itself" onClick={e => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); go(to); }}><b>{shortName(b, part)}</b><State b={b} list={list} told="all" /></a></div>;
+    <a class="cap" href={way.href(urlOf(to))} title="Open this board by itself" onClick={e => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); go(to); }}><b>{shortName(b, part)}</b><State b={b} list={list} told="all" /></a></div>;
 }
 const nothing = () => {};

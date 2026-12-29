@@ -1,0 +1,11 @@
+/** What a phone may do. The Mac refuses everything else, and the phone's page doesn't show it. */
+export const ALLOWED = {
+  open: ["overview", "design", "decided", "board", "picture", "image", "seen"],
+  use: ["use"],
+  comment: ["comment", "draft", "reply", "take-back", "undo"],
+  send: ["send", "give"],
+} as const;
+export type Ask = (typeof ALLOWED)[keyof typeof ALLOWED][number];
+export const ASKS: ReadonlySet<string> = new Set(Object.values(ALLOWED).flat());
+/** What can be undone from there: what a phone can't decide, it can't undo either. */
+export const UNDOES: readonly string[] = ["send", "withdraw", "delete"];

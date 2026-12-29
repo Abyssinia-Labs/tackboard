@@ -7,11 +7,14 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact
 import type { Kind } from "../store";
 import { type App, HOME, readRoute } from "./lib";
 import { Icon, Key, Panel } from "./parts";
+import { may } from "./wire";
 
 export const Does = createContext<Pick<App, "go" | "act" | "say">>(null!);
 const WIDE = 264;
 
-export function More({ kind, at, name, done, first, groups }: { kind: Kind; /** Its address, such as "loaf/order-page". */ at: string; name: string; /** Whether a design is finished. */ done?: boolean; /** Whether a board is one to look at first. */ first?: boolean; /** Where a board can be moved to. */ groups?: { slug: string; name: string }[] }) {
+/** Nothing where none of it may be done. */
+export const More = (p: Parameters<typeof Menu>[0]) => (may("rename") ? <Menu {...p} /> : null);
+function Menu({ kind, at, name, done, first, groups }: { kind: Kind; /** Its address, such as "loaf/order-page". */ at: string; name: string; /** Whether a design is finished. */ done?: boolean; /** Whether a board is one to look at first. */ first?: boolean; /** Where a board can be moved to. */ groups?: { slug: string; name: string }[] }) {
   const { go, act, say } = useContext(Does), [open, set] = useState<{ x: number; y: number } | null>(null), [text, setText] = useState<string | null>(null), [busy, setBusy] = useState(false), /** A name is being given: to this, or to a new group for it. */ [anew, setAnew] = useState(false), [moving, setMoving] = useState(false);
   const me = useRef<HTMLButtonElement>(null), field = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => { if (text === null) return; field.current?.focus(); field.current?.select(); }, [text === null]);

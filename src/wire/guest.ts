@@ -24,11 +24,13 @@ const unzip = async (b: Bytes): Promise<Bytes> => new Uint8Array(await new Respo
 
 export class Guest {
   line: Line = "calling"; /** When the Mac was last here, while it isn't. */ since: number | null = null; hello: Hello | null = null;
-  private ws: WebSocket | null = null; private over = false; private pipe: Pipe | null = null; private to: string | null = null; private host: string | null;
+  private ws: WebSocket | null = null; private over = false; private pipe: Pipe | null = null; private to: string | null = null; /** The Mac it talks to. */ host: string | null;
   private pending = new Map<number, Pending>(); private n = 0; private got = 0; private acked = 0; private heard = 0; private asked = 0; private macHeard = 0; private pinged = 0; private seq = 0; private design: number | null = null; private answered: Awaited<ReturnType<typeof call>>["answered"] | null = null; private hailed = 0;
   private tries = 0; private retry: Timer | null = null; private tick: Timer; private mails = new Map<string, Mail>(); private turn: Promise<unknown> = Promise.resolve();
   constructor(private at: string, private me: Me, private on: On, private key: Bytes | null = null) { this.host = me.host; this.tick = setInterval(() => this.beat(), 1000); this.connect(); }
 
+  /** What to lock mail for the Mac with. */
+  get mailKey() { return this.key; }
   private set(l: Line) { if (l === this.line || this.over) return; this.line = l; this.on.line(l); }
   private connect() {
     if (this.ws || this.over) return; const ws = (this.ws = new WebSocket(`${this.at.replace(/^http/, "ws")}/g/${this.me.group}`, credentials(this.me.me, toText(this.me.token)))); ws.binaryType = "arraybuffer"; this.asked = this.heard = Date.now();

@@ -4,6 +4,7 @@ import type { Ask, Reached, Rect4, Snap, Tell } from "../inside";
 import { sameSteps, stepsOf, type Step } from "../steps";
 import { type Board as B, type Comment, shortName } from "./lib";
 import { Key, Live } from "./parts";
+import { way } from "./wire";
 
 const num = (x: unknown): number | null => (typeof x === "number" && Number.isFinite(x) ? x : null), str = (x: unknown, most = 200) => (typeof x === "string" ? x.slice(0, most) : "");
 const rects = (x: unknown): Rect4[] => (Array.isArray(x) ? x.slice(0, 80).flatMap(r => { const [x, y, w, h] = [num(r?.x), num(r?.y), num(r?.w), num(r?.h)]; return x === null || y === null || w === null || h === null ? [] : [{ x, y, w, h }]; }) : []);
@@ -50,8 +51,8 @@ export function Run({ hash, w, h, scale, name, steps, using, show, asks, on, lef
   asks.current = () => { const x = now.current.up; if (!x) return Promise.resolve(null); const id = ++n.current; return new Promise<Snap | null>(ok => { const t = setTimeout(() => { waits.current.delete(id); ok(null); }, 2500); waits.current.set(id, s => { clearTimeout(t); ok(s); }); say(x, { ask: "snap", id }); }); };
   useEffect(() => () => { asks.current = null; }, []);
   useEffect(() => { if (using && up) frames.current.get(up)?.focus({ preventScroll: true }); }, [using, up]);
-  return <>{list.map(x => { const top = x === up; return <iframe key={x} ref={f => { if (f) frames.current.set(x, f); else { frames.current.delete(x); loads.current.delete(x); } }} class={`run${show && top ? " on" : ""}${using && top ? " can" : ""}`} src={`/use/${x}`} sandbox="allow-scripts allow-forms" title={`${name}, in use`} inert={!(using && top)} aria-hidden={!(using && top)} scrolling="no"
-    onLoad={() => { const k = loads.current.get(x) ?? 0; if (k > 0) went(x); else if (!k) loads.current.set(x, 1); }} style={{ width: w, height: h, transform: `scale(${scale})` }} />; })}</>;
+  return <>{list.map(x => { const top = x === up; return <iframe key={x} ref={f => { if (f) frames.current.set(x, f); else { frames.current.delete(x); loads.current.delete(x); } }} class={`run${show && top ? " on" : ""}${using && top ? " can" : ""}`} src={way.use.at(x)} sandbox="allow-scripts allow-forms" title={`${name}, in use`} inert={!(using && top)} aria-hidden={!(using && top)} scrolling="no"
+    onLoad={() => { const k = loads.current.get(x) ?? 0; if (k > 0) went(x); else if (!k) { loads.current.set(x, 1); void way.use.fill?.(frames.current.get(x)!.contentWindow!, x).catch(() => {}); } }} style={{ width: w, height: h, transform: `scale(${scale})` }} />; })}</>;
 }
 /** An earlier board, brought to the same place: what was there before the change. */
 export function Past({ hash, steps, name, w, h, scale }: { hash: string; steps: Step[]; name: string; w: number; h: number; scale: number }) {

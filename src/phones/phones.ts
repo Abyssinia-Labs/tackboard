@@ -183,7 +183,7 @@ export class Phones {
     try {
       if (!p) return; const { head } = unpack(await openMail(await this.book.key(), this.ends(g, from), p.psk, id, b.slice(ID))), left = head as unknown as Partial<Left>, now = Date.now();
       if (!Number.isFinite(left.at) || left.at! < now - MAIL_AGE || left.at! > now + 864e5) return;
-      await this.host.store.tx(() => { if (this.book.get(from) && this.book.firstTime(toText(id))) take(this.host.store, left); });
+      await this.host.store.tx(() => { if (this.book.get(from) && this.book.firstTime(toText(id))) take(this.host.store, left, id => this.book.firstTime(id)); });
     } catch (e) { if (e instanceof Error && !(e instanceof UserError) && e.name !== "OperationError") console.error(e); }
     finally { this.say({ t: "got", ids: [toText(id)] }); }
   }

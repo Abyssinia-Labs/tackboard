@@ -1,7 +1,7 @@
 /** Connecting a phone, and what it may do then: the real service on one side, and what the page uses on the other. */
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { random } from "../src/wire/bytes";
-import { ALLOWED } from "../src/phones/allowed";
+import { ALLOWED } from "../src/phones/list";
 import { Agent, png } from "./helper";
 import { Phone, Studio } from "./phone";
 import { until } from "./relay";

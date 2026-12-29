@@ -13,6 +13,7 @@
     "start": "bun src/cli.ts start",
     "dev": "TACKBOARD_HOME=${TACKBOARD_HOME:-.dev} bun src/cli.ts serve --dev --port ${PORT:-4520}",
     "build": "bun src/screens.ts",
+    "go:build": "bun src/go.ts",
     "program": "bun scripts/program.ts",
     "app": "sh mac/build.sh",
     "site": "bun site/serve.ts",

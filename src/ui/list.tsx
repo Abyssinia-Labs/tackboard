@@ -11,6 +11,7 @@ import { More } from "./menu";
 import { ReviewCtx, asText, namesOf, sentLine, toSend } from "./review";
 import { Agents, Line, inOrder } from "./talk";
 import { By, Dot, Icon, Key, Panel, Shape } from "./parts";
+import { may, way } from "./wire";
 import { SideCtx, useInView } from "./side";
 
 export const Need = ({ children }: { children: ComponentChildren }) => <b class="need"><Dot />{children}</b>;
@@ -31,7 +32,7 @@ export function marks(news: ReturnType<typeof newsOf>, waiting: number, unsent =
 export function Row({ icon, name, href, on, mark, head, inside, apart, past, right, more, onPick, children }: { icon?: ComponentChildren; name: string; href: string; on?: boolean; mark?: boolean; head?: boolean; inside?: boolean; apart?: boolean; /** Finished, so it steps back. */ past?: boolean; right?: ComponentChildren; more?: ComponentChildren; onPick: () => void; children?: ComponentChildren }) {
   const me = useRef<HTMLAnchorElement>(null);
   useInView(me, !!on, !!children);
-  const a = <a ref={me} class={`row${inside && !children ? " in" : ""}${head ? " head" : ""}${apart && !more ? " apart" : ""}${past ? " past" : ""}${on ? " on" : ""}`} href={href} aria-current={on ? (mark ? "true" : "page") : undefined} title={name.length > 48 ? name : undefined}
+  const a = <a ref={me} class={`row${inside && !children ? " in" : ""}${head ? " head" : ""}${apart && !more ? " apart" : ""}${past ? " past" : ""}${on ? " on" : ""}`} href={way.href(href)} aria-current={on ? (mark ? "true" : "page") : undefined} title={name.length > 48 ? name : undefined}
     onClick={e => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); onPick(); }}>{icon}<span class="n">{name}</span>{right}</a>, line = more ? <div class={`with${apart ? " apart" : ""}`}>{a}{more}</div> : a;
   return children ? <div class={`card${inside ? " in" : ""}`}>{line}<div class="said">{children}</div></div> : line;
 }
@@ -175,12 +176,12 @@ export function Versions({ foot }: { foot?: ComponentChildren }) {
           {x.from_n && <p class="soft">Went on from version {x.from_n}</p>}
           {x.asked.length > 0 && <><p class="soft">What you asked for</p>{x.asked.map(t => <p key={t}>{t}</p>)}</>}
           {!now && !x.asked.length && <p class="soft">{count(v.boards.length, "board")}, {count(x.changes, "change")}</p>}
-          {!now && <button type="button" class="btn main" onClick={goOn}>Go on from here</button>}</> : null}
+          {!now && may("go-on") && <button type="button" class="btn main" onClick={goOn}>Go on from here</button>}</> : null}
       </Row>; })}</div>
     <div class="foot">{form ? <form class="form" onSubmit={e => { e.preventDefault(); void done(); }} onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); open(null); } }}>
         <label>{form === "close" ? `A name for version ${v.open}` : "Save as HTML files in"}<input ref={field} value={text} placeholder={form === "close" ? "One blue button" : ""} onInput={e => set(e.currentTarget.value)} /></label>
         <div class="does"><button class="btn main" disabled={!text.trim()}>{form === "close" ? "Close it" : "Export"} <Key>⏎</Key></button><button type="button" class="btn quiet" onClick={() => open(null)}>Cancel</button></div></form>
-      : <div class="form">{v.version === v.open && <><button type="button" class="btn card-btn" onClick={() => start("close")}>Close version {v.open}…</button><p>Keeps every board as it is now, so you can come back to it. Version {v.open + 1} goes on from here, and nothing is lost.</p></>}<button type="button" class="btn card-btn" onClick={() => start("export")}>Export {v.version === v.open ? "" : `version ${v.version} `}to the repo…</button><p>Saves every board as an HTML file in the project’s folder.</p></div>}{foot}</div>
+      /* A phone only looks at them. */ : !may("close-version") ? foot : <div class="form">{v.version === v.open && <><button type="button" class="btn card-btn" onClick={() => start("close")}>Close version {v.open}…</button><p>Keeps every board as it is now, so you can come back to it. Version {v.open + 1} goes on from here, and nothing is lost.</p></>}<button type="button" class="btn card-btn" onClick={() => start("export")}>Export {v.version === v.open ? "" : `version ${v.version} `}to the repo…</button><p>Saves every board as an HTML file in the project’s folder.</p></div>}{foot}</div>
   </nav>;
 }
 

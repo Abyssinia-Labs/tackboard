@@ -5,9 +5,11 @@ import { hold } from "./hold";
 import { shapeOf } from "./layout";
 import type { Held } from "./use";
 import { boxOf, find, picture } from "./lib";
+import { way } from "./wire";
 
 const PATHS: Record<string, JSX.Element> = {
   again: <><path d="M4 5v5h5" /><path d="M4.600 10A8 8 0 1 1 4 14" /></>, back: <path d="M14.500 5l-7 7 7 7" />, down: <path d="M6 9l6 6 6-6" />, next: <path d="M4.500 12h15M13 5.500l6.500 6.500-6.500 6.500" />, close: <path d="M6.500 6.500l11 11M17.500 6.500l-11 11" />, check: <path d="M5 12.500l4.500 4.500L19 7.500" />,
+  monitor: <><rect x="3.500" y="4.500" width="17" height="11.500" rx="2.500" /><path d="M12 16v3.500M8.500 19.500h7" /></>, phone: <><rect x="7" y="3" width="10" height="18" rx="2.500" /><path d="M11 17.500h2" /></>,
   copy: <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h8" /></>, find: <><circle cx="11" cy="11" r="6.500" /><path d="M16 16l4.500 4.500" /></>,
   side: <><rect x="3.500" y="4.500" width="17" height="15" rx="3" /><path d="M9.500 4.500v15" /></>, project: <path d="M3.500 17.500v-11a2 2 0 0 1 2-2h3.700l2.300 2.500h7a2 2 0 0 1 2 2v8.500a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />,
   design: <path d="M7 3.500v17M17 3.500v17M3.500 7h17M3.500 17h17" />, all: <><rect x="4" y="4" width="6.500" height="6.500" rx="1.500" /><rect x="13.500" y="4" width="6.500" height="6.500" rx="1.500" /><rect x="4" y="13.500" width="6.500" height="6.500" rx="1.500" /><rect x="13.500" y="13.500" width="6.500" height="6.500" rx="1.500" /></>,
@@ -68,10 +70,9 @@ export function Pic({ src, ...rest }: { src: string; alt: string; class?: string
     const again = (ms: number) => { timer = window.setTimeout(() => { busy = false; go(); }, ms); };
     const go = () => {
       const url = want.current; if (!near || busy || gone || url === have) return; busy = true;
-      const i = new Image();
-      i.onload = () => { if (gone) return; have = url; misses = 0; show(url); again(1000); };
-      i.onerror = () => { if (!gone) again(Math.min(30_000, 1000 * 2 ** misses++)); };
-      i.src = url;
+      const i = new Image(), not = () => { if (!gone) again(Math.min(30_000, 1000 * 2 ** misses++)); };
+      i.onload = () => { if (gone) return; have = url; misses = 0; show(i.src); again(1000); };
+      i.onerror = not; const at = way.picture(url); if (typeof at === "string") i.src = at; else at.then(at => { i.src = at; }, not);
     };
     next.current = go;
     const o = new IntersectionObserver(es => { near = es[es.length - 1]!.isIntersecting; go(); }, { rootMargin: "400px" }); o.observe(me.current!);
@@ -79,6 +80,12 @@ export function Pic({ src, ...rest }: { src: string; alt: string; class?: string
   }, []);
   useEffect(() => next.current(), [src]);
   return <img ref={me} src={shown ?? BLANK} {...rest} />;
+}
+/** One that shows as soon as it is there. */
+export function Img({ src, ...rest }: { src: string; alt: string; class?: string; loading?: "lazy"; style?: Record<string, string | number> }) {
+  const first = way.picture(src), [at, set] = useState<{ of: string; at: string } | null>(null);
+  useEffect(() => { let on = true; if (typeof first !== "string") first.then(at => on && set({ of: src, at }), () => {}); return () => { on = false; }; }, [src]);
+  return <img src={typeof first === "string" ? first : at?.of === src ? at.at : BLANK} {...rest} />;
 }
 const BLANK = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
 /** A small picture of a board, in its own shape. */
@@ -93,8 +100,8 @@ export function Live({ hash, held, w, h, scale, onDoc }: { hash: string; /** Whe
   const want = held ? `${held.hash} ${held.n}` : hash, [shown, show] = useState<string | null>(null), frames = useRef(new Map<string, HTMLIFrameElement>()), now = useRef(want); now.current = want;
   const list = shown && shown !== want ? [shown, want] : [want];
   useEffect(() => () => onDoc(null, 0), []);
-  return <>{list.map(x => <iframe key={x} ref={f => { if (f) frames.current.set(x, f); else frames.current.delete(x); }} src={`/render/${x.split(" ")[0]}`} sandbox="allow-same-origin" tabIndex={-1} title="" aria-hidden="true" scrolling="no"
-    onLoad={async () => { const doc = frames.current.get(x)?.contentDocument ?? null; if (held && x === want && doc) await hold(doc, held.snap); if (x === now.current) { show(x); onDoc(doc, held?.n ?? 0); } }} style={{ width: w, height: h, transform: `scale(${scale})`, visibility: x === shown ? "visible" : "hidden" }} />)}</>;
+  return <>{list.map(x => <iframe key={x} ref={f => { if (f) frames.current.set(x, f); else frames.current.delete(x); }} src={way.board.at(x.split(" ")[0]!)} sandbox="allow-same-origin" tabIndex={-1} title="" aria-hidden="true" scrolling="no"
+    onLoad={async () => { const doc = frames.current.get(x)?.contentDocument ?? null; if (doc) await way.board.fill?.(doc, x.split(" ")[0]!); if (held && x === want && doc) await hold(doc, held.snap); if (x === now.current) { show(x); onDoc(doc, held?.n ?? 0); } }} style={{ width: w, height: h, transform: `scale(${scale})`, visibility: x === shown ? "visible" : "hidden" }} />)}</>;
 }
 
 /** Only the part of a board that matters, as large as it fits, with a ring around each element in `els`. */

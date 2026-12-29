@@ -6,7 +6,8 @@ import { LookCtx, pageOf, pictureOf } from "./built";
 import { CELL, TALLEST, fillAll, fitAll, phone, topOf } from "./layout";
 import { type Board, type Overview, type Part, type Todo, Ctx, DRAWING, HOME, picture, projectAt, shortName, urlOf, when } from "./lib";
 import { type Found, Fresh, Named, Need, Newer, State, leftWith, marks } from "./list";
-import { Icon, Pic } from "./parts";
+import { Icon, Img, Pic } from "./parts";
+import { may, way } from "./wire";
 
 /** Where each view was scrolled to, so going into a board and back doesn't lose your place. */
 const places = new Map<string, number>();
@@ -21,9 +22,9 @@ function Shot({ b, part, whole, list, w, h, cell, why, once }: { b: Board; part:
   const drawn = picture(b, w && w > 1280 ? 2560 : w && w > 700 ? 1280 : 640), size: Record<string, string | number> = w ? { width: w, height: h! } : { aspectRatio: `${b.w} / ${b.h}`, width: `min(100%, ${Math.round(TALLEST * b.w / b.h)}px)` };
   /** How it was before an answer about all boards, in the same place. */
   const old = picked || v.version !== v.open ? undefined : was.get(b.id), full = { width: "100%", height: "100%" }, wide = w && w > 1280 ? 2560 : w && w > 700 ? 1280 : 640;
-  const does = picked ? { role: "checkbox" as const, "aria-checked": on, "aria-label": `${verb} ${b.name.split(" · ").join(", ")}`, tabIndex: 0, onKeyDown: (e: KeyboardEvent) => { if (e.key === " ") { e.preventDefault(); e.stopPropagation(); flip(b.slug); } } } : { href: urlOf(to) };
+  const does = picked ? { role: "checkbox" as const, "aria-checked": on, "aria-label": `${verb} ${b.name.split(" · ").join(", ")}`, tabIndex: 0, onKeyDown: (e: KeyboardEvent) => { if (e.key === " ") { e.preventDefault(); e.stopPropagation(); flip(b.slug); } } } : { href: way.href(urlOf(to)) };
   return <a class={`pic${picked && !on ? " left" : ""}`} {...does} style={cell ? { width: cell } : w ? { width: Math.max(w, 120) } : undefined} onClick={e => { if (picked) { e.preventDefault(); return flip(b.slug); } if (e.metaKey || e.ctrlKey) return; e.preventDefault(); go(to); }}>
-    <span class="line" style={(cell ? w! < cell - 60 : !w && TALLEST * b.w / b.h < CELL) ? { justifyContent: "flex-start" } : undefined}><em>{whole ? <Named b={b} p={part} /> : shortName(b, part)}</em>{picked ? <span class={`tick${on ? " on" : ""}`}>{on && <Icon i="check" s={14} />}</span> : !once && <State b={b} list={list} brief />}</span>{image || old ? <span class="shot both" style={size}><Pic src={drawn} alt="" style={full} />{old && <img class={`face${before && !built ? " on" : ""}`} src={picture({ ...b, hash: old }, wide)} alt="" style={full} />}{image && /* As wide as the board and from its top, like on the board itself, also when the page is longer or shorter. */ <img class={`face${built ? " on" : ""}`} src={image} alt="" loading="lazy" style={{ width: "100%", height: "100%", objectFit: page!.h! / page!.w! > b.h / b.w ? "cover" : "contain", objectPosition: "top" }} />}</span>
+    <span class="line" style={(cell ? w! < cell - 60 : !w && TALLEST * b.w / b.h < CELL) ? { justifyContent: "flex-start" } : undefined}><em>{whole ? <Named b={b} p={part} /> : shortName(b, part)}</em>{picked ? <span class={`tick${on ? " on" : ""}`}>{on && <Icon i="check" s={14} />}</span> : !once && <State b={b} list={list} brief />}</span>{image || old ? <span class="shot both" style={size}><Pic src={drawn} alt="" style={full} />{old && <Img class={`face${before && !built ? " on" : ""}`} src={picture({ ...b, hash: old }, wide)} alt="" style={full} />}{image && /* As wide as the board and from its top, like on the board itself, also when the page is longer or shorter. */ <Img class={`face${built ? " on" : ""}`} src={image} alt="" loading="lazy" style={{ width: "100%", height: "100%", objectFit: page!.h! / page!.w! > b.h / b.w ? "cover" : "contain", objectPosition: "top" }} />}</span>
       : <Pic class="shot" src={drawn} alt="" width={b.w} height={b.h} style={size} />}{why && <span class="why">{why}</span>}</a>;
 }
 
@@ -44,7 +45,7 @@ export function All({ list, parts, room, tall }: Props & { room: number; tall: n
 function Picked({ list, parts, room, tall }: Props & { room: number; tall: number }) {
   const { v, route, go } = useContext(Ctx), [first, others] = parts, { large, small } = groupOf(first!.boards.length, others?.boards.length ?? 0, room, tall);
   const built = v.boards.length > 1 && list.length === v.boards.length && v.boards.every(b => pageOf(v, b)?.state === "built"), gap = 32;
-  const grid = (p: Part, n: number) => { const cell = Math.floor((room - gap * (n - 1)) / n), high = cell / SHAPE; return <section class={p.kind}><h2 class="sec"><a href={urlOf({ ...route, part: p.name })} onClick={e => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); go({ part: p.name }); }}>{p.name}</a> <small>{p.boards.length}</small>{built && p.kind === "first" && <Need>All built</Need>}</h2>
+  const grid = (p: Part, n: number) => { const cell = Math.floor((room - gap * (n - 1)) / n), high = cell / SHAPE; return <section class={p.kind}><h2 class="sec"><a href={way.href(urlOf({ ...route, part: p.name }))} onClick={e => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); go({ part: p.name }); }}>{p.name}</a> <small>{p.boards.length}</small>{built && p.kind === "first" && <Need>All built</Need>}</h2>
     <div class="cells" style={{ gridTemplateColumns: `repeat(${n}, ${cell}px)`, columnGap: gap }}>{p.boards.map(b => { const k = Math.min(cell / b.w, high / b.h); return <Shot key={b.id} b={b} part={p} list={list} w={Math.floor(b.w * k)} h={Math.floor(b.h * k)} cell={cell} once={built} why={p.kind === "first" ? b.why : null} />; })}</div></section>; };
   return <main class="pics picked">{grid(first!, large)}{others && grid(others, small)}</main>;
 }
@@ -70,7 +71,7 @@ export function Together({ part, list, room, tall }: { part: Part; list: Todo[];
 export function Tile({ boards }: { boards: { hash: string; w: number; h: number }[] }) {
   return <span class={`cover shot${boards.some(phone) ? " phones" : ""}`}>{boards.map((b, i) => { const top = topOf(b), hand = phone(b); return <Pic key={i} src={picture(b, 640)} alt="" class={hand ? (top.more ? "cut" : "") : b.w / b.h >= 1.2 ? "whole" : "cut"} style={hand && top.more ? { aspectRatio: `${top.w} / ${top.h}` } : undefined} />; })}</span>;
 }
-const Link = ({ href, cls, title, style, go, children }: { href: string; cls: string; title?: string; style?: Record<string, string | number>; go: () => void; children: ComponentChildren }) => <a class={cls} href={href} title={title} style={style} onClick={e => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); go(); }}>{children}</a>;
+const Link = ({ href, cls, title, style, go, children }: { href: string; cls: string; title?: string; style?: Record<string, string | number>; go: () => void; children: ComponentChildren }) => <a class={cls} href={way.href(href)} title={title} style={style} onClick={e => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); go(); }}>{children}</a>;
 
 /** "Just now" and "is drawing" stop being true by themselves. */
 function useNow(ds: OneDesign[]) {
@@ -107,7 +108,7 @@ export function Home({ all, fresh, found, q, room, tall, open, project, archive 
   if (q) return <main class="pics covers"><div class="grid">{found.map(f => <Link key={f.key} cls="pic" href={`/${f.ref}${f.board ? `/${f.board}` : ""}`} go={() => open(f.ref, f.board)}><span class="line"><em>{f.name}</em>{marks(f.news, f.waiting, f.unsent)}</span><Tile boards={f.cover ? [f.cover] : []} /><span class="line about"><small>{f.project}</small></span></Link>)}</div></main>;
   const now = placed(ds, held), done = all.map(p => ({ ...p, n: p.designs.filter(isDone).length })).filter(p => p.n);
   return <main class="home">{now.length > 0 ? <Features {...{ held, room, open }} ds={now} tall={tall - 90} project /> : <h1 class="all-done">{ds.every(isDone) ? "Everything is done" : "Nothing drawn yet"}</h1>}<div class="ends">
-    {done.map(p => <Link key={p.slug} cls="done-line" href={projectAt(p.slug)} go={() => project(p.slug)}><Icon i="check" />{p.n} done in {p.name}<Icon i="right" s={15} /></Link>)}<Link cls="to-archive" href="/?archive" go={archive}>Archive</Link></div></main>;
+    {done.map(p => <Link key={p.slug} cls="done-line" href={projectAt(p.slug)} go={() => project(p.slug)}><Icon i="check" />{p.n} done in {p.name}<Icon i="right" s={15} /></Link>)}{may("archive") && <Link cls="to-archive" href="/?archive" go={archive}>Archive</Link>}</div></main>;
 }
 /** One project: what is open in it, and what is done. */
 export function OneProject({ p, fresh, room, tall, open }: { p: Overview[number]; fresh: boolean; room: number; tall: number; open: Open }) {

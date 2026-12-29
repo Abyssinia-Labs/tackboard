@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { ADDRESS_FOR_AGENTS, agents, connect, disconnect, isAgent } from "./agents";
 import { APP, DEV, HOME, LOCAL, NameTaken, PORT, UserError, VERSION } from "./config";
 import { Deliver } from "./deliver";
+import { boardCsp, usableCsp } from "./frames";
 import { Images } from "./images";
 import { usable } from "./inside";
 import { Mcp } from "./mcp";
@@ -16,14 +17,7 @@ import { call } from "./tools";
 import { screens } from "./screens";
 import { freshOf, noticeOf, tell } from "./ui/away";
 
-/** Boards are drawn by agents, so they are shown as pictures: no scripts, no forms, no way back into Tackboard. */
 const NOT_ONE = "Tackboard can connect claude and codex by itself. For another agent, use its own settings.";
-const boardCsp = (host: string) => `default-src 'none'; style-src 'unsafe-inline' https:; font-src https: data:; img-src https: data: blob: http://${host}/image/; media-src https: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`;
-/**
- * Where a board can be used, its scripts do run. That frame has no origin, so to Tackboard it is a stranger, and once the
- * board is drawn it cuts itself off from the network before any of them starts: see inside.ts.
- */
-const usableCsp = "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https:; font-src https: data: blob:; img-src https: data: blob:; media-src https: data: blob:; base-uri 'none'; form-action 'none'; webrtc 'block'; frame-ancestors 'self'";
 export function page(html: string): string {
   const head = `<meta charset="utf-8"><style>html,body{margin:0}</style>`;
   if (!/<html[\s>]/i.test(html)) return `<!doctype html><html><head>${head}</head><body>${html}</body></html>`;
@@ -112,7 +106,7 @@ export async function serve() {
     viewers.add(send); if (from) { if (from < (recent[0]?.seq ?? store.seq)) reload(); else send(recent.filter(e => e.seq > from)); } return () => { viewers.delete(send); };
   };
   /** The same for a phone, and only what is on its list: it never gets to the addresses below. */
-  const forPhones = allowed({ store, acts, design: designAt, board: boardPage, use: usePage, picture: async n => (blob(n.slice(0, 40)) === null ? null : pictureAt(n)), image: n => images.file(n) });
+  const forPhones = allowed({ store, acts, design: designAt, board: boardPage, use: usePage, picture: async n => (blob(n.slice(0, 40)) === null ? null : pictureAt(n)), image: n => images.file(n), had: n => phones.book.had(n), firstTime: n => phones.book.firstTime(n) });
 
   async function route(r: Request): Promise<Response> {
     const url = new URL(r.url), path = url.pathname;
@@ -127,7 +121,7 @@ export async function serve() {
     if (path === "/health") return Response.json({ app: APP, version: VERSION, build: ui.id, by: process.env.TACKBOARD_BY ?? null, pid: process.pid, home: HOME, up: Date.now() - started, commits: store.commits, writes: store.writes, memory: Math.round(process.memoryUsage().rss / 1e6), viewers: viewers.size, pictures: { drawn: shots.drawn, most: shots.most } });
     if (path.startsWith("/render/")) {
       const html = boardPage(path.slice(8)); if (html === null) return text("Not found", 404);
-      return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": boardCsp(host), "cache-control": "public, max-age=31536000, immutable", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" } });
+      return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": boardCsp(`http://${host}/image/`), "cache-control": "public, max-age=31536000, immutable", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" } });
     }
     if (path.startsWith("/use/")) {
       const html = await usePage(path.slice(5)); if (html === null) return text("Not found", 404);

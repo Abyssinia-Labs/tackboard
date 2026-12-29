@@ -1,4 +1,5 @@
 /** What the page can ask of the Mac app around it. In a browser there is none, and nothing here does anything. */
+import { may, newest } from "./wire";
 export type Prefs = { /** Agents can draw while the app is closed. */ stay: boolean; /** Something else runs Tackboard on this Mac, so that isn't for the app to say. */ others: boolean; /** macOS doesn't allow it yet. */ blocked: boolean; notify: boolean; /** macOS doesn't let the app send notifications. */ muted: boolean; /** It looks for new versions of itself. Only a released copy can, so elsewhere there is nothing here. */ updates?: boolean | null };
 type Ask = { copy: string } | { drag: true } | { zoom: true } | { show: "folder" | "login" | "notifications" | "update" } | { prefs: Partial<Pick<Prefs, "stay" | "notify" | "updates">> } | { connected: true };
 const shell = () => (window as unknown as { webkit?: { messageHandlers?: { tackboard?: { postMessage: (m: Ask) => Promise<unknown> } } } }).webkit?.messageHandlers?.tackboard;
@@ -10,7 +11,7 @@ export const copy = (text: string) => (inApp ? ask({ copy: text }) : navigator.c
 
 /** In a browser: the Mac app is on this Mac, so a page can offer to go on in there. Asked once. */
 let here: Promise<boolean> | null = null;
-export const appHere = () => (here ??= inApp ? Promise.resolve(false) : fetch("/api/version", { cache: "no-store" }).then(r => r.json()).then(v => v.app === true, () => false));
+export const appHere = () => (here ??= inApp || !may("app") ? Promise.resolve(false) : newest().then(v => (v as { app?: boolean } | null)?.app === true, () => false));
 
 /** The window has no bar of its own: where the page has nothing to press at the top, that is what moves it. */
 const TOP = 52, PRESS = "button, a, input, textarea, label, [role=button], .stage, .pic, .panel";

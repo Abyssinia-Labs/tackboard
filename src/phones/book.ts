@@ -37,6 +37,7 @@ export class Book {
     if (had) return (this.mine = { pub: new Uint8Array(Buffer.from(had.pub, "base64url")), key: await crypto.subtle.importKey("jwk", had.key, curve, false, ["deriveBits"]) });
     const made = await pair(true); if (this.read("key")) return this.key(); this.write("key", { pub: toText(made.pub), key: await crypto.subtle.exportKey("jwk", made.key) }); return (this.mine = made);
   }
+  had(mail: string): boolean { return this.store.get("select 1 from had_mail where id=?", mail) !== null; }
   /** Runs inside the change that it is part of. False: it was here before. */
   firstTime(mail: string): boolean { this.run("delete from had_mail where at<?", Date.now() - 2 * MAIL_AGE); if (this.store.get("select 1 from had_mail where id=?", mail)) return false; this.run("insert into had_mail values(?,?)", mail, Date.now()); return true; }
 

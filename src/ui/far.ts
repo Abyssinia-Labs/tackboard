@@ -1,0 +1,124 @@
+/**
+ * The page on a phone. Everything it shows comes over the locked line and stays in memory: designs are never written down here.
+ * What one page of the service would load from an address is asked for by name instead, and shown from there.
+ */
+import { useEffect, useState } from "preact/hooks";
+import { ASKS } from "../phones/list";
+import { random, toText } from "../wire/bytes";
+import { type Got, type Guest, type Hello, type Line, NoAnswer } from "../wire/guest";
+import type { Overview, View } from "./lib";
+import { Outbox, type Words } from "./outbox";
+import { type Heard, type Way, newest, refusal } from "./wire";
+
+const words = new TextDecoder(), wait = (ms: number) => new Promise<void>(ok => setTimeout(ok, ms)), IMAGE = /\/image\/([0-9a-f]{40}\.[a-z]{3,4})/g;
+/** How much of what was shown is kept to be shown again, and how much is asked for at once, so that a comment never waits behind pictures. */
+const MOST = 80e6, AT_ONCE = 6;
+
+export class Far implements Way {
+  readonly may = ASKS; line: Line = "calling"; /** It has been away for a moment, not only between two networks. */ gone = false; name: string; Nothing: Way["Nothing"]; Corner: Way["Corner"];
+  private ears = new Set<Heard>(); private watchers = new Set<() => void>(); private views = new Map<string, View>(); private all: Overview | null = null; private box: Outbox; private late = 0;
+  private files = new Map<string, { blob: Blob; at: string; size: number }>(); private pages = new Map<string, string>(); private asked = new Map<string, Promise<unknown>>(); private names = new Map<string, string>(); private busy = 0; private queue: (() => void)[] = [];
+  constructor(private guest: Guest, name: string) { this.name = name; this.box = new Outbox(() => toText(random(16)), s => { try { if (s === null) sessionStorage.removeItem("outbox"); else sessionStorage.setItem("outbox", s); } catch {} }, sessionStorage.getItem("outbox")); this.turned(guest.line); }
+
+  /* ---- the line ---- */
+  /** Asks to be told when the line, or what is known of the Mac, is different. */
+  watch(f: () => void) { this.watchers.add(f); return () => { this.watchers.delete(f); }; }
+  private tell() { for (const f of [...this.watchers]) f(); }
+  /** There is something on the page already. */
+  get shown() { return !!this.all || this.views.size > 0; }
+  greeted(h: Hello) { this.name = h.name; this.tell(); }
+  get since() { return this.guest.since; }
+  turned(l: Line) {
+    this.line = l; clearTimeout(this.late);
+    if (l === "open") { const back = this.gone; this.gone = false; void this.flush(); for (const e of this.ears) e.change(); if (back) dispatchEvent(new Event("reconnected")); }
+    else if (l !== "calling" && !this.gone) this.late = window.setTimeout(() => { this.gone = true; this.tell(); }, 1500);
+    this.tell();
+  }
+  changed() { for (const e of this.ears) e.change(); }
+  /** Resolves once it is known whether the Mac answers. */
+  private async settled() { const end = Date.now() + 12_000; while (this.line === "calling" && Date.now() < end) await wait(60); }
+  private async opened() { while (this.line !== "open") await new Promise<void>(ok => { const off = this.watch(() => { off(); ok(); }); }); }
+  private async ask(what: string, b: object): Promise<Got> { await this.settled(); const r = await this.guest.ask(what, b); if (r.ok !== 200) throw refusal(JSON.parse(words.decode(r.body))); return r; }
+  private json = async (what: string, b: object) => JSON.parse(words.decode((await this.ask(what, b)).body));
+
+  /* ---- what is asked ---- */
+  async api(path: string, body?: object): Promise<unknown> {
+    const [what, q] = path.split("?") as [string, string?], b = (body ?? Object.fromEntries(new URLSearchParams(q))) as Record<string, any>; if (!ASKS.has(what)) throw refusal({ error: "Do this on your Mac." });
+    if (what === "overview") { try { this.all = await this.json(what, {}); } catch (e) { if (!(e instanceof NoAnswer) || !this.all) throw e; } return this.box.onAll(this.all!); }
+    if (what === "design") {
+      const at = `${b.ref} ${b.version ?? ""}`; try { this.views.set(at, await this.json(what, { ref: b.ref, version: Number(b.version) || undefined })); } catch (e) { if (!(e instanceof NoAnswer) || !this.views.has(at)) throw e; }
+      return this.box.on(this.views.get(at)!, b.ref);
+    }
+    if (what === "comment") { const once = toText(random(16)); try { if (!this.gone) return await this.json(what, { ...b, once }); } catch (e) { if (!(e instanceof NoAnswer)) throw e; } this.box.add(b as Words, once); return {}; }
+    if (what === "draft" && b.id < 0) { if (!this.box.change(b as { id: number })) throw refusal({ error: "This is on its way already." }); return {}; }
+    if (what === "send") return this.send(b as { design: string; to: [number, number][] });
+    if (b.id < 0) throw refusal({ error: `This is on its way already. You can change it once ${this.name} is back.` });
+    if (what === "seen" && this.line !== "open") return {};
+    return this.json(what, b);
+  }
+  /** Over the line while the Mac is there. Otherwise the relay keeps it, locked, and this phone needn't be there when the Mac is back. */
+  private async send(b: { design: string; to: [number, number][] }): Promise<unknown> {
+    if (this.line === "open" && b.to.every(([id]) => id > 0)) try { return await this.json("send", b); } catch (e) { if (!(e instanceof NoAnswer)) throw e; }
+    const p = this.box.parcel(b.design, b.to); await this.guest.leave(p.b, p.id); this.box.sent(b.to); if (this.line === "open") void this.settle(); return {};
+  }
+  private flushing = false;
+  /** The Mac is back. What wasn't sent goes there as it is, and what the relay kept is there already. */
+  private async flush() {
+    if (this.flushing) return; this.flushing = true;
+    try { for (const s of this.box.left().values()) { const p = this.box.unsent(s); await this.guest.leave(p.b, p.id); } await this.settle(); } catch {} finally { this.flushing = false; }
+  }
+  /** Until the Mac shows them itself, they are shown from here. */
+  private async settle() { const had = this.box.left(), ids = new Set([...had.values()].flat().map(s => s.id)); if (!this.box.empty) await wait(700); this.box.over(s => s.to !== null || ids.has(s.id)); this.changed(); }
+
+  hear(on: Heard) { this.ears.add(on); if (this.line === "open") on.change(); return () => { this.ears.delete(on); }; }
+  watching(design: number) { this.guest.watch(design); }
+
+  /* ---- addresses ---- */
+  here() { const [path, search] = location.hash.slice(1).split("?"); return { pathname: `/${(path ?? "").replace(/^\/|\/$/g, "")}`, search: search ? `?${search}` : "" }; }
+  /** A lone name keeps a slash, so that no address is ever taken for a code. */
+  href(path: string) { const [at, search] = path.slice(1).split("?"); return `#${at}${at && !at.includes("/") ? "/" : ""}${search ? `?${search}` : ""}`; }
+
+  /* ---- pictures and boards ---- */
+  private async turn<T>(f: () => Promise<T>): Promise<T> { if (this.busy >= AT_ONCE) await new Promise<void>(ok => this.queue.push(ok)); this.busy++; try { return await f(); } finally { this.busy--; this.queue.shift()?.(); } }
+  /** Asked for once, however many places want it. */
+  private once<T>(key: string, f: () => Promise<T>): Promise<T> { let p = this.asked.get(key) as Promise<T> | undefined; if (!p) { p = f().finally(() => this.asked.delete(key)); this.asked.set(key, p); } return p; }
+  private async get(path: string) {
+    const had = this.files.get(path); if (had) { this.files.delete(path); this.files.set(path, had); return had; }
+    return this.once(path, async () => {
+      const [, what, name] = path.split("/") as [string, string, string], r = await this.turn(() => this.ask(what, { name })), blob = new Blob([r.body], { type: r.type }), f = { blob, at: URL.createObjectURL(blob), size: blob.size }; this.files.set(path, f); this.names.set(f.at, path);
+      let size = 0; for (const x of this.files.values()) size += x.size; for (const [k, x] of this.files) { if (size <= MOST || x === f) break; size -= x.size; this.files.delete(k); this.names.delete(x.at); URL.revokeObjectURL(x.at); } return f;
+    });
+  }
+  picture(path: string): string | Promise<string> { return this.files.get(path)?.at ?? this.get(path).then(f => f.at); }
+  file = async (path: string) => ({ blob: (await this.get(path)).blob, whole: true });
+  private page(what: "board" | "use", hash: string): Promise<string> {
+    const key = `${what} ${hash}`, had = this.pages.get(key); if (had !== undefined) { this.pages.delete(key); this.pages.set(key, had); return Promise.resolve(had); }
+    return this.once(key, async () => {
+      // It comes when the Mac is back, and the frame waits for it.
+      for (;;) try { const s = words.decode((await this.ask(what, { hash })).body); this.pages.set(key, s); let size = 0; for (const x of this.pages.values()) size += x.length; for (const [k, x] of this.pages) { if (size < MOST / 4 || k === key) break; size -= x.length; this.pages.delete(k); } return s; } catch (e) { if (!(e instanceof NoAnswer)) throw e; if (this.line === "open") await wait(300); else await this.opened(); }
+    });
+  }
+  async draws(html: string) {
+    const at = new Map<string, string>(); await Promise.all([...new Set([...html.matchAll(IMAGE)].map(m => m[0]))].map(async p => { try { at.set(p, (await this.get(p)).at); } catch {} })); return at.size ? html.replace(IMAGE, p => at.get(p) ?? p) : html;
+  }
+  asDrawn(html: string) { return html.replace(/blob:[^"')\s]+/g, u => this.names.get(u) ?? u); }
+
+  board = {
+    at: (_: string) => "/board/",
+    /** The empty frame came with the same rules as on the Mac: nothing in it runs, and it loads only what a board may load. */
+    fill: async (doc: Document, hash: string) => {
+      const next = new DOMParser().parseFromString(await this.draws(await this.page("board", hash)), "text/html"); doc.replaceChild(doc.importNode(next.documentElement, true), doc.documentElement);
+      const all = [...doc.images, ...doc.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"]')].filter(e => ("complete" in e ? !e.complete && e.loading !== "lazy" : !e.sheet));
+      await Promise.race([Promise.all(all.map(e => new Promise(ok => { e.addEventListener("load", ok); e.addEventListener("error", ok); }))), wait(4000)]); await Promise.race([doc.fonts.ready, wait(1500)]);
+    },
+  };
+  use = {
+    at: (_: string) => "/use/",
+    /** The frame has no origin and no way out, as on the Mac. It is handed the script that puts the board together, and nothing else. */
+    fill: async (frame: Window, hash: string) => { const page = await this.page("use", hash), from = page.indexOf("<script>") + 8; frame.postMessage({ run: page.slice(from, page.lastIndexOf("</script>")), from: hash }, "*"); },
+  };
+
+  newest = newest; shelf = () => sessionStorage;
+  useAsleep = () => { const [, draw] = useState(0); useEffect(() => this.watch(() => draw(n => n + 1)), []); return this.gone; };
+  unreached = (e: Error) => (e instanceof NoAnswer && !/^The Mac/.test(e.message) ? e.message : `${this.name} isn’t answering. Nothing was changed.`);
+}
