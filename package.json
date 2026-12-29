@@ -1,0 +1,32 @@
+{
+  "name": "tackboard",
+  "version": "0.2.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "tackboard": "./src/cli.ts"
+  },
+  "scripts": {
+    "test": "bun test",
+    "bench": "bun bench/run.ts",
+    "start": "bun src/cli.ts start",
+    "dev": "TACKBOARD_HOME=.dev bun src/cli.ts serve --dev",
+    "build": "bun src/screens.ts",
+    "program": "bun scripts/program.ts",
+    "app": "sh mac/build.sh",
+    "site": "bun site/serve.ts",
+    "site:build": "bun site/build.ts",
+    "site:pics": "bun site/shots.ts",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@fontsource-variable/bricolage-grotesque": "^6.0.2",
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "@fontsource-variable/host-grotesk": "^5.3.1",
+    "preact": "^11.3.0"
+  }
+}

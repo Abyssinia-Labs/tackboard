@@ -1,0 +1,16 @@
+/** Sets the test copy up as it is on the design canvas: bun bench/story.ts <address>. One conflict, one finished comment, one question, one waiting elsewhere. */
+import { Agent } from "../test/helper";
+const at = process.argv[2]!, O = "loaf/onboarding"; type R = { text: string };
+const claude = await new Agent(at, "claude-code").join(), codex = await new Agent(at, "codex-mcp-client", "story-codex").join(), cursor = await new Agent(at, "Cursor").join(), dir = process.argv[3]!;
+const id = (r: R) => Number(/tackboard session s(\d+)/.exec(r.text)![1]);
+await cursor.call("open", { dir, design: "Onboarding", task: "Phone layout" }); const cl = id(await claude.call("open", { dir, design: "Onboarding", task: "First-run card" })), cx = id(await codex.call("open", { dir, design: "Onboarding", task: "Polish onboarding" }));
+const post = async (p: string, b: object) => { const r = await fetch(`${at}/api/${p}`, { method: "POST", body: JSON.stringify(b) }); if (!r.ok) throw new Error(await r.text()); return r.json() as any; };
+const read = async (b: string) => { const t = (await codex.call("read", { board: `${O}/${b}` })).text; return { html: t, rev: Number(/revision (\d+)/.exec(t)![1]), el: (word: string) => [...t.matchAll(/<button data-id="(e\d+)"[\s\S]*?<\/button>/g)].filter(m => m[0].replace(/<[^>]*>/g, "").trim() === word).pop()![1]! }; };
+const blue = { background: "#1f3a93", color: "#ffffff", "border-color": "#1f3a93" };
+const m = await read("main"), imp = m.el("Import"); // both change Import from the same revision
+await codex.call("edit", { board: `${O}/main`, base: m.rev, edits: [{ el: imp, style: blue }] }); await claude.call("edit", { board: `${O}/main`, base: m.rev, edits: [{ el: imp, html: '<button type="button" style="border:0;background:#101214;color:#fff;padding:8px 18px;border-radius:99px;font-weight:600">Bring notes in</button>' }] });
+const i = await read("invitepeople"), inv = i.el("Invite"), c = await post("comment", { board: `${O}/invitepeople`, el: inv, text: "Make this say Send invite.", to: cl, send: true });
+await claude.call("comments", {}); await claude.call("edit", { board: `${O}/invitepeople`, base: i.rev, edits: [{ el: inv, text: "Send invite" }] }); await claude.call("answer", { comment: `${O}#c${c.n}`, state: "done", text: "made it say Send invite. It’s the only word on the button that changed." });
+const b = await read("bringnotesin"), q = await post("comment", { board: `${O}/bringnotesin`, rect: { x: 380, y: 230, w: 420, h: 190 }, text: "Use one blue for all of these.", to: cx, send: true }); await codex.call("comments", {}); await codex.call("answer", { comment: `${O}#c${q.n}`, state: "question", text: "asks: the theme’s blue, or a brighter one?", options: ["Theme’s blue", "Brighter"] }); void b;
+await claude.call("open", { dir, design: "Themes" }); const t = await fetch(`${at}/api/design?ref=loaf/themes`).then(r => r.json()) as any, tb = t.boards[0].slug; const tc = await post("comment", { board: `loaf/themes/${tb}`, rect: { x: 10, y: 10, w: 300, h: 100 }, text: "Quieter header.", to: cl, send: true }); await claude.call("answer", { comment: `loaf/themes#c${tc.n}`, state: "done", text: "made it quieter." });
+console.log("ready");

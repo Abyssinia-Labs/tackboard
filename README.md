@@ -1,0 +1,158 @@
+# Tackboard
+
+A design canvas on your Mac that any coding agent can draw on. Ask Claude Code, Codex or another agent for a design, and it draws every screen on a board. You look, click on what you'd change, and send all your comments at once. When you like it, the same agent builds it in your app and shows you what came out different.
+
+<img src="site/pics/look-light.webp" width="1040" alt="A design in Tackboard: an order page for a bakery on three boards, for a desktop, a phone and in the dark, with the list of boards beside them.">
+
+Everything stays on your Mac, and there is no account.
+
+## Get it
+
+[Download the app](https://github.com/Abyssinia-Labs/tackboard/releases/latest), or use Homebrew:
+
+```sh
+brew install abyssinia-labs/tap/tackboard
+```
+
+It needs macOS 15 or later on Apple silicon, and Chrome, Chromium, Edge or Brave to draw pictures of boards for your agents.
+
+Open it, tick the agents you use, and start your agent again. Then ask for something: "Design a settings page for my app on Tackboard".
+
+## Run it from the source
+
+You need [Bun](https://bun.sh).
+
+```sh
+bun install
+bun run build
+bun src/cli.ts start
+```
+
+- It runs in the background at http://tackboard.localhost:4519. `bun src/cli.ts stop` stops it. A second copy on the same designs is refused.
+- `bun src/cli.ts setup` prints how to connect Claude Code, Codex and others. It changes nothing by itself.
+- Designs are kept in `~/Library/Application Support/Tackboard`. Set `TACKBOARD_HOME` and `TACKBOARD_PORT` for a copy to play with.
+- After changing the page, run `bun run build`, then stop and start it again. Open pages offer to refresh.
+- [Portmates](https://github.com/Abyssinia-Labs/portmates) can run it too: `portmates start --wait` in this folder, with the name and port in `portmates.json`. Behind a proxy such as this one, set `TACKBOARD_URL` to the public address. Links for people always go to a name: when that address is plain `localhost`, they say `tackboard.localhost`.
+
+## The Mac app
+
+`bun run app` makes `out/Tackboard.app`. It has Tackboard inside, so whoever opens it needs neither Bun nor a terminal. It is signed for the Mac it was made on, unless `TACKBOARD_SIGN` names a certificate. Making it needs Xcode.
+
+- **The first time**, it finds Claude Code and Codex and connects the ones you choose, through their own `mcp add` commands. For Claude Code it adds the two hooks as well. Everything else in their settings stays. Settings (⌘ ,) lets go of them again.
+- **Agents can draw while it is closed.** The app writes `~/Library/LaunchAgents/dev.abyssinia.tackboard.plist`, so macOS starts the service when you log in and again after a crash. Turn off **Stay ready for my agents** and the file goes away, and quitting stops everything. Turn it off before you delete the app.
+- **If Tackboard runs already**, from its source for example, the app opens that one, starts nothing of its own and leaves it on when you quit. When that one has been gone for 15 seconds, the app starts its own.
+- The number on the Dock icon is how many boards wait for you. A notification comes only while you look at something else.
+- In a browser, a button in the list of designs opens the same place in the app. It uses `tackboard://open/<project>/<design>/<board>`.
+- It doesn't look for new versions yet. After a newer one takes its place, it starts the newer service the next time it opens.
+
+`mac/Sources` is the window, the Dock and the service around the page; the page is the same as in a browser and asks the app for the rest through `src/ui/app.ts`. The app answers only Tackboard's own page, never what runs in a board. `mac/icon.swift` draws the icon.
+
+To try things without touching your designs or your agents' settings: `TACKBOARD_PORT=<a free port> sh mac/build.sh --practice <folder>`. That app has another name, and everything it writes is in that folder, except for its login file, `dev.abyssinia.tackboard.practice.plist`. Turn off **Stay ready for my agents** in it before you delete it.
+
+## Finding your way
+
+The sidebar shows one level at a time: every design, one project, the boards of a design, or its versions. What you pick fills the rest. An orange dot means it's your turn, and blue is what you haven't seen: a **New** label on designs and boards you never opened, a blue dot on boards that changed since. At the bottom it says which agents are on the design.
+
+Close the sidebar to give the boards its room. What stays is a narrow strip with the next one that needs you, and what is said about the open board shows beside it when it's your turn. Your choice is remembered. In a small window the list slides over the page instead.
+
+One design holds the screens of one feature. The agent names it by what changes for you, says it in a sentence, and picks up to five screens to look at first, with what to look at on each. The first page has a row for each feature: what needs you first, then what changed last. A project's own page also has what is done.
+
+In a design, **Look at first** is large and on top, and **Other sizes and states** is small below. Only the screens to look at first count as new. The others say so when they change after you opened them. You can put a board in the first part or take it out from its three dots, and the agent leaves that as you set it.
+
+**Move to another group**, also there, takes a board with its history and its comments to another design of the project, or to a new one. Old links lead to where it is now. **Mark as done**, beside a design's name, takes it off the first page; it stays under its project, and opens again when an agent draws on it.
+
+The three dots beside the name of a project, a design or a board also rename or archive it. A new name leaves its address as it was, so links and agents still find it. What you archive leaves the lists, the search and Space, and agents are told so when they try to draw on it. Nothing is deleted: **Archive**, at the end of the first page, brings it back.
+
+| Key | |
+| --- | --- |
+| Space | The next thing that needs you here, then new boards, then other designs |
+| R | Hand the design over to be built, when the button at the bottom offers it |
+| ⏎ | Add your comment to the review, or press the button marked ⏎ |
+| ↑ ↓ | Board by board |
+| Esc | Up a level |
+| S | Close or open the sidebar |
+| B | Before the change, or the design and the built page; hold it to peek |
+| 1 2 | Pick a version or an answer |
+| 0 | Fit the window, or actual size |
+| U | Use the board: click around in it |
+| C | Comment from the keyboard; arrows choose where. Beside all boards: comment on all of them. While you use a board: comment on what the pointer is on |
+| ⌘ K | Find anything |
+| ⌘ ⏎ | Send your whole review to the agent |
+| ⌘ Z | Undo what the notice says, or what you last decided on this design |
+| ? | Show these keys |
+
+The page shows the same list: press `?`, or the button under a board. Both come from `src/ui/keys.ts`.
+
+Click anything on a board to comment on it, or drag over an area. A board grows to fit the window, up to 150% (a phone screen up to 125%), and stands in the middle of the space it has.
+
+**Your review goes out together.** `⏎` adds a comment, and so does clicking on something else or leaving the board. The agent gets nothing until you press **Send** (`⌘ ⏎`), which also takes the words you are still writing. What you added stands under its board in the sidebar, on every board: click a line, or its number on the board, to change or delete it, or to keep it as a note just for you. Space never sends. When you have seen every board, Send takes the place of the big button.
+
+Each comment goes to whoever drew its board. The line **To** above Send picks somebody else for all of them, or copies them as text for a chat that isn't connected. Everything arrives as one message. It also names the boards you saw and said nothing about, so the agent leaves those alone, without calling that approval. **Undo** in the notice takes it all back. The line of the agent says how far it is: "2 of 5 done".
+
+**Keep** counts at once. **Not yet** joins your next review with what you say. Only an answer to an agent's question goes out by itself, because the agent waits for it. If you leave with comments unsent, they are kept, and the first page and your other designs say how many are still to send.
+
+In a very wide window, boards that belong together and fit side by side at full size are shown that way, and you comment on any of them. Space goes on to the next group.
+
+To say something once for the whole design, press **Comment on all boards** under them, or `C`. Every board goes along, and a click leaves one out. The agent answers once and says which boards it changed. `B` then shows all of them as they were and as they are, and you decide once.
+
+What you write is there after a reload. `Esc` or the cross closes the box and says that your words are kept: Undo brings them back at once, and commenting on the same thing brings them back later. Replies, and the note to the agent that builds, are kept the same way.
+
+Space finishes the design you are in first: what needs you, then the boards you haven't seen. After that come other designs that need you, and then what you skipped. If an agent changes something you skipped, it comes back sooner. While Space still has something here, a line above the button says what needs you in other designs, and pressing it goes there now.
+
+What you keep, choose or delete can be undone, in the notice right after or later under **Decided** on its board. Without a notice, ⌘ Z reaches back an hour. If an agent changed the same part since, Tackboard says so and changes nothing. What is archived has to be brought back first.
+
+Until an agent has a comment, **Edit** changes what you sent. After that, **Add to it** sends more. **Take back** withdraws the comment either way, and an agent that has it is told to leave it. A comment you took back is under **Decided**, where you can undo that too.
+
+When an agent changes a board by itself, opening it says what is different since you last looked. Point at a line to see where, or press `B` for the board as it was.
+
+The tab's title counts the boards that need you. After your first comment Tackboard asks once whether you want a notification when an agent needs you: a question, a finished comment, two versions or a built page. None come while you look at Tackboard. The switch is under the agents at the bottom of the sidebar.
+
+**Close version** keeps every board as it is, under a name you give it, and the next version goes on from there. You find it under **Version** beside the design's name.
+
+Boards whose names share the words before " · ", such as "First run · Phone" and "First run · Dark", are listed and shown together. `canvas_order` puts boards in order and says which to look at first, and once it has, those two parts take the place of the names. `canvas_open` gives a design its name and its sentence, and marks it done. Pictures from this Mac work by their full path: `<img src="/Users/…/logo.png">`.
+
+## Using a board
+
+Under a board you choose what a click does: **Comment** (`C`) or **Use** (`U`). In Use, clicks and typing go to the design: a button opens its menu, a link opens another board. **Start over** takes it back to how it was drawn.
+
+Press `C` while the pointer is on something you opened, and the board holds still so you can comment on it. `Esc` goes back to using. The comment says how you got there, and the agent gets the same steps. When the change is there, Tackboard repeats them, so you see it where you asked for it, before and after. If a step no longer works, it stops there and says so.
+
+A click that does nothing yet says so and outlines what does work for a moment. **Ask for it** starts a comment there.
+
+A board works as far as its agent made it work. Its scripts run only in Use, in a frame that is shut off: once the board is drawn, and before any script starts, that frame loses the network, and Tackboard checks that it did. It has no access to Tackboard or to other designs. If a browser can't do that, the scripts don't run. This was tested in Chrome and in the Mac app.
+
+One gap is known: a script can point its own frame at another address. The page there never loads, but Chrome looks the name up and connects first, so a script could put a few words you typed on the board into that name. Tackboard stops the board when that happens, and tells you. In the Mac app the frame can't leave at all. Don't type real passwords or private things on a board.
+
+## Building it
+
+When nothing is left to look at or answer, the button at the bottom of the sidebar says **Ready to build** (`R`). It opens a note to the agent. Every board goes along; click one to leave it out. The agent also gets which boards react when they are used, and what you settled in comments.
+
+It builds in your own app, page by page, and shows a picture of each one as soon as it is there. **Design** and **Built page** under the board, or `B`, swap the two in the same place, and the words beside them say which one you see, whose it is and when it was taken. Where both fit at full size, they stand side by side. Keep the page, or click or drag on the picture to say what is off: the agent hears what the design has there and gets both pictures. When a page is hard to reach, it asks you instead.
+
+The card lists what differs from the design and why. Point at a line to see the place in both. Tackboard compares the two pictures as well: what the agent left out is on the list and says so. When a page is laid out quite differently, naming single places would say nothing, so it tells you that instead.
+
+Sent too early? Undo in the notice takes it back, and so does **Take back** at the bottom of the sidebar for as long as boards are still to be built. The agent is told to stop. Pages it has shown stay, the other boards are as they were before, and your note is there for the next time. Once the notice is gone, ⌘ Z leaves a build alone, so a stray key never stops one.
+
+If a board changes after it was built, its line says **Not built yet**, and the button offers to build only that.
+
+The pictures come from the agent, which runs your app. Tackboard can't check them, so **Open the page** is beside each one that has an address. When a picture shows sample data and not your running app, the agent says so, and so do the card and the line under it. Agents use `canvas_built` for this, also when you asked them to build something in a chat.
+
+## Disconnecting an agent
+
+In the app, Settings (⌘ ,) disconnects the agents it connected. By hand, it is `claude mcp remove tackboard -s user` and `codex mcp remove tackboard`. If you added the two hooks to `~/.claude/settings.json` yourself, take them out there: they are the ones that run `hooks/claude.sh`.
+
+## The website
+
+`site/` is Tackboard's own page. `bun run site --port 4519` shows it while you work on it, and `bun run site:build` puts it in `out/site`, as plain files for any host. It takes its colours and its pin from the app's styles. `bun run site:pics` retakes its pictures of the app, with a made-up bakery, and those between them that the parts move through. The picture at the top is `site/scene.ts`, and what moves in it `site/play.ts`; how the other parts come in is `site/parts.ts`. All of it stands still for whoever asked their computer for less motion. Where its links and the download lead is in `site/links.ts`.
+
+## Working on it
+
+`bun test` checks everything, `bun run check` the types. `bun bench/run.ts load`, `crowd` and `crash` measure many agents, one shared board, and hard kills; `bench/watched.ts` measures an open page while agents draw. `bench/seed.ts` and `bench/story.ts` fill a test copy. `bun run program <file>` makes the one program that is inside the Mac app.
+
+For a test copy that is served by Portmates, start it from another folder: `portmates start --wait -- env TACKBOARD_HOME=<folder>/.dev TACKBOARD_URL=<the address it prints> bun <folder>/src/cli.ts serve --dev --port {3000}`.
+
+The tests need macOS and Chrome. They use designs and agents' settings of their own, never yours.
+
+## Licence
+
+[MIT](LICENSE). What Tackboard contains from others is in [THIRD-PARTY.md](THIRD-PARTY.md).

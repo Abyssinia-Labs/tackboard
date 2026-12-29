@@ -1,0 +1,72 @@
+/** What the Mac app shows before there is a design, and its Settings: which agents there are, and how to connect them. */
+import type { ComponentChildren } from "preact";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import type { Known } from "../agents";
+import { type Prefs, ask, copy } from "./app";
+import { api, count } from "./lib";
+import { Icon, Key, Maker } from "./parts";
+
+type Setup = { agents: Known[]; browser: boolean; address: string; designs: number; bytes: number; version: string };
+const GET: Record<Known["id"], string> = { claude: "https://claude.com/claude-code", codex: "https://developers.openai.com/codex" }, FROM: Record<Known["id"], string> = { claude: "From Anthropic", codex: "From OpenAI" };
+export const sizeOf = (bytes: number) => (bytes < 1e6 ? "less than 1 MB" : bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(1)} GB`);
+
+/** It looks again when you come back, since an agent is installed or connected somewhere else. */
+function useSetup() {
+  const [s, set] = useState<Setup | null>(null), [busy, setBusy] = useState<string | null>(null), [wrong, setWrong] = useState<string | null>(null);
+  const look = useCallback(async () => { try { set(await api<Setup>("setup")); } catch (e) { setWrong(says(e)); } }, []);
+  useEffect(() => { void look(); addEventListener("focus", look); return () => removeEventListener("focus", look); }, []);
+  /** Whatever happened, what is shown next is how it is. */
+  const change = async (what: string, does: () => Promise<unknown>) => { setBusy(what); setWrong(null); try { await does(); } catch (e) { setWrong(says(e)); } await look(); setBusy(null); };
+  return { s, look, busy, wrong, connect: (ids: Known["id"][]) => change(ids.join(), async () => { await api("connect", { agents: ids }); await ask({ connected: true }); }), leave: (id: Known["id"]) => change(id, () => api("disconnect", { agent: id })) };
+}
+const says = (e: unknown) => (e instanceof TypeError ? "Tackboard isn’t answering. Try again in a moment." : (e as Error).message);
+
+const Line = ({ icon, name, says, children }: { icon?: ComponentChildren; name: string; says: ComponentChildren; children?: ComponentChildren }) => <div class="line2">{icon}<div><b>{name}</b><span>{says}</span></div>{children}</div>;
+function Copy({ text, label, main }: { text: string; label: string; main?: boolean }) {
+  const [did, set] = useState(0); useEffect(() => { if (!did) return; const t = setTimeout(() => set(0), 2500); return () => clearTimeout(t); }, [did]);
+  return <button type="button" class={`btn${main ? " main" : ""}`} aria-live="polite" onClick={() => void copy(text).then(() => set(n => n + 1))}><Icon i={did ? "check" : "copy"} s={15} />{did ? "Copied" : label}</button>;
+}
+const Get = ({ from, what }: { from: string; what: string }) => <a class="btn" href={from} target="_blank" rel="noreferrer" aria-label={`Get ${what}`}><Icon i="out" s={15} />Get it</a>;
+const Another = ({ address, gap }: { address: string; gap?: boolean }) => <Line icon={<>{gap && <i class="gap" />}<Icon i="plus" s={18} /></>} name="Another agent" says="Any that can use an MCP server"><Copy text={address} label="Copy the address" /></Line>;
+/** The one thing to do on the page. Enter does it, too, unless something else has the focus. */
+function Big({ children, off, does }: { children: ComponentChildren; off?: boolean; does: () => void }) {
+  const now = useRef(does); now.current = does;
+  useLayoutEffect(() => { if (off) return; const f = (e: KeyboardEvent) => { if (e.key !== "Enter" || e.repeat || e.metaKey || e.ctrlKey || (e.target as Element).closest?.("button, a")) return; e.preventDefault(); now.current(); }; addEventListener("keydown", f); return () => removeEventListener("keydown", f); }, [off]);
+  return <button type="button" class="big" disabled={off} onClick={does}>{children} <Key>⏎</Key></button>;
+}
+const Browser = () => <><p class="also">Also missing</p><div class="sheet"><Line icon={<Icon i="web" s={18} />} name="Google Chrome" says="Agents use it to check what they drew. Edge, Brave and Chromium work too."><Get from="https://www.google.com/chrome/" what="Google Chrome" /></Line></div></>;
+
+const WISH = "Design a settings page for my app on Tackboard";
+/** Which of the three it is follows from how this Mac is now, so nothing has to be remembered. */
+export function Start() {
+  const { s, look, busy, wrong, connect } = useSetup(), [off, setOff] = useState<Known["id"][]>([]); if (!s) return null;
+  const here = s.agents.filter(a => a.found), on = s.agents.filter(a => a.connected), pick = here.filter(a => !off.includes(a.id)), fault = wrong && <p class="fine wrong" role="alert">{wrong}</p>;
+  if (on.length) return <main class="own start"><h1>Now ask for a design</h1><p>Say it where you talk to your agent. The design shows up here by itself, while it is being drawn.</p>
+    <div class="sheet"><div class="wish"><q>{WISH}</q><Copy text={WISH} label="Copy" main /></div></div>
+    <div class="sheet">{[...on, ...here.filter(a => !a.connected)].map(a => <Line key={a.id} icon={<Maker of={a.id} />} name={a.name} says={a.connected ? "Connected" : "Found, but not connected"}>{!a.connected && <button type="button" class="btn" disabled={!!busy} onClick={() => void connect([a.id])}>Connect</button>}</Line>)}</div>
+    {!s.browser && <Browser />}{fault}<p class="fine">Was an agent already running? Start it again first. It only finds Tackboard when it starts.</p></main>;
+  if (!here.length) return <main class="own start"><h1>First, get an agent</h1><p>A coding agent does the drawing. Neither Claude Code nor Codex was found on this Mac.</p>
+    <div class="sheet">{s.agents.map(a => <Line key={a.id} icon={<Maker of={a.id} />} name={a.name} says={FROM[a.id]}><Get from={GET[a.id]} what={a.name} /></Line>)}<Another address={s.address} /></div>
+    {!s.browser && <Browser />}<Big does={() => void look()}>Look again</Big>{fault}</main>;
+  return <main class="own start"><h1>Which agents draw for you?</h1><p>Tackboard shows what your coding agents design, and brings them your comments. Connect the ones you use.</p>
+    <div class="sheet">{here.map(a => { const is = pick.includes(a); return <button key={a.id} type="button" class="line2" role="checkbox" aria-checked={is} disabled={!!busy} onClick={() => setOff(is ? [...off, a.id] : off.filter(x => x !== a.id))}><i class={`box${is ? "" : " no"}`}>{is && <Icon i="check" s={15} />}</i><Maker of={a.id} /><div><b>{a.name}</b><span>Found on this Mac</span></div></button>; })}<Another address={s.address} gap /></div>
+    {!s.browser && <Browser />}<Big off={!pick.length || !!busy} does={() => void connect(pick.map(a => a.id))}>{busy ? "Connecting…" : pick.length > 1 ? "Connect both" : pick[0] ? `Connect ${pick[0].name}` : "Pick an agent"}</Big>{fault}
+    <p class="fine">This adds Tackboard to {pick.length > 1 ? "their" : "its"} settings and leaves the rest as it is. You can disconnect {pick.length > 1 ? "them" : "it"} later.</p></main>;
+}
+
+const Tog = ({ on, name, set }: { on: boolean; name: string; set: (on: boolean) => void }) => <button type="button" class="tog" role="switch" aria-checked={on} aria-label={name} onClick={() => set(!on)} />;
+export function Settings() {
+  const { s, busy, wrong, connect, leave } = useSetup(), [p, set] = useState<Prefs | null>(null);
+  const prefs = async (x: Partial<Prefs> = {}) => set(await ask<Prefs>({ prefs: x }));
+  useEffect(() => { void prefs(); const f = () => void prefs(); addEventListener("focus", f); return () => removeEventListener("focus", f); }, []);
+  if (!s || !p) return null;
+  return <main class="own set"><div class="wintitle">Settings</div>
+    <h2>Agents</h2><div class="sheet">{s.agents.map(a => <Line key={a.id} icon={<Maker of={a.id} />} name={a.name} says={a.connected ? "Connected" : a.found ? "Found, but not connected" : "Not on this Mac"}>
+      {a.connected ? <button type="button" class="btn" disabled={!!busy} onClick={() => void leave(a.id)}>Disconnect</button> : a.found ? <button type="button" class="btn main" disabled={!!busy} onClick={() => void connect([a.id])}>Connect</button> : <Get from={GET[a.id]} what={a.name} />}</Line>)}<Another address={s.address} /></div>
+    {wrong && <p class="fine wrong" role="alert">{wrong}</p>}
+    <h2>While Tackboard is closed</h2><div class="sheet">
+      {p.others ? <Line name="Stay ready for my agents" says="Something else on this Mac already runs Tackboard, and decides when." />
+        : <Line name="Stay ready for my agents" says={p.blocked ? "macOS blocks this. Allow Tackboard under Login Items." : "They can keep drawing after you quit. It also starts when you log in."}>{p.blocked ? <button type="button" class="btn" onClick={() => void ask({ show: "login" })}>Open Login Items</button> : <Tog name="Stay ready for my agents" on={p.stay} set={stay => void prefs({ stay })} />}</Line>}
+      <Line name="Tell me when an agent needs me" says={p.muted ? "macOS blocks this. Allow notifications from Tackboard." : "With a notification, and a number on the Dock icon"}>{p.muted ? <button type="button" class="btn" onClick={() => void ask({ show: "notifications" })}>Open Notifications</button> : <Tog name="Tell me when an agent needs me" on={p.notify} set={notify => void prefs({ notify })} />}</Line></div>
+    <h2>This app</h2><div class="sheet"><Line name="Your designs" says={`Only on this Mac. ${count(s.designs, "design")}, ${sizeOf(s.bytes)}`}><button type="button" class="btn" onClick={() => void ask({ show: "folder" })}>Show in Finder</button></Line><Line name={`Version ${s.version}`} says="It doesn’t look for new versions yet." /></div></main>;
+}
