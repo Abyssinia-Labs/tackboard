@@ -50,7 +50,7 @@ export class Macs implements Ear {
 
   async start() {
     this.since = Date.now(); this.key = await this.host.key(); if (this.shared.on && this.shared.read("mark") !== this.host.mark) await this.copied();
-    if (this.circle.any) await this.store.tx(() => {}); /* What an older version wrote meanwhile gets its stamps. */ this.settle();
+    if (this.circle.any) await this.store.tx(() => this.shared.learn()); /* What an older version wrote meanwhile gets its stamps. */ this.settle();
   }
   stop() { this.stopped = true; this.claims.stop(); if (this.timer) clearInterval(this.timer); for (const l of this.links.values()) l.stop(); this.cancel(); this.awake.set(false); }
   /** This is another computer than the one that was connected: its data was copied here. That one goes on, and this one has to connect anew. */
@@ -216,6 +216,9 @@ export class Macs implements Ear {
   coming(): (Coming & { from: string; here: boolean; without: boolean })[] {
     return this.store.all<{ mac: string; design: string; n: number; val: string; without: number }>("select * from coming").flatMap(c => { const p = this.circle.all().find(p => p.self === c.mac); if (!p || (this.shared.had[c.mac] ?? 0) >= c.n) { this.store.run("delete from coming where mac=? and design=?", c.mac, c.design); return []; } return [{ ...(JSON.parse(c.val) as Coming), from: p.id, here: !!this.links.get(p.id)?.talk, without: !!c.without }]; });
   }
+  /** How much of what comes from a Mac is here. It is counted from when it said what comes until all of it is here. */
+  private getting(self: string): { done: number; of: number } | null { const left = this.store.get<{ n: number }>("select count(*) n from coming where mac=? and n>?", self, this.shared.had[self] ?? 0)!.n; if (!left) { this.of.delete(self); return null; } const of = Math.max(left, this.of.get(self) ?? 0); this.of.set(self, of); return { done: of - left, of }; }
+  private of = new Map<string, number>();
   private forgetComing(id: string) { const self = this.circle.get(id)?.self; if (self) this.store.run("delete from coming where mac=?", self); }
   /** Others know more of this Mac than it does itself: it was set back to a copy. */
   async again(had: number) { await this.store.tx(() => this.shared.renew(textId(), had)); for (const l of this.links.values()) l.talk?.end(); }
@@ -230,7 +233,7 @@ export class Macs implements Ear {
 
   /** For the screens. */
   view() {
-    const c = this.code; return { state: (this.line?.state ?? "off") as State, name: this.name, joined: this.joined, left: this.wasLeft, macs: this.circle.all().map(p => { const l = this.links.get(p.id); return { id: p.id, name: p.name, here: !!l?.talk, seen: p.seen, app: p.app, behind: (this.shared.had[p.self] ?? 0) < p.top, full: l?.full ?? null, level: l?.level ?? false }; }),
+    const c = this.code; return { state: (this.line?.state ?? "off") as State, name: this.name, joined: this.joined, left: this.wasLeft, macs: this.circle.all().map(p => { const l = this.links.get(p.id); return { id: p.id, name: p.name, here: !!l?.talk, added: p.added, seen: p.seen, behind: (this.shared.had[p.self] ?? 0) < p.top, full: l?.full ?? null, level: l?.level ?? false, sending: l?.sending ?? null, getting: this.getting(p.self) }; }), /** It has something that only a newer version shows. */ old: this.circle.any && (this.shared.newer || [...this.links.values()].some(l => l.newer)), most: LIMITS.leads - 1,
       asks: this.early.asks(), coming: this.coming().map(c => ({ design: c.design, ref: `${c.project.slug}/${c.slug}`, name: c.name, project: c.project.name, boards: c.boards, from: this.circle.get(c.from)?.name ?? "", here: c.here, without: c.without })), /** Only once the relay knows the place, or whoever is quick finds nobody. */ code: c && !c.used ? { text: c.meeting?.ready ? shown(c.text) : null, until: c.until } : null };
   }
   seenJoined() { this.joined = null; this.wasLeft = null; this.host.changed(); }

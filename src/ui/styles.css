@@ -665,6 +665,25 @@ body:has(.give) .bar + .view { padding-bottom: 330px; }
 .scan .beneath .fine { flex: 1; margin: 0; }
 .scan .beneath .btn { flex: none; }
 .own.lone { margin: 0 30px; }
+.own.one { padding-top: 64px; }
+.one > .sheet { padding: 26px; }
+.one h1 { font-size: 24px; line-height: 29px; letter-spacing: -.5px; text-wrap: balance; }
+.one .say { margin: 10px 0 20px; font-size: 16px; line-height: 23px; color: var(--card-soft); text-wrap: pretty; }
+.one .end { display: flex; align-items: center; gap: 8px; margin-top: 18px; min-height: 34px; }
+.one .end .fine { flex: 1; margin: 0; color: var(--card-soft); }
+.one .end .fine.wrong { color: var(--ink); }
+.one .beneath { display: flex; gap: 8px; align-items: center; margin: 18px 2px 0; }
+.one .beneath .fine { flex: 1; margin: 0; padding-right: 24px; }
+.one .beneath .btn { flex: none; }
+.fours { position: relative; display: flex; gap: 10px; }
+.fours b { flex: 1; display: grid; place-items: center; height: 64px; border-radius: 12px; background: var(--fill); font-size: 25px; line-height: 1; font-weight: 700; letter-spacing: 2px; font-variant-numeric: tabular-nums; }
+.fours.type b { background: var(--card); box-shadow: 0 0 0 1.5px var(--line); }
+.fours.type b.at { box-shadow: 0 0 0 2px var(--ink); }
+/* The field itself lies over the boxes, which show what is in it. */
+.fours input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: text; }
+.own .prog { height: 6px; margin-top: 9px; border-radius: 3px; background: var(--fill); overflow: hidden; }
+.own .prog i { display: block; height: 100%; border-radius: 3px; background: var(--solid); transition: width .3s; }
+.own .line2 .prog + span { margin-top: 6px; }
 
 /* ---- on a phone ---- */
 .own.ph { display: flex; flex-direction: column; min-height: 100dvh; max-width: 480px; margin: 0 auto; padding: 22px 20px 24px; }

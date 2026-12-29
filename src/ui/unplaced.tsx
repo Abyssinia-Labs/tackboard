@@ -4,8 +4,8 @@
  */
 import { useEffect, useState } from "preact/hooks";
 import { copy } from "./app";
+import type { Phones } from "./devices";
 import { api } from "./lib";
-import type { Phones } from "./phones";
 
 const WHY = { archived: "That is archived, so no agent got it.", empty: "That has no boards any more, so no agent got it.", gone: "That isn’t on this Mac, so no agent got it." };
 export function Unplaced() {

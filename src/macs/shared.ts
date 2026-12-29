@@ -56,7 +56,7 @@ export class Shared implements Refs {
   /* ---- beginning and ending ---- */
 
   /** From now on changes are noted. What is here already gets its stamps too, the design that was used last first. Runs inside a change. */
-  begin(me: string, tail: string) {
+  begin(me: string, tail: string) { this.write("kinds", KINDS); this.odd = null;
     const { store } = this; this.write("me", me); this.write("tail", tail); this.write("n", 0); this.resume();
     const last = new Map(store.all<{ d: number; at: number }>("select b.design_id d, max(r.at) at from rev r join board b on b.id=r.board_id group by b.design_id").map(x => [x.d, x.at])), when = (d: number | null) => (d === null ? Infinity : last.get(d) ?? 0);
     const all: { kind: Kind; key: string; design: number | null; at: number }[] = [];
@@ -199,11 +199,16 @@ export class Shared implements Refs {
    */
   take(b: Batch): boolean {
     if (b.mac === this.me.id || b.from > (this.seen[b.mac] ?? 0)) return false; if (b.to <= (this.seen[b.mac] ?? 0)) return true;
-    this.stamps(); const touched = new Map<string, string>(); for (const p of b.parts) if (this.accept(p)) touched.set(p.gid, p.kind);
+    this.stamps(); const touched = new Map<string, string>(); for (const p of b.parts) { if (this.accept(p)) touched.set(p.gid, p.kind); if (!(p.kind in THINGS)) this.odd = true; }
     this.before = this.seen; this.seen = { ...this.seen, [b.mac]: b.to }; this.store.run("insert into had values(?1,?2) on conflict do update set n=?2", b.mac, b.to); try { this.settle(touched); } finally { this.before = null; } return true;
   }
   /** Something that others waited for is here now, such as what is on a board. Runs inside a change. */
   retry() { this.stamps(); this.settle(new Map()); }
+  /** Another Mac has things that this version doesn't know. They are kept, and passed on. */
+  get newer(): boolean { return (this.odd ??= this.store.all<{ kind: string }>("select distinct kind from part").some(p => !(p.kind in THINGS))); }
+  private odd: boolean | null = null;
+  /** What an older version kept without knowing it shows now. Runs inside a change. */
+  learn() { const knew = this.read<string[]>("kinds"); if (knew?.join() === KINDS.join()) return; if (knew) { const all = this.store.all<{ gid: string; kind: string }>("select distinct gid, kind from part").filter(p => p.kind in THINGS && !knew.includes(p.kind)); if (all.length) this.settle(new Map(all.map(p => [p.gid, p.kind]))); } this.write("kinds", KINDS); }
   /** The boards' contents that something waits for. */
   get wanted(): string[] { return this.store.all<{ why: string }>("select distinct why from waits where why like 'blob %'").map(w => w.why.slice(5)); }
 

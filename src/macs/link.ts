@@ -24,6 +24,9 @@ export const WAIT = { answer: 8000, rest: 400, again: 3600_000 };
 type Parcel = { head: Head; pieces: (Bytes | undefined)[]; ns: number[] };
 
 export class Link {
+  /** The designs it doesn't have yet, when there are enough of them to wait for, and how far each goes. */ private going: number[] = [];
+  get sending(): { done: number; of: number } | null { const had = this.p.had[this.m.shared.me.id] ?? 0, done = this.going.filter(n => n <= had).length; return this.talk && done < this.going.length ? { done, of: this.going.length } : null; }
+  /** It talks in a way that this version doesn't know all of. */ newer = false;
   talk: Talk | null = null; /** Why the relay takes no more for it. */ full: Why | null = null; line: string | null = null;
   private answered: Awaited<ReturnType<typeof call>>["answered"] | null = null; private confirm: Awaited<ReturnType<typeof answer>>["confirmed"] | null = null; private hellos = new Bucket(1, 10, Date.now()); private turn: Promise<unknown> = Promise.resolve(); private hailed = 0; private beaten = Date.now(); private pinged = 0;
   /** How far it was sent over this line, and what of that it hasn't confirmed. */ private sent: Record<string, number> = {}; private flying: { mac: string; to: number; at: number }[] = []; private pumping = false; private more = false; private room: (() => void) | null = null;
@@ -65,7 +68,7 @@ export class Link {
     return (h: Head) => { this.sent = {}; this.flying = []; this.asking = this.fetching = null; this.none.clear(); this.m.pictures.let(this); this.talk = talk; this.listed = 0; this.pinged = 0; this.opened(h); };
   }
   private opened(h: Head) {
-    const { circle, shared } = this.m, knew = this.p.had[this.m.shared.me.id] ?? 0, had = numbers(h.had), self = String(h.self); for (const [mac, name] of Object.entries((h.names ?? {}) as Record<string, string>).slice(0, 50)) if (typeof name === "string" && mac !== shared.me.id) circle.name(mac, name.slice(0, 60));
+    const { circle, shared } = this.m, knew = this.p.had[this.m.shared.me.id] ?? 0, had = numbers(h.had), self = String(h.self); this.going = []; this.newer = Number(h.v) > TALK; for (const [mac, name] of Object.entries((h.names ?? {}) as Record<string, string>).slice(0, 50)) if (typeof name === "string" && mac !== shared.me.id) circle.name(mac, name.slice(0, 60));
     circle.set(this.id, { name: String(h.name).slice(0, 60), app: String(h.app).slice(0, 20), self, seen: Date.now(), had, key: fromText(h.key) ?? this.p.key, whole: h.whole === true, top: Math.max(self === this.p.self ? this.p.top : 0, had[self] ?? 0), ...(this.m.me! < this.id && this.p.old && { old: null }) }); circle.name(self, this.p.name);
     if ((had[shared.me.id] ?? 0) > (shared.had[shared.me.id] ?? 0)) { void this.m.again(knew); return; } // It knows more of this Mac than this Mac does, which came back from a copy.
     if (this.p.lent && this.m.me! > this.id) { const psk = random(32); this.mine = psk; void this.talk!.say({ psk: toText(psk) }); }
@@ -95,7 +98,7 @@ export class Link {
     for (const mac of macs) for (let had = from(mac), cap; had < (cap = mac === me ? Math.min(shared.had[me]!, this.m.claims.cap()) : (shared.had[mac] ?? 0)); had = from(mac)) {
       while (this.flying.length >= AHEAD && this.talk === t) await new Promise<void>(go => (this.room = go)); if (this.talk !== t) return;
       const b = shared.since(mac, had, PARTS, cap, cargo.weigh)!, more = shared.had[me]!;
-      const has = (p: { mac: string; n: number }) => this.p.whole && p.n <= (this.p.had[p.mac] ?? 0), body = cargo.load(b, has); if (mac === me && this.listed < more && (b.to < more || body.length > 64 * 1024)) { this.listed = more; void t.say({ list: cargo.list(had), top: more }); } this.sent[mac] = b.to; if (mac === me) this.reach = Math.max(this.reach, b.to); this.flying.push({ mac, to: b.to, at: Date.now() }); await t.say({ b: 1 }, body, body.length > 64 * 1024);
+      const has = (p: { mac: string; n: number }) => this.p.whole && p.n <= (this.p.had[p.mac] ?? 0), body = cargo.load(b, has); if (mac === me && this.listed < more && (b.to < more || body.length > 64 * 1024)) { this.listed = more; const list = cargo.list(had); if (!this.sending) this.going = []; this.going = [...this.going, ...list.map(c => c.n)]; void t.say({ list, top: more }); this.m.host.changed(); } this.sent[mac] = b.to; if (mac === me) this.reach = Math.max(this.reach, b.to); this.flying.push({ mac, to: b.to, at: Date.now() }); await t.say({ b: 1 }, body, body.length > 64 * 1024);
     }
     if (this.level && this.p.boxed) this.empty();
   }

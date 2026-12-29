@@ -30,7 +30,7 @@ final class Web: WKWebView {
   }
   static let ground = NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(red: 0.137, green: 0.153, blue: 0.145, alpha: 1) : NSColor(red: 0.776, green: 0.792, blue: 0.780, alpha: 1) }
 
-  func open(_ at: URL) { base = at; window.contentView = web; web.load(URLRequest(url: URL(string: waiting ?? path, relativeTo: at)!)); waiting = nil }
+  func open(_ at: URL, _ query: String = "") { base = at; window.contentView = web; web.load(URLRequest(url: URL(string: (waiting ?? path) + query, relativeTo: at)!)); waiting = nil }
   func bring() { NSApp.activate(); window.makeKeyAndOrderFront(nil) }
   /// Goes there without loading again, so nothing on the page is lost.
   func go(_ to: String) {
