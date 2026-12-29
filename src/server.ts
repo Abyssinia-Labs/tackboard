@@ -31,7 +31,7 @@ export function page(html: string): string {
 
 export async function serve() {
   const ui = await screens();
-  const store = new Store(HOME), deliver = new Deliver(store), shots = new Shots(join(HOME, "pictures"), LOCAL), images = new Images(join(HOME, "images")), hub = new Hub(), shared = new Shared(store, macName()), phones: Phones = new Phones({ store, name: macName, ask: (what, b) => forPhones(what, b), watch: (o, put, reload) => watch(o, put, reload), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "phones" }]); } }, hub), macs = new Macs({ store, shared, name: macName, mark: await markOf(), key: () => phones.book.key(), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, leave: g => phones.leave(g) }, hub), mcp = new Mcp(store, deliver, shots, images, phones);
+  const store = new Store(HOME), deliver = new Deliver(store), shots = new Shots(join(HOME, "pictures"), LOCAL), images = new Images(join(HOME, "images")), hub = new Hub(), shared = new Shared(store, macName()), phones: Phones = new Phones({ store, name: macName, ask: (what, b) => forPhones(what, b), watch: (o, put, reload) => watch(o, put, reload), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "phones" }]); } }, hub), macs = new Macs({ store, shared, name: macName, mark: await markOf(), images: join(HOME, "images"), came: hashes => { for (const v of viewers) v([{ seq: store.seq, type: "image", hashes }]); }, key: () => phones.book.key(), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, leave: g => phones.leave(g) }, hub), mcp = new Mcp(store, deliver, shots, images, phones);
   const flush = setInterval(() => { try { store.flushSeen(); } catch (e) { console.error(e); } }, 30_000);
   const started = Date.now();
   /** The last events, so a page that was away for a moment catches up instead of loading everything again. */
@@ -106,7 +106,7 @@ export async function serve() {
   const blob = (hash: string) => { if (!/^[0-9a-f]{40}$/.test(hash)) return null; try { return store.blob(hash); } catch { return null; } };
   const boardPage = (hash: string) => { const html = blob(hash); return html === null ? null : page(html); }, usePage = async (hash: string) => { const html = blob(hash); return html === null ? null : usable(html, await images.within(html), MOST_STEPS); };
   /** A board's picture by its name, such as "<hash>-390x844@640.png". */
-  const pictureAt = async (name: string) => {
+  const pictureAt = async (named: string) => { const name = named.split("?")[0]!;
     const m = /^([0-9a-f]{40})-(\d+)x(\d+)@(\d+)\.png$/.exec(name); if (!m) return null; const [w, h, to] = [Number(m[2]), Number(m[3]), Number(m[4])]; if (w > 20000 || h > 20000 || ![320, 640, 1280, 2560].includes(to)) return null;
     return { path: await shots.get({ hash: m[1]!, w, h, scale: Math.min(2, to / w) }), type: "image/png" };
   };
@@ -116,7 +116,7 @@ export async function serve() {
     viewers.add(send); if (from) { if (from < (recent[0]?.seq ?? store.seq)) reload(); else send(recent.filter(e => e.seq > from)); } return () => { viewers.delete(send); };
   };
   /** The same for a phone, and only what is on its list: it never gets to the addresses below. */
-  const forPhones = allowed({ store, acts, design: designAt, board: boardPage, use: usePage, picture: async n => (blob(n.slice(0, 40)) === null ? null : pictureAt(n)), image: n => images.file(n), get before() { return phones.book; } });
+  const forPhones = allowed({ store, acts, design: designAt, board: boardPage, use: usePage, picture: async n => (blob(n.slice(0, 40)) === null ? null : pictureAt(n)), image: n => images.file(n.split("?")[0]!), get before() { return phones.book; } });
 
   async function route(r: Request): Promise<Response> {
     const url = new URL(r.url), path = url.pathname;
@@ -138,7 +138,7 @@ export async function serve() {
       return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": usableCsp, "cache-control": "no-store", "referrer-policy": "no-referrer", "x-dns-prefetch-control": "off", "x-content-type-options": "nosniff" } });
     }
     if (path.startsWith("/image/")) {
-      const f = images.file(path.slice(7)); if (!f) return text("Not found", 404);
+      const f = images.file(path.slice(7)); if (!f) return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
       return new Response(Bun.file(f.path), { headers: { "content-type": f.type, "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox", "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff" } });
     }
     if (path === "/events") {
@@ -210,7 +210,7 @@ export async function serve() {
     });
   } catch (e) { store.close(); throw e; }
 
-  phones.book.common = () => macs.circle.group; macs.common = () => phones.book.group; phones.start(); void macs.start();
+  shots.lacks = h => macs.pictures.lacks(h); phones.book.common = () => macs.circle.group; macs.common = () => phones.book.group; phones.start(); void macs.start();
   let stopping = false;
   async function stop(code: number) {
     if (stopping) return; stopping = true;

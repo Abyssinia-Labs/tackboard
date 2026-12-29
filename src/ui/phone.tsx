@@ -1,4 +1,5 @@
 /** The page on a phone: from the code on the Mac's screen, or a link in a chat, to the design. Then the same pages as on the Mac. */
+import { came } from "./came";
 import { type ComponentChildren, render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { fromText, random, toText } from "../wire/bytes";
@@ -112,7 +113,7 @@ function Open({ k, out }: { k: Kept; out: () => void }) {
       if (!on) return; let f: Far | null = null;
       g = new Guest(location.origin, { group: k.group, me: k.me, host: k.host, ...keys }, {
         line: l => { f?.turned(l); if (l === "out") { on = false; void forget(k).then(out); } else if (l === "old") tell(g!.hello); },
-        hello: h => { f?.greeted(h); void keepKey((k = { ...k, name: h.name, key: g!.mailKey })); }, events: () => f?.changed(), reload: () => f?.changed(),
+        hello: h => { f?.greeted(h); void keepKey((k = { ...k, name: h.name, key: g!.mailKey })); }, events: es => { came(es); f?.changed(); }, reload: () => f?.changed(),
       }, k.key);
       far = f = new Far(g, k.name); f.Nothing = Nothing; f.Corner = Corner; goBy(f); set(true);
     });

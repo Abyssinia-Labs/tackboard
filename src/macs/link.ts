@@ -9,6 +9,7 @@ import { type Ends, type Head, Pipe, TALK, answer, call, isHello, openMail, pack
 import type { Coming } from "./cargo";
 import type { Peer } from "./circle";
 import type { Macs } from "./macs";
+import type { Piece } from "./pictures";
 import type { Part } from "./shared";
 import { Talk } from "./talk";
 
@@ -26,7 +27,7 @@ export class Link {
   talk: Talk | null = null; /** Why the relay takes no more for it. */ full: Why | null = null; line: string | null = null;
   private answered: Awaited<ReturnType<typeof call>>["answered"] | null = null; private confirm: Awaited<ReturnType<typeof answer>>["confirmed"] | null = null; private hellos = new Bucket(1, 10, Date.now()); private turn: Promise<unknown> = Promise.resolve(); private hailed = 0; private beaten = Date.now(); private pinged = 0;
   /** How far it was sent over this line, and what of that it hasn't confirmed. */ private sent: Record<string, number> = {}; private flying: { mac: string; to: number; at: number }[] = []; private pumping = false; private more = false; private room: (() => void) | null = null;
-  private asking: string[] | null = null; private none = new Set<string>(); private told = ""; private offered = "";
+  private asking: string[] | null = null; private fetching: string | null = null; private none = new Set<string>(); private told = ""; private offered = "";
   private parcels = new Map<string, Parcel>(); private filling = false; private fillAgain = false; private fillLater: Timer | null = null; private cleared = 0; private receipt: string | null = null; private receiptLater: Timer | null = null; private listed = 0;
   constructor(private m: Macs, readonly id: string) {}
   get p(): Peer { return this.m.circle.get(this.id)!; }
@@ -59,7 +60,7 @@ export class Link {
   }
   private start(line: string, locks: ConstructorParameters<typeof Pipe>[0]) {
     const talk: Talk = new Talk(new Pipe(locks, x => this.m.send(line, x), (h, body) => talk.hear(h, body), () => talk.end()), () => this.m.calm(), async (h, body) => void (await this.take(h, body)), () => { if (this.talk === talk) { this.talk = null; this.m.host.changed(); this.fill(); if (this.line !== line) return; if (this.m.me! > this.id) this.again(); else setTimeout(() => { if (this.line === line && !this.talk) void this.hail(); }, 500); } });
-    return (h: Head) => { this.sent = {}; this.flying = []; this.asking = null; this.none.clear(); this.talk = talk; this.listed = 0; this.pinged = 0; this.opened(h); };
+    return (h: Head) => { this.sent = {}; this.flying = []; this.asking = this.fetching = null; this.none.clear(); this.m.pictures.let(this); this.talk = talk; this.listed = 0; this.pinged = 0; this.opened(h); };
   }
   private opened(h: Head) {
     const { circle, shared } = this.m, knew = this.p.had[this.m.shared.me.id] ?? 0, had = numbers(h.had), self = String(h.self); for (const [mac, name] of Object.entries((h.names ?? {}) as Record<string, string>).slice(0, 50)) if (typeof name === "string" && mac !== shared.me.id) circle.name(mac, name.slice(0, 60));
@@ -105,7 +106,7 @@ export class Link {
   async take(h: Head, body: Bytes): Promise<boolean> {
     const { shared, cargo, circle, store } = this.m; if (!this.there) return true;
     if (h.b) {
-      const { b, bodies } = cargo.open(body); let took = false; await store.tx(() => { if (!shared.on) return; cargo.bring(bodies); took = shared.take(b); }); if (!took && this.talk) return true;
+      const { b, bodies } = cargo.open(body); let took = false; await store.tx(() => { if (!shared.on) return; cargo.bring(bodies); took = shared.take(b); if (took) for (const p of b.parts) this.m.pictures.scan(p.val); }); if (!took && this.talk) return true;
       if (took) { this.m.took(this, b.parts as Part[]); this.said(); this.want(); } return took || b.to <= (shared.had[b.mac] ?? 0);
     }
     if (h.had) {
@@ -115,6 +116,11 @@ export class Link {
     if (h.list) { this.m.listed(this, h.list as Coming[], Number(h.top)); return true; }
     if (Array.isArray(h.want)) { const { body, none } = cargo.give(h.want.filter(x => typeof x === "string")); void this.talk?.say({ gave: 1, none }, body, true); return true; }
     if (h.gave) { const bodies = cargo.opened(body); for (const x of (h.none as string[]) ?? []) this.none.add(x); await store.tx(() => { cargo.bring(bodies); if (shared.on) shared.retry(); }); if (!Object.keys(bodies).length) for (const x of this.asking ?? []) this.none.add(x); this.asking = null; this.m.took(this, []); this.said(); this.want(); return true; }
+    if (typeof h.img === "string") { const x = await this.m.pictures.give(h.img, Number(h.from)); if (x && x.head.from + x.body.length >= x.head.size) this.m.pictures.has(this.id, h.img); void this.talk?.say(x ? x.head : { nopic: h.img }, x?.body, true); return true; }
+    if (typeof h.pic === "string") {
+      const got = await this.m.pictures.take(h as unknown as Piece, body); if (got === "done") this.m.pictures.has(this.id, h.pic); if (got === "wrong") this.none.add(h.pic); if (this.fetching === h.pic) { this.fetching = null; this.fetch(); } return true;
+    }
+    if (typeof h.nopic === "string") { this.none.add(h.nopic); this.m.pictures.let(this); this.fetching = null; this.fetch(); return true; }
     if (typeof h.psk === "string") { const psk = fromText(h.psk, 32); if (psk && this.m.me! < this.id) { circle.set(this.id, { old: this.p.psk, psk, lent: false }); void this.talk?.say({ keyed: 1 }); } return true; }
     if (h.keyed) { if (this.mine) circle.set(this.id, { psk: this.mine, lent: false }); this.mine = null; return true; }
     return this.m.other(this, h, body);
@@ -128,8 +134,11 @@ export class Link {
   whole() { this.said(); }
   /** Asks for what is on boards that it doesn't have yet. */
   want() {
-    const t = this.talk; if (!t || this.asking || !this.m.shared.on) return; const lacks = this.m.cargo.lacks(40, this.none); if (!lacks.length) return this.m.full(this); this.asking = lacks; void t.say({ want: lacks });
+    const t = this.talk; if (!t || this.asking || !this.m.shared.on) return; const lacks = this.m.cargo.lacks(40, this.none); if (!lacks.length) { this.fetch(); return this.m.full(this); } this.asking = lacks; void t.say({ want: lacks });
   }
+
+  /** Asks for the next image, once every board is here. */
+  private fetch() { const t = this.talk; if (!t || this.fetching) return; const x = this.m.pictures.next(this, this.none); if (!x) return; this.fetching = x.name; void t.say({ img: x.name, from: x.from }); }
 
   /* ---- what waits for it at the relay ---- */
 
@@ -141,13 +150,20 @@ export class Link {
   private async fills() {
     const { shared, cargo, circle } = this.m, me = shared.me.id; let sent = 0;
     while (!this.talk && this.there && this.m.ready && shared.on) {
-      const from = Math.max(this.p.had[me] ?? 0, this.p.boxed), top = shared.had[me] ?? 0; if (from >= top) { this.full = null; return; }
+      const from = Math.max(this.p.had[me] ?? 0, this.p.boxed), top = shared.had[me] ?? 0; if (from >= top) { this.full = null; return this.fillPictures(); }
       const b = shared.since(me, from, PARTS)!; if (b.to < top && !sent++) await this.box({ list: cargo.list(from), top }, new Uint8Array(0));
       const has = (p: { mac: string; n: number }) => this.p.whole && p.n <= Math.max(this.p.had[p.mac] ?? 0, p.mac === me ? this.p.boxed : 0), ok = await this.box({ b: 1 }, cargo.load(b, has)); if (!this.there) return;
       if (Array.isArray(ok)) { circle.set(this.id, { boxed: Math.max(this.p.boxed, b.to) }); this.full = null; continue; }
       // Most of what waits there may be out of date by now. So it is taken back, and what there is now is left instead.
       if (ok === "box" && this.p.boxed > (this.p.had[me] ?? 0) && Date.now() - this.cleared > WAIT.again) { this.cleared = Date.now(); this.m.line?.say({ t: "clear", to: this.id, sort: SORT.change }); circle.set(this.id, { boxed: 0 }); continue; }
       if (ok) { this.full = ok; this.m.host.changed(); } return;
+    }
+  }
+  /** What the boards that wait there show. They can also go when there is no room. */
+  private async fillPictures() {
+    const { shared, cargo, pictures } = this.m, me = shared.me.id; for (const name of pictures.toLeave(this.id, me, this.p.had[me] ?? 0, h => cargo.html(h))) {
+      if (this.talk || !this.there || !this.m.ready) return; let from = 0, size = 1; const all: Bytes[] = []; while (from < size) { const x = await pictures.give(name, from); if (!x || !x.body.length) return; all.push(x.body); from += x.body.length; size = x.head.size; }
+      if (!Array.isArray(await this.box({ pic: name, from: 0, size }, join(...all), SORT.picture))) return; pictures.has(this.id, name);
     }
   }
   /** Leaves one parcel. Returns the numbers the relay knows it by, or why it can't be left. Null: the line broke. */

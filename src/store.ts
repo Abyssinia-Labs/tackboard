@@ -74,7 +74,7 @@ type Sent = { was: (Pick<Comment, "id"> & Partial<Comment>)[]; quiet: { id: numb
 /** `out`: the boards that were noted as left out by it. */
 type Built = { build: number; out: number[] };
 type Deleted = { comment: Record<string, string | number | null>; msgs: { who: string; text: string; options: string | null; at: number }[] };
-export type Event = { seq: number; type: "board" | "comment" | "version" | "design" | "session" | "variant" | "page" | "phones" | "macs"; project?: number; design?: number; board?: number; rev?: number; id?: number };
+export type Event = { seq: number; type: "board" | "comment" | "version" | "design" | "session" | "variant" | "page" | "phones" | "macs" | "image"; /** Of boards whose images are here now. */ hashes?: string[]; project?: number; design?: number; board?: number; rev?: number; id?: number };
 /** What the person can rename and archive. */
 export type Kind = "project" | "design" | "board";
 

@@ -1,3 +1,4 @@
+import { again } from "./came";
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Board, Box } from "./lib";
@@ -97,11 +98,11 @@ export const Thumb = ({ b, h, alt = "" }: { b: { hash: string; w: number; h: num
  * When it changes, the new one loads behind the old one, so it never flashes.
  */
 export function Live({ hash, held, w, h, scale, onDoc }: { hash: string; /** Where its scripts had taken it, instead of how it was drawn. */ held?: Held | null; w: number; h: number; scale: number; onDoc: (d: Document | null, held: number) => void }) {
-  const want = held ? `${held.hash} ${held.n}` : hash, [shown, show] = useState<string | null>(null), frames = useRef(new Map<string, HTMLIFrameElement>()), now = useRef(want); now.current = want;
+  const want = held ? `${held.hash} ${held.n}` : `${hash}${again(hash)}`, [shown, show] = useState<string | null>(null), frames = useRef(new Map<string, HTMLIFrameElement>()), now = useRef(want); now.current = want;
   const list = shown && shown !== want ? [shown, want] : [want];
   useEffect(() => () => onDoc(null, 0), []);
-  return <>{list.map(x => <iframe key={x} ref={f => { if (f) frames.current.set(x, f); else frames.current.delete(x); }} src={way.board.at(x.split(" ")[0]!)} sandbox="allow-same-origin" tabIndex={-1} title="" aria-hidden="true" scrolling="no"
-    onLoad={async () => { const doc = frames.current.get(x)?.contentDocument ?? null; if (doc) await way.board.fill?.(doc, x.split(" ")[0]!); if (held && x === want && doc) await hold(doc, held.snap); if (x === now.current) { show(x); onDoc(doc, held?.n ?? 0); } }} style={{ width: w, height: h, transform: `scale(${scale})`, visibility: x === shown ? "visible" : "hidden" }} />)}</>;
+  return <>{list.map(x => <iframe key={x} ref={f => { if (f) frames.current.set(x, f); else frames.current.delete(x); }} src={way.board.at(x.split(/[ ?]/)[0]!) + again(x.split(/[ ?]/)[0]!)} sandbox="allow-same-origin" tabIndex={-1} title="" aria-hidden="true" scrolling="no"
+    onLoad={async () => { const doc = frames.current.get(x)?.contentDocument ?? null; if (doc) await way.board.fill?.(doc, x.split(/[ ?]/)[0]!); if (held && x === want && doc) await hold(doc, held.snap); if (x === now.current) { show(x); onDoc(doc, held?.n ?? 0); } }} style={{ width: w, height: h, transform: `scale(${scale})`, visibility: x === shown ? "visible" : "hidden" }} />)}</>;
 }
 
 /** Only the part of a board that matters, as large as it fits, with a ring around each element in `els`. */

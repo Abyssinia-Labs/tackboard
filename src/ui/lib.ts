@@ -1,5 +1,6 @@
 import { createContext } from "preact";
 import type { Store } from "../store";
+import { again } from "./came";
 import { type Unsent, way } from "./wire";
 import { KIND, type Paint, type Seen, kindOf, tidy } from "../two";
 
@@ -47,7 +48,7 @@ export function whoIs(v: Sessions, id: number | null, beside: (number | null)[] 
 export const nameOf = (v: Sessions, id: number | null, beside?: (number | null)[]) => { const w = whoIs(v, id, beside); return w.agent + (w.which ? `, ${w.which}` : ""); };
 /** One of two sessions side by side, with no more than it takes to tell those two apart. */
 export const inPair = (v: Sessions, id: number | null, pair: (number | null)[]) => nameOf({ sessions: v.sessions.filter(s => pair.includes(s.id)) }, id, pair);
-export const picture = (b: { hash: string; w: number; h: number }, to: 320 | 640 | 1280 | 2560) => `/picture/${b.hash}-${b.w}x${b.h}@${to}.png`;
+export const picture = (b: { hash: string; w: number; h: number }, to: 320 | 640 | 1280 | 2560) => `/picture/${b.hash}-${b.w}x${b.h}@${to}.png${again(b.hash)}`;
 export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 export function when(at: number): string {
   const d = new Date(at), today = new Date(); today.setHours(0, 0, 0, 0); const days = Math.ceil((today.getTime() - at) / 864e5);

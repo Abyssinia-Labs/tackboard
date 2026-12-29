@@ -17,23 +17,24 @@ import { Circle, type Peer } from "./circle";
 import { codeOf, newMacCode, placeOf, secretOf, shown } from "./code";
 import { Link } from "./link";
 import { type Lost, Meeting, type Side } from "./meeting";
+import { Pictures } from "./pictures";
 import { type Repo, repoOf } from "./repo";
 import type { Part, Shared } from "./shared";
 
-export type Host = { store: Store; shared: Shared; name(): string; /** Which computer this is. */ mark: string; /** What others lock things for this Mac with. */ key(): Promise<Pair>; changed(): void; /** This Mac has left a group. */ leave(g: { group: string; me: string; token: string }): void };
+export type Host = { store: Store; shared: Shared; name(): string; /** Which computer this is. */ mark: string; /** Where images are kept. */ images: string; /** Images are here now that these boards were waiting for. */ came(hashes: string[]): void; /** What others lock things for this Mac with. */ key(): Promise<Pair>; changed(): void; /** This Mac has left a group. */ leave(g: { group: string; me: string; token: string }): void };
 type Unasked = ToRelayFromMac extends infer M ? (M extends { q: number } ? Omit<M, "q"> : never) : never;
 type Answer = Extract<FromRelay, { q: number }>;
 const AWAY = "The server that brings your Macs together can’t be reached. Check that this Mac is online.";
 const textId = () => toText(random(16));
 
 export class Macs implements Ear {
-  readonly circle: Circle; readonly cargo: Cargo; readonly links = new Map<string, Link>(); line: Caller | null = null; key: Pair | null = null; readonly shared: Shared; readonly store: Store;
+  readonly circle: Circle; readonly cargo: Cargo; readonly pictures: Pictures; readonly links = new Map<string, Link>(); line: Caller | null = null; key: Pair | null = null; readonly shared: Shared; readonly store: Store;
   private awake = new Awake("-i"); private stopped = false; private timer: Timer | null = null; private q = 0; private asked = new Map<number, (a: Answer | null) => void>(); private kept = new Map<string, (ok: boolean | null) => void>(); private boxes: Promise<unknown> = Promise.resolve(); private lines = new Map<string, string>(); private isWhole: boolean | null = null; private spread = false;
   private code: { text: string; until: number; meeting: Meeting | null; used: boolean; timer: Timer } | null = null; private meeting: Meeting | null = null;
   /** The last Mac that was connected here, for the screen that says so. */ joined: string | null = null; /** Somebody on another Mac disconnected this one. */ private wasLeft: string | null = null;
   constructor(readonly host: Host, private hub: Hub) {
-    this.shared = host.shared; this.store = host.store; this.circle = new Circle(host.store, host.shared); this.cargo = new Cargo(host.store, host.shared); hub.ears.push(this);
-    this.shared.onUndone = () => this.circle.forget(); this.shared.onNew = () => this.news();
+    this.shared = host.shared; this.store = host.store; this.circle = new Circle(host.store, host.shared); this.pictures = new Pictures(host.store, host.images); this.pictures.onCame = host.came; this.cargo = new Cargo(host.store, host.shared, this.pictures); hub.ears.push(this);
+    host.store.db.exec("create table if not exists coming(mac text not null, design text not null, n integer not null, val text not null, primary key(mac, design)) without rowid"); this.shared.onUndone = () => this.circle.forget(); this.shared.onNew = () => this.news();
   }
   get name() { return this.host.name(); }
   get me(): string | null { return this.circle.group?.me ?? null; }
@@ -133,13 +134,13 @@ export class Macs implements Ear {
   async disconnect(id: string) { const l = this.links.get(id); if (!this.circle.get(id)) return; if (l?.talk) { void l.talk.say({ bye: this.name }); await Bun.sleep(150); } for (const o of this.links.values()) if (o.id !== id) void o.tell({ gone: id }); await this.out(id); }
   /** Its key is gone here first, so it doesn't matter whether the relay hears of it. */
   private async out(id: string) {
-    await this.store.tx(() => { this.circle.remove(id); this.forgetComing(id); if (!this.circle.any) this.alone(); }); this.line?.say({ t: "remove", q: ++this.q, id }); if (!this.circle.any) await Bun.sleep(20); this.settle();
+    await this.store.tx(() => { this.forgetComing(id); this.pictures.forget(id); this.circle.remove(id); if (!this.circle.any) this.alone(); }); this.line?.say({ t: "remove", q: ++this.q, id }); if (!this.circle.any) await Bun.sleep(20); this.settle();
   }
   /** The last one is gone. Runs inside a change. */
   private alone() { const g = this.circle.group; this.shared.end(); this.isWhole = null; if (g) queueMicrotask(() => setTimeout(() => this.host.leave(g), 50)); }
   /** Another Mac put this one out. */
   private async thrownOut(by: string | null) {
-    if (!this.circle.any) return; this.wasLeft = by ?? this.circle.all()[0]!.name; await this.store.tx(() => { for (const p of this.circle.all()) { this.circle.remove(p.id); this.forgetComing(p.id); } this.shared.end(); }); this.isWhole = null; this.settle();
+    if (!this.circle.any) return; this.wasLeft = by ?? this.circle.all()[0]!.name; await this.store.tx(() => { for (const p of this.circle.all()) { this.forgetComing(p.id); this.pictures.forget(p.id); this.circle.remove(p.id); } this.shared.end(); }); this.isWhole = null; this.settle();
   }
 
   /* ---- the line to the relay ---- */
@@ -179,8 +180,15 @@ export class Macs implements Ear {
   /** Nothing more to ask it for. */
   full(l: Link) { if (this.whole) for (const x of this.links.values()) x.whole(); void l; }
   /** The designs that are on their way from it. */
-  listed(_: Link, __: Coming[], ___: number) {}
-  private forgetComing(_: string) {}
+  listed(l: Link, list: Coming[], top: number) {
+    if (!Array.isArray(list) || !Number.isInteger(top)) return; const { self } = l.p; this.circle.set(l.id, { top: Math.max(l.p.top, top) });
+    for (const c of list.slice(0, 5000)) if (typeof c?.design === "string" && Number.isInteger(c.n) && typeof c.name === "string" && typeof c.project?.gid === "string") this.store.run("insert into coming values(?1,?2,?3,?4) on conflict do update set n=max(n,?3), val=?4", self, c.design, c.n, JSON.stringify({ ...c, name: c.name.slice(0, 200) })); this.host.changed();
+  }
+  /** What another Mac said is coming and isn't here yet, and from whom. */
+  coming(): (Coming & { from: string; here: boolean })[] {
+    return this.store.all<{ mac: string; n: number; val: string }>("select * from coming").flatMap(c => { const p = this.circle.all().find(p => p.self === c.mac); if (!p || (this.shared.had[c.mac] ?? 0) >= c.n) { this.store.run("delete from coming where mac=? and design=?", c.mac, (JSON.parse(c.val) as Coming).design); return []; } return [{ ...(JSON.parse(c.val) as Coming), from: p.id, here: !!this.links.get(p.id)?.talk }]; });
+  }
+  private forgetComing(id: string) { const self = this.circle.get(id)?.self; if (self) this.store.run("delete from coming where mac=?", self); }
   /** Others know more of this Mac than it does itself: it was set back to a copy. */
   async again(had: number) { await this.store.tx(() => this.shared.renew(textId(), had)); for (const l of this.links.values()) l.talk?.end(); }
   async other(l: Link, h: Head, _: Bytes): Promise<boolean> {

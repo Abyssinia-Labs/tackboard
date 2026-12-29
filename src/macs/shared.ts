@@ -110,7 +110,7 @@ export class Shared implements Refs {
   private nameOf(kind: Kind, p: Parts): string | null { const v = p.made ?? p.is; return OF[kind] && v ? hash(kind, ...OF[kind].map(k => (typeof v[k] === "string" && k !== "slug" ? this.is(v[k]) : v[k]))) : null; }
   private firstOf(board: number) { const r = this.store.get<Row>("select at, hash from rev where board_id=? order by rev limit 1", board); return `${r?.at} ${r?.hash}`; }
   l(kind: Kind, gid: unknown): number { const is = this.is(String(gid)), r = this.store.get<{ id: string }>("select id from gid where gid=? and kind=?", is, kind); if (!r) throw new Missing(is); return Number(r.id); }
-  soft(kind: Kind, gid: unknown): number | null { if (!gid) return null; try { return this.l(kind, gid); } catch { this.soften = true; return null; } }
+  soft(kind: Kind, gid: unknown): number | null { if (!gid) return null; try { return this.l(kind, gid); } catch { if (this.val(this.is(String(gid)), "gone") !== true) this.soften = true; /* What was thrown away isn't waited for. */ return null; } }
   rev(gid: unknown): number | null { if (!gid) return null; const r = this.store.get<{ id: string }>("select id from gid where gid=? and kind='rev'", String(gid)); if (!r) { this.soften = true; return null; } return Number(r.id.split("/")[1]); }
   afar(session: number): string | null { return this.store.get<{ mac: string }>("select mac from afar where session_id=?", session)?.mac ?? null; }
 

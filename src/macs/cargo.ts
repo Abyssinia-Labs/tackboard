@@ -1,6 +1,7 @@
 /** What goes from Mac to Mac: changes, and what is on the boards they are about. Of a board that the other one has, only what is different goes. */
 import type { Store } from "../store";
 import type { Bytes } from "../wire/bytes";
+import type { Pictures } from "./pictures";
 import type { Batch, Part, Shared } from "./shared";
 
 /** A board as it is, or what it has between the first `a` and the last `z` letters of another one. */
@@ -18,8 +19,8 @@ function less(html: string, on: string, base: string): Body {
 const bodyOf = (p: Part): { hash: string | null; up: (string | null)[]; board: string } | null => (p.part === "made" && (p.kind === "rev" || p.kind === "variant") ? { up: [], ...JSON.parse(p.val) } : null);
 
 export class Cargo {
-  constructor(private store: Store, private shared: Shared) {}
-  private html(hash: string): string | null { return this.store.get<{ hash: string }>("select hash from blob where hash=?", hash) ? this.store.blob(hash) : null; }
+  constructor(private store: Store, private shared: Shared, private pictures: Pictures) {}
+  html(hash: string): string | null { return this.store.get<{ hash: string }>("select hash from blob where hash=?", hash) ? this.store.blob(hash) : null; }
 
   /**
    * Changes, together with the boards as they are now and the versions there are to choose from. What boards looked like before
@@ -40,7 +41,7 @@ export class Cargo {
   /** Puts them where boards are kept. What builds on something that isn't here is left out, and is asked for as a whole. Runs inside a change. */
   bring(bodies: Bodies) {
     for (let left = Object.entries(bodies), more = true; more && left.length; ) {
-      more = false; left = left.filter(([hash, x]) => { const base = typeof x === "string" ? "" : this.html(x.on); if (base === null) return true; const html = typeof x === "string" ? x : base.slice(0, x.a) + x.mid + base.slice(base.length - x.z); if (this.store.putBlob(html) !== hash) throw new Error("A board arrived differently from how it was sent."); more = true; return false; });
+      more = false; left = left.filter(([hash, x]) => { const base = typeof x === "string" ? "" : this.html(x.on); if (base === null) return true; const html = typeof x === "string" ? x : base.slice(0, x.a) + x.mid + base.slice(base.length - x.z); if (this.store.putBlob(html) !== hash) throw new Error("A board arrived differently from how it was sent."); this.pictures.scan(html, hash); more = true; return false; });
     }
   }
   /** Boards that this Mac knows of and doesn't have the contents of. What somebody waits for comes first, then the newest. */

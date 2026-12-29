@@ -1,6 +1,7 @@
 /** From the design to the real page: what is being built, what is there, and what can be built next. Pure, so it is tested without a browser. */
 import { createContext } from "preact";
 import type { CalledOff } from "../store";
+import { again } from "./came";
 import { type Board, type Comment, type Line, type Sessions, type View, DRAWING, count, defaultTo, fateOf, kindsOf, nameOf, reachLine, reachOf, reachable, when } from "./lib";
 
 export type Page = View["pages"][number];
@@ -12,7 +13,7 @@ export const LookCtx = createContext<Look>({ face: "design", picked: null, verb:
 
 type Pages = Pick<View, "pages">;
 export const pageOf = (v: Pages, b: { id: number } | null): Page | null => (b && v.pages.find(p => p.board_id === b.id)) ?? null;
-export const pictureOf = (p: Page | null) => (p?.image ? `/image/${p.image}` : null);
+export const pictureOf = (p: Page | null) => (p?.image ? `/image/${p.image}${again(p.image)}` : null);
 /** An agent is on it, or gets it when it next looks. Once that agent is gone it isn't, and the board is offered again. */
 export const building = (v: Sessions, p: Page, at = Date.now()): boolean => (p.state === "sent" || p.state === "working") && !fateOf({ state: p.state, handed_at: p.handed_at }, v.sessions.find(s => s.id === p.to_session), at).stuck;
 /** It needs the person. */
