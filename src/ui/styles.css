@@ -341,6 +341,7 @@ button.who[aria-pressed="true"], button.who:hover { background: var(--fill); }
 .strip .do kbd, .look kbd { font-size: 11px; line-height: 16px; padding: 0 5px; }
 .strip p { margin-left: 4px; }
 .again { flex: none; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border-radius: 9px; color: var(--soft); font-size: 14px; font-weight: 600; }
+.runs { flex: none; padding: 0 4px; color: var(--soft); font-size: 14px; white-space: nowrap; }
 .again:hover { background: var(--hover); color: var(--ink); }
 .ask { flex: none; width: 28px; height: 28px; border-radius: 9px; background: var(--hover); color: var(--soft); font-weight: 700; font-size: 14px; text-align: center; }
 .ask:hover, .strip .seg button:hover { color: var(--ink); }

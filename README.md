@@ -4,7 +4,7 @@ A design canvas on your Mac that any coding agent can draw on. Ask Claude Code, 
 
 <img src="site/pics/look-light.webp" width="1040" alt="A design in Tackboard: an order page for a bakery on three boards, for a desktop, a phone and in the dark, with the list of boards beside them.">
 
-Your designs stay on your Mac, and there is no account. If you like, [your phone can open them](#on-your-phone), too.
+Your designs stay on your Mac, and there is no account. If you like, [your phone can open them](#on-your-phone), and [your other Mac](#on-your-other-mac) can have the same boards.
 
 ## Get it
 
@@ -148,11 +148,34 @@ If a board changes after it was built, its line says **Not built yet**, and the 
 
 The pictures come from the agent, which runs your app. Tackboard can't check them, so **Open the page** is beside each one that has an address. When a picture shows sample data and not your running app, the agent says so, and so do the card and the line under it. Agents use `canvas_built` for this, also when you asked them to build something in a chat.
 
+## On your other Mac
+
+If you use Tackboard on more than one Mac, they can keep the same boards, comments and versions. They stay in step from anywhere, not only on one network, and up to four Macs can belong together.
+
+1. In the app, open Settings (⌘ ,) on both Macs and choose **Connect a Mac** under Your other devices. macOS asks once whether Tackboard may look for others on your network.
+2. Choose your other Mac in the list. Both show the same six digits. Compare them and choose **Connect** on both.
+3. If it isn't in the list, choose **Use a code**. One Mac shows 16 letters and digits, and you type them on the other. This works everywhere, once, for 5 minutes.
+
+What was on either Mac is on both then, and nothing is lost.
+
+- **Projects are recognised by their repository**, also when the folder is somewhere else. If there is no repository but the name is the same, Tackboard asks once whether it is the same project. Without the code on a Mac you can still look and comment there; an agent can draw once it has the folder.
+- **An agent that starts before everything arrived is told so.** It hears which designs are still on their way and waits for them, and doesn't start over. If the other Mac fell asleep before it had sent everything, the design says that its last changes are missing. They come when that Mac is back. **Go on without it** stops the waiting.
+- **A comment goes to one agent, once**, on whichever Mac it works. If that Mac sleeps, the comment waits, or you give it to an agent here.
+- **Both changed the same board?** Changes to different things are put together. For the same thing, both versions are kept and you pick.
+- **What you looked at on one Mac isn't new on the other**, and a link opens the same board on both.
+- **A built page** shows its picture on both. The page itself runs only where it was built. Pictures from a Mac's disk that a board uses go along.
+- **Only on this Mac**, in the menu of a project, keeps that project to itself. If it is on both already, both keep what they have, and changes stop passing.
+- **Your phone** reaches whichever Mac is awake.
+- **Disconnect**, in Settings, and that Mac gets nothing new from then on. The boards it has stay on it; nobody can delete them from afar.
+- **Two versions of Tackboard** go on sharing what both understand. The older one says when it needs an update.
+
+Anybody on the same network whose app looks for other Macs can see your Mac's name and that it has Tackboard, never your projects. A Mac starts to announce itself the first time you choose Connect a Mac there, or on the page the app shows before you have connected an agent.
+
 ## On your phone
 
 Agents often write to you on a phone, and a link to `tackboard.localhost` opens nothing there. Connect the phone once, and every design has a link that does.
 
-1. In the app, open Settings (⌘ ,) and choose **Connect a phone** under Phones.
+1. In the app, open Settings (⌘ ,) and choose **Connect a phone** under Your other devices.
 2. Point the phone's camera at the code and open the link it shows. The code works once, for 5 minutes.
 3. Tap **Connect** and save the passkey the phone offers.
 
@@ -161,31 +184,33 @@ From then on, agents give you a link for the phone beside the one for the Mac. O
 - **A link opens in the browser you connected**, and goes straight to the design. If that browser has forgotten the phone's key, or you use another one, the page asks "Is it you?" and the passkey brings the key back.
 - **Apps that show links in a browser of their own** ask the same, once for each app. Some of those browsers can't use passkeys. The page then offers to open the link in Safari, or to copy it. This part was tried in the iPhone simulator, not yet on a real iPhone.
 - **On a Mac**, a link for the phone offers to open the design in Tackboard there.
-- **While the Mac sleeps**, what is open on the phone stays there. You can write and send, and your agent gets it when the Mac wakes. A page you leave open notices after about a minute that the Mac is gone. Under Phones, **Keep this Mac awake while it's plugged in** helps with that. On battery it does nothing, and a laptop with its lid closed still sleeps.
+- **With more than one Mac**, whichever is awake answers. When we say "the Mac" here, it is any of them.
+- **While the Mac sleeps**, what is open on the phone stays there. You can write and send, and your agent gets it when the Mac wakes. A page you leave open notices after about a minute that the Mac is gone. Under Your other devices, **Keep this Mac awake while it's plugged in** helps with that. On battery it does nothing, and a laptop with its lid closed still sleeps.
 - **What you sent is never dropped without a word.** The server keeps it until the Mac has saved it. If the board was moved meanwhile, the comment goes along, and if it was archived, the comment goes to the whole design. If the design itself was archived, Tackboard on the Mac shows you the words, so that you can copy them.
-- **Disconnect**, also under Phones, locks a phone out at once. If the Mac isn't online just then, the phone still can't reach your designs: the Mac itself no longer knows it.
+- **Disconnect**, also there, locks a phone out at once. If the Mac isn't online just then, the phone still can't reach your designs: the Mac itself no longer knows it.
 - A passkey is saved with your other passwords. If those are shared between your devices, as with iCloud Keychain, your other devices can use this connection too. Disconnect ends it for all of them.
-- A phone's browser is connected to one Mac at a time, the one whose code it opened last.
+- A phone's browser is connected to one Mac, or to those that belong together, at a time: the ones whose code it opened last.
 
 ### What our server sees
 
-Your designs stay on your Mac. On the way to your phone they pass through a small server, `go.tackboard.sh`, which only passes on what it can't read.
+Your designs stay on your devices. On the way from one to another they pass through a small server, `go.tackboard.sh`, which only passes on what it can't read.
 
-- **Locked from end to end.** The phone and the Mac agree on keys that nobody else has, with [HPKE](https://www.rfc-editor.org/rfc/rfc9180) (P-256, HKDF-SHA256, AES-128-GCM), using only the cryptography that browsers and Bun have built in. What is altered, repeated or out of order is refused.
+- **Locked from end to end.** Two devices agree on keys that nobody else has, with [HPKE](https://www.rfc-editor.org/rfc/rfc9180) (P-256, HKDF-SHA256, AES-128-GCM), using only the cryptography that browsers and Bun have built in. What is altered, repeated or out of order is refused.
 - **The secret is in the code, after the `#`.** Browsers never send that part of an address to a server. The same goes for links: `go.tackboard.sh/#loaf/order-page` doesn't tell the server which design you opened.
-- **What it does see:** the internet addresses of the Mac and the phone, when each is connected, and how much passes between them and when. It keeps random numbers for the devices, when each was last there, and what waits for a sleeping Mac, locked, for up to 30 days. It writes no log of who calls. Cloudflare runs it and sees the same.
-- **What it could do:** not pass something on, or be gone. It can't read, change or make up a comment.
-- **The weak spot.** The page on the phone comes from that server, too. Whoever controls the server could one day send a page that gives away what the phone shows. The locks protect you from someone who watches or copies what goes through, not from a server that hands out a false page. If that is too much for a design, don't connect a phone.
+- **What it does see:** that your devices belong together, their internet addresses, when each is connected, and how much passes between them and when. Not the designs, their names or your comments. It keeps random numbers for the devices, when each was last there, which of your Macs took a comment that only one agent may get (as a random number, for 90 days), and what waits for a sleeping device, locked, for up to 30 days. After that, two Macs catch up when both are awake. It writes no log of who calls. Cloudflare runs it and sees the same.
+- **What it could do:** not pass something on, or be gone. It can't read, change or make up a comment. If it gave the same comment to both Macs, two agents could do the same work.
+- **The weak spot.** The page on the phone comes from that server, too. Whoever controls the server could one day send a page that gives away what the phone shows. The locks protect you from someone who watches or copies what goes through, not from a server that hands out a false page. If that is too much for a design, don't connect a phone. Between two Macs there is no such page: both run the app you installed.
+- **The six digits** come from a new key that each Mac makes for this, and the Mac that asks is bound to its key before it sees the other's. Somebody in between has one guess in a million. After three numbers that didn't match, it rests for ten minutes. That is why it matters that you compare them.
 
-The Mac is connected to the server only while at least one phone is connected to it, or while a code is shown. It opens no port, and Tackboard's own address on your Mac still answers nobody else.
+A Mac is connected to the server only while it has another device, or while you are connecting one. It opens no port, and Tackboard's own address on your Mac still answers nobody else.
 
 ### The server
 
-`relay/` is that server, a Cloudflare Worker with one Durable Object for each Mac and its phones. `src/wire/` is the encryption and the messages, for both ends, and `src/phones/` the Mac's side. `bun run go:build` puts the phone's page in `out/go`. An open page notices a newer one and offers to refresh.
+`relay/` is that server, a Cloudflare Worker with one Durable Object for each group of devices. `src/wire/` is the encryption and the messages, for both ends, `src/phones/` the Mac's side for phones, and `src/macs/` everything between Macs. `mac/Sources/Near.swift` looks for others on the network. `bun run go:build` puts the phone's page in `out/go`. An open page notices a newer one and offers to refresh.
 
 To try it on this Mac: `bun run go:build`, then `wrangler dev --config relay/wrangler.jsonc`, and start a test copy with `TACKBOARD_GO` set to the address it prints. A browser on this Mac, or the iPhone simulator, can then be the phone. A real phone needs the server at an address with https.
 
-`wrangler deploy --config relay/wrangler.jsonc` puts it online, with `CLOUDFLARE_ACCOUNT_ID` set. To run one of your own, change the address in that file and set `TACKBOARD_GO` on the Mac. The limits are in `src/wire/relay.ts`: 8 phones for each Mac, 256 KB for one message, and 1 MB of comments waiting.
+`wrangler deploy --config relay/wrangler.jsonc` puts it online, with `CLOUDFLARE_ACCOUNT_ID` set. To run one of your own, change the address in that file and set `TACKBOARD_GO` on the Mac. The limits are in `src/wire/relay.ts`: 8 phones and 4 Macs in a group, 256 KB for one message, 1 MB of comments waiting from phones, and 20 MB of changes waiting for each Mac.
 
 ## Disconnecting an agent
 

@@ -76,6 +76,10 @@ export function differLine(own: number, found: number | null | undefined): strin
   return found === 0 ? "It looks the same as the design." : "It says nothing differs from the design.";
 }
 
+/** The other Mac that a page runs on, when its address only leads somewhere there. */
+export function runsOn(v: Pick<View, "sessions">, p: Pick<Page, "url" | "to_session">): string | null {
+  if (!p.url || !URL.canParse(p.url) || !/^(localhost|.+\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1?\])$/.test(new URL(p.url).hostname)) return null; return v.sessions.find(s => s.id === p.to_session)?.mac?.name ?? null;
+}
 /** Who a remark about a built page goes to: whoever built it, as long as it's there. */
 export const builderOf = (v: Sessions, p: Page, b: Pick<Board, "by">): number | null => (reachOf(v.sessions.find(s => s.id === p.to_session)) === "gone" ? defaultTo(v, b) : p.to_session);
 /** Whoever drew most of the boards. */
