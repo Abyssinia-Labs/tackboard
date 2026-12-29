@@ -1,0 +1,201 @@
+/**
+ * What Macs share, thing by thing: how a row here is written down so that another Mac understands it, and how it becomes a row
+ * there. Numbers differ from Mac to Mac, so everything that points at something else is written with that thing's global ID.
+ *
+ * A thing has parts. Each part is replaced as a whole and has its own stamp, so a new name and a new picture don't get in each
+ * other's way. Parts of what this version doesn't know are kept and passed on as they are.
+ */
+import { basename } from "node:path";
+import type { Store } from "../store";
+
+export const KINDS = ["project", "session", "design", "board", "version", "rev", "variant", "build", "decision", "comment", "msg", "page", "passed", "called", "moved", "alias", "out", "visit"] as const;
+export type Kind = (typeof KINDS)[number];
+export type Row = Record<string, any>;
+export type Parts = Record<string, any>;
+
+/** Something this points at isn't here yet. */
+export class Missing extends Error { constructor(readonly gid: string) { super(`${gid} isn't here yet`); } }
+/** How things find each other: here by number, elsewhere by global ID. */
+export type Refs = {
+  store: Store; /** This Mac's ID and name. */ me: { id: string; name: string };
+  /** Null when there is no such thing here. */ g(kind: Kind, id: unknown): string | null;
+  /** Throws `Missing`. */ l(kind: Kind, gid: unknown): number;
+  /** Null when it isn't here yet. It is looked for again later. */ soft(kind: Kind, gid: unknown): number | null;
+  /** A revision's number on its board. */ rev(gid: unknown): number | null;
+  /** The Mac a session is on, when it isn't this one. */ afar(session: number): string | null;
+};
+export type Thing = {
+  table: string; /** The columns that make its key here. */ key: string[];
+  /** What it can't be made without. */ needs: string[];
+  /** Together with its number here, this tells apart two things that had the same number one after the other. */ mark(r: Row): string;
+  read(r: Row, x: Refs): Parts; /** Returns its key here. `id` is null when it is new here. */ put(p: Parts, id: string | null, x: Refs, gid: string): string;
+  /** The design it belongs to, by its number. */ design(r: Row, x: Refs): number | null;
+};
+
+const nul = <T>(x: T | undefined | null): T | null => x ?? null, json = (s: unknown) => (typeof s === "string" ? JSON.parse(s) : null);
+const revAt = (x: Refs, board: unknown, rev: unknown) => (board && typeof rev === "number" && rev > 0 ? x.g("rev", `${board}/${rev}`) : null);
+const who = (x: Refs, s: string) => { const n = /^s(\d+)$/.exec(s)?.[1]; return n ? { s: x.g("session", Number(n)) } : s; };
+const whoHere = (x: Refs, w: unknown) => (typeof w === "string" ? w : `s${x.soft("session", (w as { s: string }).s) ?? 0}`);
+/** The columns of a comment or a page that point somewhere, wherever they turn up: in the row, in what it was before, in a decision. */
+export function pack(r: Row, x: Refs, board = r.board_id): Row {
+  const out: Row = {};
+  for (const [k, v] of Object.entries(r)) out[k] =
+    k === "to_session" ? x.g("session", v) : k === "design_id" ? x.g("design", v) : k === "board_id" ? (v ? x.g("board", v) : null) : k === "build_id" ? x.g("build", v) : k === "review" ? x.g("decision", v) :
+    k === "rev" || k === "asked_rev" || k === "answer_rev" || k === "built_rev" ? revAt(x, board, v) :
+    k === "boards" && typeof v === "string" ? (json(v) as Row[]).map(a => ({ id: x.g("board", a.id), rev: revAt(x, a.id, a.rev), asked: revAt(x, a.id, a.asked), answer: revAt(x, a.id, a.answer) })) :
+    k === "undo_to" && typeof v === "string" ? { was: v === "null" ? null : pack(json(v), x, board) } :
+    k === "talk" && typeof v === "string" ? (json(v) as Row[]).map(m => ({ ...m, who: who(x, m.who) })) : v;
+  return out;
+}
+export function unpack(p: Row, x: Refs): Row {
+  const out: Row = {};
+  for (const [k, v] of Object.entries(p)) out[k] =
+    k === "to_session" ? x.soft("session", v) : k === "design_id" ? x.soft("design", v) : k === "board_id" ? (v ? x.soft("board", v) : 0) : k === "build_id" ? x.soft("build", v) : k === "review" ? x.soft("decision", v) :
+    k === "rev" || k === "asked_rev" || k === "answer_rev" || k === "built_rev" ? x.rev(v) ?? (k === "rev" ? 0 : null) :
+    k === "boards" && v ? JSON.stringify((v as Row[]).flatMap(a => { const id = x.soft("board", a.id); return id ? [{ id, rev: x.rev(a.rev) ?? 0, asked: x.rev(a.asked) ?? 0, answer: x.rev(a.answer) }] : []; })) :
+    k === "undo_to" && v ? (v.was === null ? "null" : JSON.stringify(unpack(v.was, x))) :
+    k === "talk" && v ? JSON.stringify((v as Row[]).map(m => ({ ...m, who: whoHere(x, m.who) }))) : v;
+  return out;
+}
+/** What was decided, by what it was. */
+function packData(kind: string, d: Row, board: unknown, x: Refs): Row {
+  if (kind === "keep") return { ...d, ids: d.ids.map((i: number) => x.g("comment", i)) };
+  if (kind === "choose") return { ...d, variant: x.g("variant", d.variant), was: revAt(x, board, d.was), became: revAt(x, board, d.became) };
+  if (kind === "withdraw") return { ...d, id: x.g("comment", d.id) };
+  if (kind === "build") return { ...d, build: x.g("build", d.build), out: d.out.map((b: number) => x.g("board", b)) };
+  if (kind === "send") return { ...d, was: d.was.map((c: Row) => { const on = x.store.get<{ b: number }>("select board_id b from comment where id=?", c.id)?.b; return { ...pack(c, x, on), id: x.g("comment", c.id) }; }), quiet: d.quiet.map((q: Row) => ({ id: x.g("board", q.id), rev: revAt(x, q.id, q.rev) })) };
+  if (kind === "delete") return { comment: { ...pack(d.comment, x), id: x.g("comment", d.comment.id) }, msgs: d.msgs.map((m: Row) => ({ ...m, who: who(x, m.who) })) };
+  return d;
+}
+function unpackData(kind: string, d: Row, x: Refs): Row {
+  const c = (gid: unknown) => x.soft("comment", gid) ?? 0;
+  if (kind === "keep") return { ...d, ids: d.ids.map(c) };
+  if (kind === "choose") return { ...d, variant: x.soft("variant", d.variant) ?? 0, was: x.rev(d.was) ?? 0, became: x.rev(d.became) ?? 0 };
+  if (kind === "withdraw") return { ...d, id: c(d.id) };
+  if (kind === "build") return { ...d, build: x.soft("build", d.build) ?? 0, out: d.out.map((b: string) => x.soft("board", b) ?? 0) };
+  if (kind === "send") return { ...d, was: d.was.map((w: Row) => ({ ...unpack(w, x), id: c(w.id) })), quiet: d.quiet.map((q: Row) => ({ id: x.soft("board", q.id) ?? 0, rev: x.rev(q.rev) ?? 0 })) };
+  if (kind === "delete") return { comment: { ...unpack(d.comment, x), id: x.soft("comment", d.comment.id) ?? 0 }, msgs: d.msgs.map((m: Row) => ({ ...m, who: whoHere(x, m.who) })) };
+  return d;
+}
+
+/** Writes some columns of a row, or makes it. Returns its number. */
+function set(x: Refs, table: string, id: string | null, cols: Row): string {
+  const ks = Object.keys(cols); if (id !== null) { x.store.run(`update ${table} set ${ks.map(k => `${k}=?`).join(",")} where id=?`, ...ks.map(k => cols[k]), Number(id)); return id; }
+  return String(x.store.run(`insert into ${table}(${ks.join(",")}) values(${ks.map(() => "?").join(",")})`, ...ks.map(k => cols[k])));
+}
+const tidied = (x: Refs, kind: string, id: unknown) => { const t = x.store.get<{ named: number | null; away: number | null }>("select named, away from tidy where kind=? and id=?", kind, id); return { named: t?.named ?? null, away: t?.away ?? null }; };
+const tidy = (x: Refs, kind: string, id: string, p: Parts) => { const { named = null, away = null } = p; if (named !== null || away !== null || x.store.get("select 1 from tidy where kind=? and id=?", kind, Number(id))) x.store.run("insert into tidy(kind,id,named,away) values(?1,?2,?3,?4) on conflict do update set named=?3, away=?4", kind, Number(id), named, away); return id; };
+/** An address, or a number for now when something else has it. Who keeps it is settled right after. */
+const free = (x: Refs, table: string, within: string, scope: unknown[], id: string | null, slug: string, gid: string) => (x.store.get(`select 1 from ${table} where ${within} slug=? and id is not ?`, ...scope, slug, id === null ? null : Number(id)) ? `~${gid}` : slug);
+/** What it wants to be called, while it is only called something for now. */
+export const isTemporary = (slug: string) => slug.startsWith("~");
+const boardDesign = (x: Refs, board: unknown) => nul(x.store.get<{ d: number }>("select design_id d from board where id=?", board)?.d), commentDesign = (x: Refs, c: unknown) => nul(x.store.get<{ d: number }>("select design_id d from comment where id=?", c)?.d);
+
+export const THINGS: Record<Kind, Thing> = {
+  project: {
+    table: "project", key: ["id"], needs: ["made", "name", "slug"], mark: r => `${r.at} ${r.slug}`, design: () => null,
+    read: (r, x) => { const repo = x.store.get<Row>("select origin, first from repo where project_id=?", r.id); return { made: { at: r.at }, name: r.name, slug: r.slug, repo: repo ? { origin: repo.origin, first: repo.first } : null, ...tidied(x, "project", r.id) }; },
+    put: (p, id, x, gid) => { const at = set(x, "project", id, { ...(id === null && { key: `mac:${gid}`, at: p.made.at }), slug: free(x, "project", "", [], id, p.slug, gid), name: p.name }); if (p.repo) x.store.run("insert into repo values(?1,?2,?3) on conflict do update set origin=coalesce(origin,?2), first=coalesce(first,?3)", Number(at), p.repo.origin, p.repo.first); return tidy(x, "project", at, p); },
+  },
+  session: {
+    table: "session", key: ["id"], needs: ["made", "is"], mark: r => `${r.harness} ${r.ext_id}`, design: () => null,
+    read: (r, x) => ({ made: { harness: r.harness, mac: x.afar(r.id) ?? x.me.id }, is: { task: r.task, folder: r.dir ? basename(r.dir) : null }, ended: r.ended }),
+    // The ID that delivery uses stays where it is, so nobody here can hand anything to an agent elsewhere.
+    put: (p, id, x) => { const at = set(x, "session", id, { ...(id === null && { harness: p.made.harness, seen: 0 }), task: p.is.task, dir: p.is.folder, ended: nul(p.ended) }); x.store.run("insert or ignore into afar values(?,?)", Number(at), p.made.mac); return at; },
+  },
+  design: {
+    table: "design", key: ["id"], needs: ["made", "in", "name", "slug"], mark: r => `${r.at} ${r.slug}`, design: r => r.id,
+    read: (r, x) => ({ made: { at: r.at, mac: x.me.name }, in: x.g("project", r.project_id), name: r.name, slug: r.slug, about: r.about, done: { done: r.done, reopened: r.reopened }, ...tidied(x, "design", r.id) }),
+    put: (p, id, x, gid) => {
+      const project = x.l("project", p.in), at = set(x, "design", id, { ...(id === null && { at: p.made.at }), project_id: project, slug: free(x, "design", "project_id=? and", [project], id, p.slug, gid), name: p.name, about: nul(p.about), done: nul(p.done?.done), reopened: nul(p.done?.reopened) });
+      if (id === null) x.store.run("insert or ignore into version(design_id,n,at) values(?,1,?)", Number(at), p.made.at); return tidy(x, "design", at, p);
+    },
+  },
+  board: {
+    table: "board", key: ["id"], needs: ["made", "in", "name", "slug", "size"], mark: r => `${r.id}`, design: r => r.design_id,
+    read: (r, x) => ({ made: { at: x.store.get<{ at: number }>("select at from rev where board_id=? order by rev limit 1", r.id)?.at ?? 0 }, in: x.g("design", r.design_id), slug: r.slug, name: r.name, size: { w: r.w, h: r.h }, sort: r.sort, look: { look: r.look, yours: r.look_yours, why: r.why }, ...tidied(x, "board", r.id) }),
+    put: (p, id, x, gid) => { const design = x.l("design", p.in); return tidy(x, "board", set(x, "board", id, { design_id: design, slug: free(x, "board", "design_id=? and", [design], id, p.slug, gid), name: p.name, w: p.size.w, h: p.size.h, sort: p.sort ?? 0, look: nul(p.look?.look), look_yours: nul(p.look?.yours), why: nul(p.look?.why) }), p); },
+  },
+  version: {
+    table: "version", key: ["design_id", "n"], needs: ["made"], mark: () => "", design: r => r.design_id,
+    read: (r, x) => ({ made: { design: x.g("design", r.design_id), n: r.n, from: r.from_n, at: r.at }, closed: r.closed_at === null ? null : { name: r.name, at: r.closed_at, holds: x.store.boards(r.design_id, r.n).map(b => [x.g("board", b.id), revAt(x, b.id, b.rev)]) } }),
+    put: (p, _, x) => { const d = x.l("design", p.made.design); x.store.run("insert into version(design_id,n,name,from_n,at,closed_at) values(?1,?2,?3,?4,?5,?6) on conflict do update set name=?3, from_n=?4, closed_at=?6", d, p.made.n, nul(p.closed?.name), p.made.from, p.made.at, nul(p.closed?.at)); return `${d}/${p.made.n}`; },
+  },
+  rev: {
+    table: "rev", key: ["board_id", "rev"], needs: ["made"], mark: r => `${r.at} ${r.hash}`, design: (r, x) => boardDesign(x, r.board_id),
+    // `up`: what it was drawn on. `clock` is put in when it gets its stamp.
+    read: (r, x) => { const up = x.store.get<{ rev: number }>("select rev from rev where board_id=? and rev<? order by rev desc limit 1", r.board_id, r.rev); return { made: { board: x.g("board", r.board_id), up: up ? [revAt(x, r.board_id, up.rev)] : [], hash: r.hash, at: r.at }, v: r.version, by: x.g("session", r.session_id) }; },
+    put: () => { throw new Error("Revisions are put in place board by board."); },
+  },
+  variant: {
+    table: "variant", key: ["id"], needs: ["made", "state"], mark: r => `${r.at} ${r.hash}`, design: (r, x) => boardDesign(x, r.board_id),
+    read: (r, x) => ({ made: { board: x.g("board", r.board_id), el: r.el, base: revAt(x, r.board_id, r.base), head: revAt(x, r.board_id, r.head), hash: r.hash, edits: r.edits, at: r.at }, by: x.g("session", r.session_id), state: r.state }),
+    put: (p, id, x) => { if (!x.store.get("select 1 from blob where hash=?", p.made.hash)) throw new Missing(`blob ${p.made.hash}`); return set(x, "variant", id, { ...(id === null && { el: p.made.el, hash: p.made.hash, edits: p.made.edits, at: p.made.at }), board_id: x.l("board", p.made.board), base: x.rev(p.made.base) ?? 0, head: x.rev(p.made.head) ?? 0, session_id: x.soft("session", p.by), state: p.state }); },
+  },
+  build: {
+    table: "build", key: ["id"], needs: ["made"], mark: r => `${r.at}`, design: r => r.design_id,
+    read: (r, x) => ({ made: { design: x.g("design", r.design_id), to: x.g("session", r.to_session), note: r.note, at: r.at } }),
+    put: (p, id, x) => set(x, "build", id, { design_id: x.l("design", p.made.design), to_session: x.soft("session", p.made.to), note: p.made.note, at: p.made.at }),
+  },
+  decision: {
+    table: "decision", key: ["id"], needs: ["made", "data"], mark: r => `${r.at} ${r.kind}`, design: r => r.design_id,
+    read: (r, x) => ({ made: { kind: r.kind, at: r.at, mac: x.store.get<{ mac: string }>("select mac from decided_on where decision_id=?", r.id)?.mac ?? x.me.id }, data: { design: x.g("design", r.design_id), board: r.board_id ? x.g("board", r.board_id) : null, is: packData(r.kind, json(r.data), r.board_id, x) }, undone: r.undone }),
+    put: (p, id, x) => { const at = set(x, "decision", id, { ...(id === null && { kind: p.made.kind, at: p.made.at }), design_id: x.l("design", p.data.design), board_id: p.data.board ? x.l("board", p.data.board) : 0, data: JSON.stringify(unpackData(p.made.kind, p.data.is, x)), undone: nul(p.undone) }); if (p.made.mac !== x.me.id) x.store.run("insert or ignore into decided_on values(?,?)", Number(at), p.made.mac); return at; },
+  },
+  comment: {
+    table: "comment", key: ["id"], needs: ["made", "on", "n", "state"], mark: r => `${r.at}`, design: r => r.design_id,
+    read: (r, x) => { const { state, to_session, handed_at, asked_rev, asked_at, answer_rev, undo_to, withdrawn, review, built, boards, updated } = r; return { made: { at: r.at }, on: { ...pack({ design_id: r.design_id, board_id: r.board_id, rev: r.rev }, x), version: r.version, el: r.el, rect: r.rect, label: r.label, trail: r.trail }, n: r.n, state: pack({ state, to_session, handed_at, asked_rev, asked_at, answer_rev, undo_to, withdrawn, review, built, boards, updated }, x, r.board_id) }; },
+    put: (p, id, x) => {
+      const design = x.l("design", p.on.design_id), board = p.on.board_id ? x.l("board", p.on.board_id) : 0; if (p.on.rev && x.rev(p.on.rev) === null) throw new Missing(p.on.rev);
+      const taken = x.store.get("select 1 from comment where design_id=? and n=? and id is not ?", design, p.n, id === null ? null : Number(id)), low = x.store.get<{ n: number }>("select min(n) n from comment where design_id=?", design)?.n ?? 0;
+      const at = set(x, "comment", id, { ...(id === null && { at: p.made.at }), ...p.on, ...unpack(p.state, x), design_id: design, board_id: board, rev: x.rev(p.on.rev) ?? 0, n: taken ? Math.min(0, low) - 1 : p.n });
+      if (!taken) x.store.run("update design set next_comment=max(next_comment,?) where id=?", p.n + 1, design); return at;
+    },
+  },
+  msg: {
+    table: "msg", key: ["id"], needs: ["made", "text"], mark: r => `${r.at} ${r.comment_id}`, design: (r, x) => commentDesign(x, r.comment_id),
+    read: (r, x) => ({ made: { comment: x.g("comment", r.comment_id), who: who(x, r.who), options: r.options, at: r.at }, text: r.text }),
+    put: (p, id, x) => set(x, "msg", id, { ...(id === null && { options: p.made.options, at: p.made.at }), comment_id: x.l("comment", p.made.comment), who: whoHere(x, p.made.who), text: p.text }),
+  },
+  page: {
+    table: "page", key: ["board_id"], needs: ["is"], mark: () => "", design: (r, x) => boardDesign(x, r.board_id),
+    read: (r, x) => ({ is: pack(r, x) }),
+    put: (p, _, x) => { const r = { ...unpack(p.is, x), board_id: x.l("board", p.is.board_id) } as Row, ks = Object.keys(r); x.store.run(`insert or replace into page(${ks.join(",")}) values(${ks.map(() => "?").join(",")})`, ...ks.map(k => r[k])); return String(r.board_id); },
+  },
+  passed: {
+    table: "passed", key: ["comment_id", "session_id"], needs: ["is"], mark: () => "", design: (r, x) => commentDesign(x, r.comment_id),
+    read: (r, x) => ({ is: { comment: x.g("comment", r.comment_id), session: x.g("session", r.session_id), at: r.at, told: r.told } }),
+    put: (p, _, x) => { const c = x.l("comment", p.is.comment), s = x.l("session", p.is.session); x.store.run("insert or replace into passed values(?,?,?,?)", c, s, p.is.at, p.is.told); return `${c}/${s}`; },
+  },
+  called: {
+    table: "called_off", key: ["board_id", "session_id"], needs: ["is"], mark: () => "", design: (r, x) => boardDesign(x, r.board_id),
+    read: (r, x) => ({ is: { board: x.g("board", r.board_id), session: x.g("session", r.session_id), at: r.at, told: r.told } }),
+    put: (p, _, x) => { const b = x.l("board", p.is.board), s = x.l("session", p.is.session); x.store.run("insert or replace into called_off values(?,?,?,?)", b, s, p.is.at, p.is.told); return `${b}/${s}`; },
+  },
+  moved: {
+    table: "moved", key: ["design_id", "slug"], needs: ["is"], mark: () => "", design: r => r.design_id,
+    read: (r, x) => { const was = json(r.was); return { is: { design: x.g("design", r.design_id), slug: r.slug, board: x.g("board", r.board_id), was: { ...was, ghost: was.ghost && x.g("board", was.ghost) }, at: r.at } }; },
+    put: (p, _, x) => { const d = x.l("design", p.is.design), { was } = p.is; x.store.run("insert or replace into moved values(?,?,?,?,?)", d, p.is.slug, x.l("board", p.is.board), JSON.stringify({ ...was, ghost: was.ghost && x.soft("board", was.ghost) }), p.is.at); return `${d}/${p.is.slug}`; },
+  },
+  alias: {
+    table: "moved_comment", key: ["design_id", "n"], needs: ["is"], mark: () => "", design: r => r.design_id,
+    read: (r, x) => ({ is: { design: x.g("design", r.design_id), n: r.n, comment: x.g("comment", r.comment_id) } }),
+    put: (p, _, x) => { const d = x.l("design", p.is.design); x.store.run("insert or replace into moved_comment values(?,?,?)", d, p.is.n, x.l("comment", p.is.comment)); return `${d}/${p.is.n}`; },
+  },
+  out: {
+    table: "left_out", key: ["design_id", "n", "board_id"], needs: ["is"], mark: () => "", design: r => r.design_id,
+    read: (r, x) => ({ is: { design: x.g("design", r.design_id), n: r.n, board: x.g("board", r.board_id) } }),
+    put: (p, _, x) => { const d = x.l("design", p.is.design), b = x.l("board", p.is.board); x.store.run("insert or ignore into left_out values(?,?,?)", d, p.is.n, b); return `${d}/${p.is.n}/${b}`; },
+  },
+  visit: {
+    table: "visit", key: ["design_id", "session_id"], needs: ["is"], mark: () => "", design: r => r.design_id,
+    read: (r, x) => ({ is: { design: x.g("design", r.design_id), session: x.g("session", r.session_id), at: r.at } }),
+    put: (p, _, x) => { const d = x.l("design", p.is.design), s = x.l("session", p.is.session); x.store.run("insert or replace into visit values(?,?,?)", d, s, p.is.at); return `${d}/${s}`; },
+  },
+};
+
+/** Which rows make a thing different when they change. `on` gives its key from that row. */
+export const WATCHED: { table: string; kind: Kind | "seen"; on: (r: "new" | "old") => string; /** For tables that hold more than one kind. */ kindOf?: (r: "new" | "old") => string }[] = [
+  ...KINDS.map(kind => ({ table: THINGS[kind].table, kind, on: (r: string) => THINGS[kind].key.map(k => `${r}.${k}`).join(" || '/' || ") })),
+  { table: "tidy", kind: "project", on: r => `${r}.id`, kindOf: r => `${r}.kind` }, { table: "repo", kind: "project", on: r => `${r}.project_id` }, { table: "seen", kind: "seen", on: r => `${r}.board_id` },
+];

@@ -1,0 +1,42 @@
+/** Macs for tests, as far as what they remember goes: a store each, and somebody who carries what they say from one to the other. */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Batch, Shared } from "../src/macs/shared";
+import { type Design, Store } from "../src/store";
+
+export class Mac {
+  store: Store; shared: Shared; /** Added to its clock. */
+  constructor(readonly name: string, readonly dir = mkdtempSync(join(tmpdir(), "tackboard-mac-"))) { this.store = new Store(dir); this.shared = new Shared(this.store, name); }
+  begin = (tail = `-${this.name.slice(0, 2).toLowerCase()}`) => this.store.tx(() => this.shared.begin(`id-${this.name}`, tail));
+  tx = <T>(f: (s: Store) => T) => this.store.tx(() => f(this.store));
+  design = (name: string, project = "Loaf") => this.tx(s => s.design(s.project(`/${this.name}/${project}`, project).id, name));
+  /** Same repository on every Mac, unless it is said otherwise. */
+  repo = (project = "Loaf", origin: string | null = `origin of ${project}`) => this.tx(s => { const p = s.project(`/${this.name}/${project}`, project); s.run("insert or replace into repo values(?,?,null)", p.id, origin); return p; });
+  agent = (name = "a", harness = "claude") => this.tx(s => s.session(harness, `${this.name}-${name}`, `/work/${name}`, `Task ${name}`));
+  at = (ref: string) => this.store.resolve(ref);
+  html = (ref: string) => this.store.head(this.at(ref).board!.id).doc.html;
+  write = (d: Design, board: string, html: string, session: number | null = null) => this.tx(s => { const b = s.boards(d.id).find(b => b.slug === board.toLowerCase()); return s.write(d, { board, html, ...(b && { base: b.rev }) }, session); });
+  edit = (ref: string, edits: any[], session: number | null = null) => this.tx(s => { const { design, board } = s.resolve(ref); return s.edit(design, board!, { base: s.head(board!.id).rev, edits }, session); });
+  end() { this.store.close(); rmSync(this.dir, { recursive: true, force: true }); }
+}
+const bodies = (b: Batch) => b.parts.flatMap(p => (p.part === "made" && (p.kind === "rev" || p.kind === "variant") ? [JSON.parse(p.val).hash as string | null] : [])).filter(h => h !== null);
+/** Brings one everything that the other has and it doesn't. `size`: how much at a time. */
+export async function carry(from: Mac, to: Mac, size = 1e9) {
+  for (const mac of Object.keys(from.shared.had)) for (let b; mac !== to.shared.me.id && (b = from.shared.since(mac, to.shared.had[mac] ?? 0, size)); ) { const wire = JSON.parse(JSON.stringify(b)) as Batch; await to.tx(s => { for (const h of bodies(wire)) if (!s.get("select 1 from blob where hash=?", h)) s.putBlob(from.store.blob(h)); if (!to.shared.take(wire)) throw new Error("not taken"); }); }
+}
+export async function meet(...macs: Mac[]) { for (let i = 0; i < 4; i++) { const before = JSON.stringify(macs.map(m => m.shared.had)); for (const a of macs) for (const b of macs) if (a !== b) await carry(a, b); if (JSON.stringify(macs.map(m => m.shared.had)) === before) return; } }
+
+/** Everything a person sees on this Mac, without the numbers that are its own. */
+export function looks(m: Mac, folders = false) {
+  const { store: s } = m, who = (id: number | null) => (id === null ? null : s.get<any>("select harness, task from session where id=?", id)?.task ?? "?"), names = (x: string) => x.replace(/^s(\d+)$/, (_, n) => `agent ${who(Number(n))}`);
+  return s.projects().sort((a, b) => (a.slug < b.slug ? -1 : 1)).map(p => ({ slug: p.slug, name: p.name, ...(folders && { key: p.key }), designs: s.designs(p.id).sort((a, b) => (a.slug < b.slug ? -1 : 1)).map(d => ({ slug: d.slug, name: d.name, about: d.about, done: !!d.done,
+    boards: s.boards(d.id).map(b => ({ slug: b.slug, name: b.name, w: b.w, h: b.h, look: b.look, why: b.why, html: s.blob(b.hash), by: who(b.session_id), seen: (s.get<any>("select rev from seen where board_id=?", b.id)?.rev ?? 0) >= b.rev })).sort((a, b) => (a.slug < b.slug ? -1 : 1)),
+    choices: s.openVariants(d.id).map(v => ({ board: v.slug, el: v.el, html: s.blob(v.hash), by: who(v.session_id) })).sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)),
+    versions: s.versions(d.id).map(v => ({ n: v.n, name: v.name, closed: !!v.closed_at, ...(v.closed_at && { boards: s.boards(d.id, v.n).map(b => `${b.slug} ${b.hash}`).sort() }) })),
+    comments: s.comments(d.id).map(c => ({ n: c.n, state: c.state, to: who(c.to_session), label: c.label, el: c.el, board: s.get<any>("select slug from board where id=?", c.board_id)?.slug ?? null, on: s.hashAt(c.board_id, c.rev), withdrawn: !!c.withdrawn, handed: c.handed_at !== null, said: s.messages(c.id).map(x => `${names(x.who)}: ${x.text}`) })),
+    decided: s.all<any>("select kind, undone, at from decision where design_id=? order by at, kind", d.id).map(x => `${x.kind}${x.undone ? " undone" : ""}`),
+    pages: s.pages(d.id).map(p => ({ state: p.state, to: who(p.to_session), talk: p.talk.map(t => `${names(t.who)}: ${t.text}`) })) })) }));
+}
+/** What is wrong inside, if anything: things that wait for something, or changes that weren't noted. */
+export const loose = (m: Mac) => ({ waits: m.store.all("select kind, why from waits"), dirty: m.store.all("select * from dirty"), temporary: m.store.all("select slug from board where slug like '~%' union select slug from design where slug like '~%' union select slug from project where slug like '~%'"), comments: m.store.all("select n from comment where n<=0") });
