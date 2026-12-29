@@ -61,3 +61,9 @@ test("a Mac that fell asleep with its line open counts as away, and a group nobo
   const { mac, one } = await set(), a = await enter(one); expect(a.said[0].lines).toHaveLength(1); await a.end(); await r.later(120_000); const b = await enter(one); expect(b.said[0].lines).toEqual([]); expect(Object.keys(b.said[0].away)).toEqual([mac.id]);
   await r.later((LIMITS.idleDays + 1) * 864e5); await until(() => b.closed !== null); expect((await enter(mac)).closed).toBe(CLOSED.ended);
 });
+test("the Worker lets no other website in, nor a page without an address", async () => {
+  const { default: worker } = await import("../relay/worker"), ok = { limit: async () => ({ success: true }) }, env = { CALLS: ok, MAKES: ok, GROUPS: { idFromName: (n: string) => n, get: () => ({ fetch: async () => new Response("in") }) } };
+  const ask = async (origin: string | null, path = "/g/AAAAAAAAAAAAAAAAAAAAAA", upgrade = "websocket") => (await worker.fetch(new Request(`https://go.example${path}`, { headers: { host: "go.example", upgrade, ...(origin === null ? {} : { origin }) } }), env)).status;
+  for (const o of ["https://evil.example", "null", "", "https://go.example.evil.example", "nonsense"]) expect([o, await ask(o)]).toEqual([o, 403]);
+  expect(await ask("https://go.example")).toBe(200); expect(await ask(null)).toBe(200); expect(await ask(null, "/g/short")).toBe(404); expect(await ask(null, "/other")).toBe(404); expect(await ask(null, undefined, "no")).toBe(426);
+});

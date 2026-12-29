@@ -60,7 +60,7 @@ test.skipIf(!hasChrome)("another app on the phone asks once for the passkey, and
 }, 20_000);
 test.skipIf(!hasChrome)("while the Mac is asleep you can write and send, and it gets there once", async () => {
   await fresh(`${at}/#${x.at}/basket`); await b.until(`!!${drawn}`); const had = (await comments()).length; process.kill(x.s.proc.pid, "SIGSTOP");
-  try { await x.r.later(80_000); x.r.cut(); await says("Studio Mac fell asleep"); await write("Buns, too"); await says("Send 1 comment"); await shot("asleep-later"); await press("Send 1 comment"); await says("Your comments are on their way"); } finally { process.kill(x.s.proc.pid, "SIGCONT"); }
+  try { await x.r.later(80_000); x.r.cut(); await says("Studio Mac fell asleep"); await shot("asleep-quiet"); expect(await b.js(`document.querySelector(".slip.far").getBoundingClientRect().bottom<document.querySelector(".strip").getBoundingClientRect().top`)).toBe(true); await write("Buns, too"); await says("Send 1 comment"); await shot("asleep-later"); await press("Send 1 comment"); await says("Your comments are on their way"); } finally { process.kill(x.s.proc.pid, "SIGCONT"); }
   await until(async () => (await comments()).length > had, 9000); await b.until(`!document.body.innerText.includes("fell asleep")`); const got = (await comments()).slice(had); expect(got.map(c => [c.state, c.msgs[0]!.text])).toEqual([["sent", "Buns, too"]]); await Bun.sleep(900); expect(await comments()).toHaveLength(had + 1);
 }, 30_000);
 test.skipIf(!hasChrome)("a link that is opened while the Mac is away waits for it", async () => {

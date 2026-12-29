@@ -4,7 +4,7 @@ A design canvas on your Mac that any coding agent can draw on. Ask Claude Code, 
 
 <img src="site/pics/look-light.webp" width="1040" alt="A design in Tackboard: an order page for a bakery on three boards, for a desktop, a phone and in the dark, with the list of boards beside them.">
 
-Everything stays on your Mac, and there is no account.
+Your designs stay on your Mac, and there is no account. If you like, [your phone can open them](#on-your-phone), too.
 
 ## Get it
 
@@ -147,6 +147,42 @@ Sent too early? Undo in the notice takes it back, and so does **Take back** at t
 If a board changes after it was built, its line says **Not built yet**, and the button offers to build only that.
 
 The pictures come from the agent, which runs your app. Tackboard can't check them, so **Open the page** is beside each one that has an address. When a picture shows sample data and not your running app, the agent says so, and so do the card and the line under it. Agents use `canvas_built` for this, also when you asked them to build something in a chat.
+
+## On your phone
+
+Agents often write to you on a phone, and a link to `tackboard.localhost` opens nothing there. Connect the phone once, and every design has a link that does.
+
+1. In the app, open Settings (⌘ ,) and choose **Connect a phone** under Phones.
+2. Point the phone's camera at the code and open the link it shows. The code works once, for 5 minutes.
+3. Tap **Connect** and save the passkey the phone offers.
+
+From then on, agents give you a link for the phone beside the one for the Mac. On the phone you can open designs, use boards, comment, reply and send your review. Keeping, choosing, building, renaming, archiving and exporting stay on the Mac, and so do its settings. The Mac refuses everything that isn't in [`src/phones/list.ts`](src/phones/list.ts), whatever the page asks for.
+
+- **Links inside another app.** Many apps open links in a browser of their own, which has never seen Tackboard. It asks "Is it you?" once, and the passkey does the rest. Some of those browsers can't use passkeys. The page then offers to open the link in Safari.
+- **While the Mac sleeps**, what is open on the phone stays there. You can write and send, and your agent gets it when the Mac wakes. A page you leave open notices after about a minute that the Mac is gone. Under Phones, **Keep this Mac awake while it's plugged in** helps with that. On battery it does nothing, and a laptop with its lid closed still sleeps.
+- **Disconnect**, also under Phones, locks a phone out at once. If the Mac isn't online just then, the phone still can't reach your designs: the Mac itself no longer knows it.
+- A passkey is saved with your other passwords. If those are shared between your devices, as with iCloud Keychain, your other devices can use this connection too. Disconnect ends it for all of them.
+- A phone's browser is connected to one Mac at a time, the one whose code it opened last.
+
+### What our server sees
+
+Your designs stay on your Mac. On the way to your phone they pass through a small server, `go.tackboard.sh`, which only passes on what it can't read.
+
+- **Locked from end to end.** The phone and the Mac agree on keys that nobody else has, with [HPKE](https://www.rfc-editor.org/rfc/rfc9180) (P-256, HKDF-SHA256, AES-128-GCM), using only the cryptography that browsers and Bun have built in. What is altered, repeated or out of order is refused.
+- **The secret is in the code, after the `#`.** Browsers never send that part of an address to a server. The same goes for links: `go.tackboard.sh/#loaf/order-page` doesn't tell the server which design you opened.
+- **What it does see:** the internet addresses of the Mac and the phone, when each is connected, and how much passes between them and when. It keeps random numbers for the devices, when each was last there, and what waits for a sleeping Mac, locked, for up to 30 days. It writes no log of who calls. Cloudflare runs it and sees the same.
+- **What it could do:** not pass something on, or be gone. It can't read, change or make up a comment.
+- **The weak spot.** The page on the phone comes from that server, too. Whoever controls the server could one day send a page that gives away what the phone shows. The locks protect you from someone who watches or copies what goes through, not from a server that hands out a false page. If that is too much for a design, don't connect a phone.
+
+The Mac is connected to the server only while at least one phone is connected to it, or while a code is shown. It opens no port, and Tackboard's own address on your Mac still answers nobody else.
+
+### The server
+
+`relay/` is that server, a Cloudflare Worker with one Durable Object for each Mac and its phones. `src/wire/` is the encryption and the messages, for both ends, and `src/phones/` the Mac's side. `bun run go:build` puts the phone's page in `out/go`. An open page notices a newer one and offers to refresh.
+
+To try it on this Mac: `bun run go:build`, then `wrangler dev --config relay/wrangler.jsonc`, and start a test copy with `TACKBOARD_GO` set to the address it prints. A browser on this Mac, or the iPhone simulator, can then be the phone. A real phone needs the server at an address with https.
+
+`wrangler deploy --config relay/wrangler.jsonc` puts it online, with `CLOUDFLARE_ACCOUNT_ID` set. To run one of your own, change the address in that file and set `TACKBOARD_GO` on the Mac. The limits are in `src/wire/relay.ts`: 8 phones for each Mac, 256 KB for one message, and 1 MB of comments waiting.
 
 ## Disconnecting an agent
 

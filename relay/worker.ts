@@ -25,7 +25,7 @@ export default {
     if (!group || !fromText(group, ID)) return new Response("Not found", { status: 404 });
     if (r.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("This is for Tackboard.", { status: 426 });
     // Other websites have nothing to do here. What isn't a browser doesn't say where it is from.
-    if (origin !== null && origin !== url.origin && new URL(origin).host !== r.headers.get("host")) return new Response("Other websites can't use this.", { status: 403 });
+    if (origin !== null && origin !== url.origin && origin.replace(/^https?:\/\//, "") !== r.headers.get("host")) return new Response("Other websites can't use this.", { status: 403 });
     const key = r.headers.get("cf-connecting-ip") ?? "local";
     if (!(await env.CALLS.limit({ key })).success || (/\bnew\./.test(said) && !(await env.MAKES.limit({ key })).success)) return refuse(CLOSED.much, "Too many calls");
     return env.GROUPS.get(env.GROUPS.idFromName(group)).fetch(r);
