@@ -60,7 +60,11 @@ type Waiter = { done: (text: string | null) => void };
 
 export class Deliver {
   private waiters = new Map<number, Waiter>();
-  private due = new Set<number>();
+  private due = new Set<number>(); private missed = new Set<number>();
+  /** Of these, those that no agent on another Mac may have. */
+  may: (cs: Told[], ps: Page[]) => Promise<[Told[], Page[]]> = async (cs, ps) => [cs, ps];
+  /** Looks again whether something can go to them. */
+  again(sessions: number[]) { for (const s of sessions) if (this.has(s)) this.soon(s); }
   private busy = new Set<number>();
   /** Why the last try failed, for the person to see. */
   readonly failed = new Map<number, string>();
@@ -85,8 +89,12 @@ export class Deliver {
   private soon(session: number) { if (this.due.has(session)) return; this.due.add(session); setTimeout(() => { this.due.delete(session); void this.deliver(session); }, 60); }
 
   private async deliver(session: number) {
-    if (this.busy.has(session) || this.stopping) return;
-    const cs = this.fresh(session), ps = this.build(session), w = this.waiters.get(session); if (!cs.length && !ps.length && !this.stops(session) && !(w && this.store.passedFrom(session).length)) return;
+    // Nothing is asked for that couldn't be handed over from here.
+    if (this.stopping || (!this.waiters.has(session) && !this.store.get("select 1 from session where id=? and harness='codex' and ext_id is not null", session))) return; if (this.busy.has(session)) { this.missed.add(session); return; }
+    this.busy.add(session); let cs: Told[], ps: Page[]; try { [cs, ps] = await this.may(this.fresh(session), this.build(session)); } finally { this.busy.delete(session); if (this.missed.delete(session)) this.soon(session); }
+    // Asking another Mac takes a moment, and something may have been changed or taken back by then.
+    if (this.stopping) return; const same = <T extends { updated: number }>(now: T[], key: (x: T) => number, had: T[]) => now.filter(x => had.some(y => key(y) === key(x) && y.updated === x.updated)); cs = same(this.fresh(session), c => c.id, cs); ps = same(this.build(session), p => p.board_id, ps);
+    const w = this.waiters.get(session); if (!cs.length && !ps.length && !this.stops(session) && !(w && this.store.passedFrom(session).length)) return;
     if (w) { this.waiters.delete(session); const said = this.words(cs, ps); if (said) await this.told(cs, ps); w.done([said, this.passed(session)].filter(Boolean).join("\n\n")); return; }
     const s = this.store.get<Session>("select * from session where id=?", session);
     if (s?.harness !== "codex" || !s.ext_id) return;
@@ -98,7 +106,7 @@ export class Deliver {
       else this.failed.set(session, err.trim().split("\n").pop()?.slice(0, 200) || "Codex didn't take the message.");
     } catch (e) { this.failed.set(session, `Codex couldn't be started: ${e instanceof Error ? e.message : e}`); }
     finally { this.busy.delete(session); this.onReach(session); }
-    if (!this.failed.has(session) && this.has(session)) this.soon(session);
+    if (!this.failed.has(session) && (this.missed.delete(session) || this.stops(session) || (await this.may(this.fresh(session), this.build(session))).some(x => x.length))) this.soon(session);
   }
 
   /** Waits for the next comments. A newer waiter for the same session takes over from an older one. */
@@ -121,7 +129,7 @@ export class Deliver {
   /** Codex takes a message whether or not something waits for it. */
   private takes(s: Pick<Session, "id" | "harness">) { return s.harness === "codex" && !this.failed.has(s.id); }
   /** Would it get a comment at once? */
-  now(s: Pick<Session, "id" | "harness">) { return this.takes(s) || this.here.has(s.id); }
+  now(s: Pick<Session, "id" | "harness">) { if (this.store.get("select 1 from afar where session_id=?", s.id)) return false; return this.takes(s) || this.here.has(s.id); }
   stopping = false;
   stop() { this.stopping = true; for (const t of this.leaving.values()) clearTimeout(t); this.leaving.clear(); for (const w of [...this.waiters.values()]) w.done(null); }
 

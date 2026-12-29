@@ -99,9 +99,9 @@ export const THINGS: Record<Kind, Thing> = {
   },
   session: {
     table: "session", key: ["id"], needs: ["made", "is"], mark: r => `${r.harness} ${r.ext_id}`, design: () => null,
-    read: (r, x) => ({ made: { harness: r.harness, mac: x.afar(r.id) ?? x.me.id }, is: { task: r.task, folder: r.dir ? basename(r.dir) : null }, ended: r.ended }),
+    read: (r, x) => ({ made: { harness: r.harness, mac: x.afar(r.id) ?? x.me.id }, is: { task: r.task, folder: r.dir ? basename(r.dir) : null }, ended: r.ended, /** To the hour, so it isn't new all the time. */ seen: Math.floor(r.seen / 36e5) * 36e5 }),
     // The ID that delivery uses stays where it is, so nobody here can hand anything to an agent elsewhere.
-    put: (p, id, x) => { const at = set(x, "session", id, { ...(id === null && { harness: p.made.harness, seen: 0 }), task: p.is.task, dir: p.is.folder, ended: nul(p.ended) }); x.store.run("insert or ignore into afar values(?,?)", Number(at), p.made.mac); return at; },
+    put: (p, id, x) => { const at = set(x, "session", id, { ...(id === null && { harness: p.made.harness, seen: 0 }), task: p.is.task, dir: p.is.folder, ended: nul(p.ended) }); if (p.seen) x.store.run("update session set seen=max(seen,?) where id=?", p.seen, Number(at)); x.store.run("insert or ignore into afar values(?,?)", Number(at), p.made.mac); return at; },
   },
   design: {
     table: "design", key: ["id"], needs: ["made", "in", "name", "slug"], mark: r => `${r.at} ${r.slug}`, design: r => r.id,
@@ -148,7 +148,10 @@ export const THINGS: Record<Kind, Thing> = {
     put: (p, id, x) => {
       const design = x.l("design", p.on.design_id), board = p.on.board_id ? x.l("board", p.on.board_id) : 0; if (p.on.rev && x.rev(p.on.rev) === null) throw new Missing(p.on.rev);
       const taken = x.store.get("select 1 from comment where design_id=? and n=? and id is not ?", design, p.n, id === null ? null : Number(id)), low = x.store.get<{ n: number }>("select min(n) n from comment where design_id=?", design)?.n ?? 0;
-      const at = set(x, "comment", id, { ...(id === null && { at: p.made.at }), ...p.on, ...unpack(p.state, x), design_id: design, board_id: board, rev: x.rev(p.on.rev) ?? 0, n: taken ? Math.min(0, low) - 1 : p.n });
+      const was = id === null ? null : x.store.get<Row>("select to_session, handed_at, state, withdrawn from comment where id=?", Number(id)), now = unpack(p.state, x);
+      const at = set(x, "comment", id, { ...(id === null && { at: p.made.at }), ...p.on, ...now, design_id: design, board_id: board, rev: x.rev(p.on.rev) ?? 0, n: taken ? Math.min(0, low) - 1 : p.n });
+      // Its agent here had it, and on another Mac it went to somebody else or was taken back. So the agent is told to leave it.
+      if (was?.to_session && (was.handed_at !== null || was.state === "working" || was.state === "asked") && now.state !== "done" && (now.to_session !== was.to_session || (now.withdrawn !== null && was.withdrawn === null) || now.state === "waiting") && !x.store.get("select 1 from afar where session_id=?", was.to_session)) x.store.run("insert or ignore into passed(comment_id,session_id,at) values(?,?,?)", Number(at), was.to_session, Date.now());
       if (!taken) x.store.run("update design set next_comment=max(next_comment,?) where id=?", p.n + 1, design); return at;
     },
   },

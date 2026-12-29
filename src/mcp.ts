@@ -2,6 +2,7 @@
 import { APP, UserError, VERSION } from "./config";
 import type { Deliver } from "./deliver";
 import type { Images } from "./images";
+import type { Macs } from "./macs/macs";
 import type { Phones } from "./phones/phones";
 import type { Shots } from "./shots";
 import type { Session, Store } from "./store";
@@ -13,6 +14,7 @@ const harnessOf = (client: string) => { const c = client.toLowerCase(); return c
 export class Mcp {
   /** Connections that haven't called anything yet. Every agent on the Mac connects; few draw. */
   private fresh = new Map<string, string>();
+  macs?: Macs;
   constructor(private store: Store, private deliver: Deliver, private shots: Shots, private images: Images, private phones: Phones) {}
 
   /** Codex says which thread is calling. Its subagents share one root session, which is who gets the comments. */
@@ -61,7 +63,7 @@ export class Mcp {
         try {
           const id = r.headers.get("mcp-session-id") ?? `none-${harnessOf(r.headers.get("user-agent") ?? "agent")}`;
           const session = await this.who(id, r.headers.get("user-agent") ?? "agent", m.params?._meta);
-          const out = await call(m.params?.name, m.params?.arguments, { store: this.store, deliver: this.deliver, shots: this.shots, images: this.images, phones: this.phones, session, signal: r.signal });
+          const out = await call(m.params?.name, m.params?.arguments, { store: this.store, deliver: this.deliver, shots: this.shots, images: this.images, phones: this.phones, macs: this.macs, session, signal: r.signal });
           if (!out.image) return say(out.text);
           return ok({ content: [{ type: "text", text: out.text }, { type: "image", data: Buffer.from(await Bun.file(out.image).arrayBuffer()).toString("base64"), mimeType: "image/png" }] });
         } catch (e) {

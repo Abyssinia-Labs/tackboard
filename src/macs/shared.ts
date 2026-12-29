@@ -164,10 +164,10 @@ export class Shared implements Refs {
   /** How far this Mac has everything of each. */
   get had(): Record<string, number> { return { ...this.seen, ...(this.me.id ? { [this.me.id]: this.n } : {}) }; }
   /** What one Mac changed after a number, as much as fits. Null when there is nothing. */
-  since(mac: string, from: number, most = 512 * 1024): Batch | null {
-    const top = this.had[mac] ?? 0; if (top <= from) return null; const parts: Part[] = []; let size = 0, to = top;
+  since(mac: string, from: number, most = 512 * 1024, cap = Infinity): Batch | null {
+    const top = Math.min(this.had[mac] ?? 0, cap); if (top <= from) return null; const parts: Part[] = []; let size = 0, to = top;
     // In pages, because a read that is broken off halfway stays open.
-    for (let at = from, page: (Part & { seen: string })[]; to === top && (page = this.store.all("select * from part where mac=? and n>? order by n limit 200", mac, at)).length; at = page.at(-1)!.n)
+    for (let at = from, page: (Part & { seen: string })[]; to === top && (page = this.store.all("select * from part where mac=? and n>? and n<=? order by n limit 200", mac, at, top)).length; at = page.at(-1)!.n)
       for (const p of page) { if (size > most) { to = parts.at(-1)!.n; break; } size += p.val.length + 120; parts.push({ ...p, seen: JSON.parse(p.seen) }); }
     return { mac, from, to, parts };
   }

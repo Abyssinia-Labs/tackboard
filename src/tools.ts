@@ -4,12 +4,13 @@ import { type Deliver, describe, handover, letter } from "./deliver";
 import { projectOf } from "./git";
 import { KINDS, nameOf, outline, type Edit } from "./html";
 import type { Images } from "./images";
+import type { Macs } from "./macs/macs";
 import type { Phones } from "./phones/phones";
 import type { Shots } from "./shots";
 import { MOST_STEPS, stepsOf, type Step } from "./steps";
 import { FIRST, slugOf, type Comment, type Design, type Differs, type Rect, type Session, type Store, type WriteResult } from "./store";
 
-export type Ctx = { store: Store; deliver: Deliver; shots: Shots; images: Images; phones: Phones; session: Session; signal?: AbortSignal };
+export type Ctx = { store: Store; deliver: Deliver; shots: Shots; images: Images; phones: Phones; macs?: Macs; session: Session; signal?: AbortSignal };
 export type Out = { text: string; image?: string };
 type Tool = { name: string; title: string; description: string; readOnly?: boolean; schema: Record<string, unknown>; run: (a: any, c: Ctx) => Promise<Out> };
 
@@ -71,7 +72,7 @@ export const TOOLS: Tool[] = [
     description: "Start here. Opens a design in the project of the folder you're working in, making it if it's new, and lists its boards. All worktrees of a repository share one project. One feature, one design: the person sees each as a group with its name, your sentence and the boards to look at. If one in the project fits what you're doing, go on there instead of starting another; canvas_list shows them.",
     schema: obj(["dir", "design"], { dir: str("Absolute path of the folder you're working in."), design: str('The feature, by what changes for the person: "A better way to comment", not "Comments redesign v2". For one that exists, its name or address.'), about: str('What it changes for the person, in one short sentence: "Comment on everything first, then send it once."'), name: str("A better name for a design that exists. Its address stays."), done: { type: "boolean", description: "true once the feature is merged or decided and nothing is left to look at. It then steps back in the person's lists. Drawing on it opens it again." }, task: str('What you\'re doing, in 2 to 4 words, such as "Polish onboarding". The person sees it when choosing who gets a comment.') }),
     run: async (a, c) => {
-      const p = await projectOf(a.dir);
+      const p = await projectOf(a.dir); await c.macs?.opens(p);
       const { project, design, fresh, notes } = await c.store.tx(() => { const project = c.store.project(p.key, p.name, p.was); c.store.describeSession(c.session.id, p.dir, a.task?.trim().slice(0, 60)); const asked = String(a.design), had = new Set(c.store.designs(project.id).map(d => d.id)), design = c.store.design(project.id, asked.startsWith(`${project.slug}/`) ? asked.slice(project.slug.length + 1) : asked); c.store.mustBeHere(project.id, design.id); c.store.visit(design.id, c.session.id);
         const notes = c.store.introduce(design, { name: a.name, about: a.about, done: a.done }); return { project, design: c.store.resolve(`${project.slug}/${design.slug}`).design, fresh: !had.has(design.id), notes }; });
       const ref = `${project.slug}/${design.slug}`, boards = c.store.boards(design.id), v = c.store.openVersion(design.id);
@@ -137,7 +138,7 @@ export const TOOLS: Tool[] = [
     schema: obj([], { wait_seconds: { type: "integer", minimum: 0, maximum: 50, description: "Wait up to this long if there are none. 0 if not given." } }),
     run: async (a, c) => {
       const mine = () => c.store.waitingFor(c.session.id), pages = () => c.store.toBuild(c.session.id);
-      const take = async () => (mine().length || pages().length ? await c.store.tx(() => { const cs = mine(), ps = pages(), text = [ps.length ? handover(c.store, ps) : "", cs.length ? letter(c.store, cs) : ""].filter(Boolean).join("\n\n"); for (const x of cs) c.store.answer(x, c.session.id, { state: "working", text: "" }); c.store.gotPages(ps, true); return text; }) : "");
+      const take = async () => { const [ok, built] = await c.deliver.may(mine(), pages()); return ok.length || built.length ? await c.store.tx(() => { const cs = mine().filter(x => ok.some(o => o.id === x.id)), ps = pages().filter(x => built.some(o => o.board_id === x.board_id)), text = [ps.length ? handover(c.store, ps) : "", cs.length ? letter(c.store, cs) : ""].filter(Boolean).join("\n\n"); for (const x of cs) c.store.answer(x, c.session.id, { state: "working", text: "" }); c.store.gotPages(ps, true); return text; }) : ""; };
       let said = await take();
       if (!said && a.wait_seconds) { const heard = await c.deliver.wait(c.session.id, a.wait_seconds * 1000, c.signal); said = await take(); if (heard) return { text: heard }; }
       const passed = c.deliver.passed(c.session.id);

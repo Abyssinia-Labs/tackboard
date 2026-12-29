@@ -12,8 +12,11 @@ export function placeOfOrigin(url: string): string | null {
 }
 const git = async (key: string, ...args: string[]) => { const p = Bun.spawn(["git", `--git-dir=${key}`, ...args], { stdout: "pipe", stderr: "ignore", timeout: 3000, env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } }), out = await new Response(p.stdout).text(); return (await p.exited) === 0 ? out.trim() : ""; };
 export type Repo = { origin: string | null; first: string | null };
+const KNOWN = new Map<string, { at: number; is: Promise<Repo | null> }>();
+/** The same, looked up again after a while. */
+export function repoOf(key: string): Promise<Repo | null> { const had = KNOWN.get(key); if (had && Date.now() - had.at < 60_000) return had.is; const is = look(key); KNOWN.set(key, { at: Date.now(), is }); return is; }
 /** `key` is what a project is kept by: the repository's own folder. Null when it isn't one. */
-export async function repoOf(key: string): Promise<Repo | null> {
+export async function look(key: string): Promise<Repo | null> {
   if (!key.startsWith("/") || !(/\.git$|^\.bare$/.test(basename(key)))) return null;
   try { const [url, first] = await Promise.all([git(key, "config", "--get", "remote.origin.url"), git(key, "rev-list", "--max-parents=0", "HEAD")]), at = placeOfOrigin(url.split("\n")[0] ?? ""), one = first.split("\n").at(-1); return { origin: at && hash(at), first: one ? hash(one) : null }; } catch { return null; }
 }

@@ -30,6 +30,8 @@ export class Link {
   private asking: string[] | null = null; private fetching: string | null = null; private none = new Set<string>(); private told = ""; private offered = "";
   private parcels = new Map<string, Parcel>(); private filling = false; private fillAgain = false; private fillLater: Timer | null = null; private cleared = 0; private receipt: string | null = null; private receiptLater: Timer | null = null; private listed = 0;
   constructor(private m: Macs, readonly id: string) {}
+  /** How far this Mac's changes may be known there. */ private reach = 0;
+  get reached() { return Math.max(this.reach, this.p.had[this.m.shared.me.id] ?? 0, this.p.boxed); }
   get p(): Peer { return this.m.circle.get(this.id)!; }
   private get there() { return this.m.links.get(this.id) === this; }
   private ends = (): Ends => { const me = this.m.me!; return me < this.id ? { group: this.m.group!, host: this.id, guest: me } : { group: this.m.group!, host: me, guest: this.id }; };
@@ -90,10 +92,10 @@ export class Link {
   private pump() { if (this.pumping) { this.more = true; return; } this.pumping = true; void this.pumps().catch(e => { console.error(e); this.talk?.end(); }).finally(() => { this.pumping = false; if (this.more) { this.more = false; this.pump(); } }); }
   private async pumps() {
     const t = this.talk; if (!t) return; const { shared, cargo } = this.m, me = shared.me.id, macs = [me, ...Object.keys(shared.had).filter(m => m !== me && m !== this.p.self)], from = (mac: string) => Math.max(this.sent[mac] ?? 0, this.p.had[mac] ?? 0);
-    for (const mac of macs) for (let had = from(mac); had < (shared.had[mac] ?? 0); had = from(mac)) {
+    for (const mac of macs) for (let had = from(mac), cap; had < (cap = mac === me ? Math.min(shared.had[me]!, this.m.claims.cap()) : (shared.had[mac] ?? 0)); had = from(mac)) {
       while (this.flying.length >= AHEAD && this.talk === t) await new Promise<void>(go => (this.room = go)); if (this.talk !== t) return;
-      const b = shared.since(mac, had, PARTS)!; if (mac === me && b.to < shared.had[me]! && this.listed < shared.had[me]!) { this.listed = shared.had[me]!; void t.say({ list: cargo.list(had), top: this.listed }); }
-      const has = (p: { mac: string; n: number }) => this.p.whole && p.n <= (this.p.had[p.mac] ?? 0), body = cargo.load(b, has); this.sent[mac] = b.to; this.flying.push({ mac, to: b.to, at: Date.now() }); await t.say({ b: 1 }, body, body.length > 64 * 1024);
+      const b = shared.since(mac, had, PARTS, cap)!; if (mac === me && b.to < shared.had[me]! && this.listed < shared.had[me]!) { this.listed = shared.had[me]!; void t.say({ list: cargo.list(had), top: this.listed }); }
+      const has = (p: { mac: string; n: number }) => this.p.whole && p.n <= (this.p.had[p.mac] ?? 0), body = cargo.load(b, has); this.sent[mac] = b.to; if (mac === me) this.reach = Math.max(this.reach, b.to); this.flying.push({ mac, to: b.to, at: Date.now() }); await t.say({ b: 1 }, body, body.length > 64 * 1024);
     }
     if (this.level && this.p.boxed) this.empty();
   }
@@ -150,8 +152,8 @@ export class Link {
   private async fills() {
     const { shared, cargo, circle } = this.m, me = shared.me.id; let sent = 0;
     while (!this.talk && this.there && this.m.ready && shared.on) {
-      const from = Math.max(this.p.had[me] ?? 0, this.p.boxed), top = shared.had[me] ?? 0; if (from >= top) { this.full = null; return this.fillPictures(); }
-      const b = shared.since(me, from, PARTS)!; if (b.to < top && !sent++) await this.box({ list: cargo.list(from), top }, new Uint8Array(0));
+      const from = Math.max(this.p.had[me] ?? 0, this.p.boxed), top = Math.min(shared.had[me] ?? 0, this.m.claims.cap()); if (from >= top) { this.full = null; return this.fillPictures(); }
+      const b = shared.since(me, from, PARTS, top)!; this.reach = Math.max(this.reach, b.to); if (b.to < top && !sent++) await this.box({ list: cargo.list(from), top }, new Uint8Array(0));
       const has = (p: { mac: string; n: number }) => this.p.whole && p.n <= Math.max(this.p.had[p.mac] ?? 0, p.mac === me ? this.p.boxed : 0), ok = await this.box({ b: 1 }, cargo.load(b, has)); if (!this.there) return;
       if (Array.isArray(ok)) { circle.set(this.id, { boxed: Math.max(this.p.boxed, b.to) }); this.full = null; continue; }
       // Most of what waits there may be out of date by now. So it is taken back, and what there is now is left instead.

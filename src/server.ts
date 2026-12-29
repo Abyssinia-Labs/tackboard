@@ -31,12 +31,12 @@ export function page(html: string): string {
 
 export async function serve() {
   const ui = await screens();
-  const store = new Store(HOME), deliver = new Deliver(store), shots = new Shots(join(HOME, "pictures"), LOCAL), images = new Images(join(HOME, "images")), hub = new Hub(), shared = new Shared(store, macName()), phones: Phones = new Phones({ store, name: macName, ask: (what, b) => forPhones(what, b), watch: (o, put, reload) => watch(o, put, reload), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "phones" }]); } }, hub), macs = new Macs({ store, shared, name: macName, mark: await markOf(), images: join(HOME, "images"), came: hashes => { for (const v of viewers) v([{ seq: store.seq, type: "image", hashes }]); }, key: () => phones.book.key(), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, leave: g => phones.leave(g) }, hub), mcp = new Mcp(store, deliver, shots, images, phones);
+  const store = new Store(HOME), deliver = new Deliver(store), shots = new Shots(join(HOME, "pictures"), LOCAL), images = new Images(join(HOME, "images")), hub = new Hub(), shared = new Shared(store, macName()), phones: Phones = new Phones({ store, name: macName, ask: (what, b) => forPhones(what, b), watch: (o, put, reload) => watch(o, put, reload), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "phones" }]); } }, hub), macs = new Macs({ store, shared, name: macName, mark: await markOf(), images: join(HOME, "images"), came: hashes => { for (const v of viewers) v([{ seq: store.seq, type: "image", hashes }]); }, key: () => phones.book.key(), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, leave: g => phones.leave(g), takes: id => { const s = store.get<Session>("select * from session where id=?", id); return !!s && deliver.now(s); }, failed: id => deliver.failed.get(id) ?? null, told: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, again: ids => deliver.again(ids) }, hub), mcp = new Mcp(store, deliver, shots, images, phones);
   const flush = setInterval(() => { try { store.flushSeen(); } catch (e) { console.error(e); } }, 30_000);
   const started = Date.now();
   /** The last events, so a page that was away for a moment catches up instead of loading everything again. */
   const recent: Event[] = []; const viewers = new Set<(e: Event[]) => void>();
-  deliver.onReach = id => { for (const v of viewers) v([{ seq: store.seq, type: "session", id }]); };
+  deliver.onReach = id => { macs.reach.tell(); for (const v of viewers) v([{ seq: store.seq, type: "session", id }]); };
   store.onEvents(es => { for (const e of es) if (e.type === "board" && e.board) shots.soon(e.board, () => { const b = store.get<{ w: number; h: number; hash: string }>("select b.w, b.h, r.hash from board b join rev r on r.board_id=b.id where b.id=? order by r.rev desc limit 1", e.board!); return b && { hash: b.hash, w: b.w, h: b.h, scale: Math.min(2, 640 / b.w) }; }); });
   store.onEvents(es => { recent.push(...es); if (recent.length > 5000) recent.splice(0, recent.length - 4000); for (const v of viewers) v(es); });
 
@@ -63,7 +63,9 @@ export async function serve() {
     send: b => store.tx(() => (Array.isArray(b.to) ? store.sendReview(store.resolve(String(b.design)).design, b.to.map(([id, session]: unknown[]) => [Number(id), Number(session)])) : void store.send(b.ids))),
     reply: b => store.tx(() => store.reply(the(b.id), String(b.text ?? ""), !!b.hold)),
     "take-back": b => store.tx(() => store.takeBack(the(b.id))),
-    give: b => store.tx(() => store.giveTo(the(b.id), Number(b.to))),
+    give: async b => { const c = the(b.id), free = await macs.claims.take(c); return store.tx(() => store.giveTo(the(b.id), Number(b.to), !free)); },
+    /** The person doesn't want to wait until another Mac says whether it has this one. */
+    "give-now": async b => { const to = macs.claims.now(String(b.id)); if (to === null) throw new UserError("An agent has that comment now."); deliver.again([to]); return {}; },
     keep: b => store.tx(() => store.keepResult(...(b.ids as unknown[]).map(the))),
     build: b => store.tx(() => store.handOver(store.resolve(String(b.design)).design, { boards: (b.boards as unknown[]).map(String), to: Number(b.to), note: String(b.note ?? "") })),
     "stop-build": b => store.tx(() => store.callOff(store.resolve(String(b.design)).design)),
@@ -101,7 +103,7 @@ export async function serve() {
   /** One design, as a page shows it. */
   const designAt = (ref: string, version?: number) => {
     const { project, design } = store.resolve(ref), away = store.archived(project.id, design.id); if (away) throw new Archived(`The ${away.kind} ${away.name} is archived.`, away);
-    const d = store.view(design, version || undefined); return { ...d, sessions: d.sessions.map(x => ({ ...x, now: deliver.now(x), failed: deliver.failed.get(x.id) ?? null })) };
+    const d = store.view(design, version || undefined); return { ...d, sessions: d.sessions.map(x => { const far = macs.farFrom(x.id), r = far && macs.reach.of(x.id); return { ...x, now: far ? !!r?.now : deliver.now(x), failed: far ? (r?.failed ?? null) : (deliver.failed.get(x.id) ?? null), /** The other Mac it works on. `on`: it is awake. */ mac: far }; }), /** Comments that another Mac may have given away meanwhile. */ unsure: d.comments.filter(c => macs.claims.unsure.has(String(c.id))).map(c => c.id) };
   };
   const blob = (hash: string) => { if (!/^[0-9a-f]{40}$/.test(hash)) return null; try { return store.blob(hash); } catch { return null; } };
   const boardPage = (hash: string) => { const html = blob(hash); return html === null ? null : page(html); }, usePage = async (hash: string) => { const html = blob(hash); return html === null ? null : usable(html, await images.within(html), MOST_STEPS); };
@@ -171,7 +173,7 @@ export async function serve() {
       const harness = typeof b.harness === "string" && /^[a-z0-9-]{1,40}$/.test(b.harness) ? b.harness : "terminal";
       const session = store.get<Session>("select * from session where harness=? and ext_id=? and ended is null", harness, ext) ?? await store.tx(() => store.session(harness, ext));
       store.touch(session.id);
-      return Response.json(await call(b.tool, b.args, { store, deliver, shots, images, phones, session, signal: r.signal }));
+      return Response.json(await call(b.tool, b.args, { store, deliver, shots, images, phones, macs, session, signal: r.signal }));
     }
     if (path === "/api/version") return Response.json({ build: ui.id, app: appHere() }, { headers: { "cache-control": "no-store" } });
     if (path === "/api/setup") return Response.json({ agents: agents(), browser: !!browserHere(), address: ADDRESS_FOR_AGENTS, designs: store.overview().reduce((n, p) => n + p.designs.length, 0), bytes: await sizeOf(HOME), version: VERSION });
@@ -210,7 +212,7 @@ export async function serve() {
     });
   } catch (e) { store.close(); throw e; }
 
-  shots.lacks = h => macs.pictures.lacks(h); phones.book.common = () => macs.circle.group; macs.common = () => phones.book.group; phones.start(); void macs.start();
+  mcp.macs = macs; deliver.may = (cs, ps) => macs.claims.may(cs, ps); shots.lacks = h => macs.pictures.lacks(h); phones.book.common = () => macs.circle.group; macs.common = () => phones.book.group; phones.start(); void macs.start();
   let stopping = false;
   async function stop(code: number) {
     if (stopping) return; stopping = true;

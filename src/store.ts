@@ -127,6 +127,7 @@ create table if not exists held(design_id integer not null, n integer not null, 
 create table if not exists repo(project_id integer primary key, origin text, first text);
 create table if not exists said(msg_id integer primary key, clock integer not null, mac text not null);
 create table if not exists afar(session_id integer primary key, mac text not null);
+create table if not exists mac_name(self text primary key, name text not null) without rowid;
 create table if not exists decided_on(decision_id integer primary key, mac text not null);
 create table if not exists once_called(kind text not null, scope integer not null, slug text not null, id integer not null, primary key(kind, scope, slug, id)) without rowid;
 `;
@@ -377,9 +378,9 @@ export class Store {
   }
   endSession(id: number) { this.run("update session set ended=? where id=?", Date.now(), id); this.emit({ type: "session", id }); }
   /** Being seen is worth remembering but not worth a disk write each time. */
-  touch(id: number) { this.seenAt.set(id, Date.now()); }
+  touch(id: number, at = Date.now()) { if (at > (this.seenAt.get(id) ?? 0)) this.seenAt.set(id, at); }
   lastSeen(s: Session) { return Math.max(s.seen, this.seenAt.get(s.id) ?? 0); }
-  flushSeen() { if (!this.seenAt.size) return; const q = this.s("update session set seen=? where id=?"); this.db.transaction(() => { for (const [id, at] of this.seenAt) q.run(at, id); })(); this.seenAt.clear(); }
+  flushSeen() { if (!this.seenAt.size) return; const q = this.s("update session set seen=max(seen,?) where id=?"); this.db.transaction(() => { for (const [id, at] of this.seenAt) q.run(at, id); })(); this.seenAt.clear(); }
 
   addMcp(id: string, session: number, client: string) { this.run("insert or replace into mcp values(?,?,?,?)", id, session, client, Date.now()); }
   mcp(id: string) { return this.get<{ id: string; session_id: number; client: string }>("select * from mcp where id=?", id); }
@@ -428,8 +429,8 @@ export class Store {
 
   /** Runs again and again while agents draw, so it asks a fixed number of questions, however many designs there are. */
   overview() {
-    type Row = { d: number; slug: string; name: string; w: number; h: number; look: number | null; rev: number; hash: string; at: number; by: string | null; seen: number };
-    const boards = Map.groupBy(this.all<Row>(`select b.design_id d, b.slug, b.name, b.w, b.h, b.look, r.rev, r.hash, r.at, x.harness by, coalesce(s.rev, 0) seen
+    type Row = { d: number; slug: string; name: string; w: number; h: number; look: number | null; rev: number; hash: string; at: number; by: string | null; mac: string | null; seen: number };
+    const boards = Map.groupBy(this.all<Row>(`select b.design_id d, b.slug, b.name, b.w, b.h, b.look, r.rev, r.hash, r.at, x.harness by, (select n.name from afar a join mac_name n on n.self=a.mac where a.session_id=r.session_id) mac, coalesce(s.rev, 0) seen
       from board b join rev r on r.board_id=b.id and r.rev=(select max(rev) from rev where board_id=b.id) left join seen s on s.board_id=b.id left join session x on x.id=r.session_id
       where r.hash is not null and ${here("board", "b.id")} order by b.design_id, b.sort, b.id`), b => b.d);
     const yours = Map.groupBy(this.yours(), y => y.design), unsent = new Map(this.unsent().map(u => [u.design, u.n])), designs = Map.groupBy(this.all<Design>(`select * from design where ${here("design", "id")} order by at`).filter(d => boards.has(d.id) || d.at > Date.now() - EMPTY), d => d.project_id);
@@ -440,7 +441,7 @@ export class Store {
           id: d.id, slug: d.slug, name: d.name, about: d.about, done: d.done, /** The boards to look at first. */ look: look.map(b => b.slug), boards: bs.length, waiting: todo.length, /** Comments the person wrote and hasn't sent. */ unsent: unsent.get(d.id) ?? 0, first: todo[0]?.slug ?? null, at: bs.reduce((a, b) => Math.max(a, b.at), d.at), cover: b && { hash: b.hash, w: b.w, h: b.h }, names: bs.map(b => ({ slug: b.slug, name: b.name, hash: b.hash, w: b.w, h: b.h, /** What the person hasn't seen of it. */ news: !unseen(b) ? null : b.seen ? "updated" as const : "new" as const })),
           todo: todo.map(({ slug, kind, said }) => ({ slug, kind, said })), waits: todo.map(waits), unseen: bs.filter(unseen).length, /** Of those, the ones never opened. */ unopened: bs.filter(b => unseen(b) && !b.seen).length,
           /** What changed last, and by whom. */
-          latest: [...bs].sort((x, y) => y.at - x.at).slice(0, LATEST).map(b => ({ slug: b.slug, at: b.at, by: b.by })),
+          latest: [...bs].sort((x, y) => y.at - x.at).slice(0, LATEST).map(b => ({ slug: b.slug, at: b.at, by: b.by, /** The other Mac it was drawn on. */ ...(b.mac && { mac: b.mac }) }) as { slug: string; at: number; by: string | null; mac?: string }),
         };
       }),
     }));
@@ -847,7 +848,7 @@ export class Store {
    * on other parts of the board since stays. If that can't be, it says why and nothing changes.
    */
   undo(which: { id: number } | { design: number }): { ref: string; /** Null when it was about the whole design. */ board: string | null; kind: Decision["kind"]; n: number; neither: boolean; /** The comment went out again. */ again?: boolean; off?: CalledOff; /** Of what was sent: how many had an answer by then and stay, and whether an agent is told to leave the rest. */ stays?: number; told?: boolean } {
-    const d = "id" in which ? this.get<Decision>("select * from decision where id=?", which.id) : this.get<Decision>("select * from decision where design_id=? and undone is null and kind not in ('build','send') order by id desc limit 1", which.design); // A stray key never stops a build, or takes back what was sent.
+    const d = "id" in which ? this.get<Decision>("select * from decision where id=?", which.id) : this.get<Decision>("select * from decision where design_id=? and undone is null and kind not in ('build','send') and id not in (select decision_id from decided_on) order by id desc limit 1", which.design); // A stray key never stops a build, or takes back what was sent.
     if (!d) throw new UserError("There is nothing to undo.");
     if ("design" in which && d.at < Date.now() - RECENT) throw new UserError("Nothing was decided here lately. Older decisions can be undone under Decided, on their board.");
     if (d.undone) throw new UserError("That was already undone.");
@@ -871,6 +872,8 @@ export class Store {
       const { comment: { id, ...rest }, msgs } = data as Deleted;
       if (rest.to_session && !this.get("select 1 from session where id=?", rest.to_session)) rest.to_session = null;
       if (!this.get("select 1 from comment where id=?", id)) rest.id = id!; // Its number may have gone to a newer comment.
+      // On another Mac, its number may have gone to a comment as well.
+      if (this.get("select 1 from comment where design_id=? and n=?", rest.design_id, rest.n)) { rest.n = this.get<{ n: number }>("select max(d.next_comment, (select coalesce(max(n), 0) + 1 from comment where design_id=d.id)) n from design d where d.id=?", rest.design_id)!.n; this.run("update design set next_comment=? where id=?", Number(rest.n) + 1, rest.design_id); }
       const keys = Object.keys(rest), back = this.run(`insert into comment(${keys.join(",")}) values(${keys.map(() => "?").join(",")})`, ...keys.map(k => rest[k]));
       for (const m of msgs) this.run("insert into msg(comment_id,who,text,options,at) values(?,?,?,?,?)", back, m.who, m.text, m.options, m.at);
       this.emit({ type: "comment", project: design.project_id, design: design.id, board: b?.id, id: back });
@@ -1104,11 +1107,11 @@ export class Store {
     }
   }
   /** Gives it to another agent. One that already knew about it is told to leave it, so that two don't do the same work. */
-  giveTo(c: Comment, session: number) {
+  giveTo(c: Comment, session: number, /** An agent on another Mac may have it, though that isn't known here yet. */ had = false) {
     if (c.state === "done" || c.state === "kept") throw new UserError("That one is finished.");
-    if (c.to_session && c.to_session !== session && (c.handed_at !== null || c.undo_to !== null || c.state === "working" || c.state === "asked")) this.pass(c.id, c.to_session);
+    if (c.to_session && c.to_session !== session && (had || c.handed_at !== null || c.undo_to !== null || c.state === "working" || c.state === "asked")) this.pass(c.id, c.to_session);
     this.run("delete from passed where comment_id=? and session_id=?", c.id, session);
-    this.put(c, { to_session: session, state: "sent", handed_at: null, undo_to: null, ...(c.state === "note" || c.state === "waiting" ? this.asks(c) : {}) }); this.looked(c);
+    this.put(c, { to_session: session, state: "sent", handed_at: null, undo_to: null, ...(c.state === "note" || c.state === "waiting" ? this.asks(c) : had ? { asked_at: Math.max(Date.now(), (c.asked_at ?? 0) + 1) } : {}) }); this.looked(c);
   }
   private pass(comment: number, from: number) { this.run("insert or replace into passed(comment_id,session_id,at) values(?,?,?)", comment, from, Date.now()); }
   /** The comments a session had that it is to leave, and wasn't told so yet: the person took them back (`whole`, or only their last words), or they went to another agent. */
