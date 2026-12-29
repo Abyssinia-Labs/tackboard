@@ -35,6 +35,8 @@ export class Cargo {
     }
     return zip({ b, bodies });
   }
+  /** How much a change weighs with what is on its board, about as it goes over the line. */
+  weigh = (p: Part): number => { const x = bodyOf(p); return x?.hash && (p.kind !== "rev" || this.newest(p.gid)) ? this.store.get<{ n: number }>("select length(body) n from blob where hash=?", x.hash)?.n ?? 0 : 0; };
   private newest(rev: string): boolean { const at = this.store.get<{ id: string }>("select id from gid where gid=? and kind='rev'", rev)?.id.split("/"); return !!at && this.store.get<{ r: number }>("select max(rev) r from rev where board_id=?", Number(at[0]))!.r === Number(at[1]); }
   open(body: Uint8Array): { b: Batch; bodies: Bodies } { const x = open(body); if (!Array.isArray(x?.b?.parts) || typeof x.b.mac !== "string" || !Number.isInteger(x.b.from) || !Number.isInteger(x.b.to) || typeof x.bodies !== "object") throw new Error("Not understood"); return x; }
 
@@ -59,7 +61,7 @@ export class Cargo {
   /** The designs that have changes after a number, with what they are called, for whoever waits for them. */
   list(after: number): Coming[] {
     const { store, shared } = this; return store.all<{ design: string; n: number; id: string | null }>("select p.design, max(p.n) n, (select id from gid where gid=p.design and kind='design') id from part p where p.mac=? and p.n>? and p.design is not null group by p.design order by min(p.n)", shared.me.id, after).flatMap(x => {
-      const d = x.id && store.get<{ name: string; slug: string; project_id: number; pname: string; pslug: string }>("select d.name, d.slug, d.project_id, p.name pname, p.slug pslug from design d join project p on p.id=d.project_id where d.id=?", Number(x.id)); if (!d) return [];
+      const d = x.id && store.get<{ name: string; slug: string; project_id: number; pname: string; pslug: string }>("select d.name, d.slug, d.project_id, p.name pname, p.slug pslug from design d join project p on p.id=d.project_id where d.id=?", Number(x.id)); if (!d || shared.isCut(shared.g("project", d.project_id))) return [];
       return [{ design: x.design, n: x.n, name: d.name, slug: d.slug, boards: store.boards(Number(x.id)).length, project: { gid: shared.g("project", d.project_id)!, name: d.pname, slug: d.pslug, repo: shared.val(shared.g("project", d.project_id)!, "repo") } }];
     });
   }

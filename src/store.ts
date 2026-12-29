@@ -126,6 +126,7 @@ create table if not exists had_comment(once text primary key, comment_id integer
 create table if not exists held(design_id integer not null, n integer not null, board_id integer not null, rev integer not null, primary key(design_id, n, board_id)) without rowid;
 create table if not exists repo(project_id integer primary key, origin text, first text);
 create table if not exists said(msg_id integer primary key, clock integer not null, mac text not null);
+create table if not exists only_on(project_id integer primary key, seen text not null);
 create table if not exists afar(session_id integer primary key, mac text not null);
 create table if not exists mac_name(self text primary key, name text not null) without rowid;
 create table if not exists decided_on(decision_id integer primary key, mac text not null);
@@ -263,6 +264,9 @@ export class Store {
     return h;
   }
 
+  /** The other Mac that a board was last drawn on, or something was said on. Null: it was here. */
+  drawnOn(board: number): string | null { return this.get<{ name: string }>("select n.name from rev r join afar a on a.session_id=r.session_id join mac_name n on n.self=a.mac where r.board_id=?1 and r.rev=(select max(rev) from rev where board_id=?1)", board)?.name ?? null; }
+  saidOn(msg: number): string | null { return this.get<{ name: string }>("select n.name from said s join mac_name n on n.self=s.mac where s.msg_id=?", msg)?.name ?? null; }
   blob(hash: string): string {
     const b = this.get<{ body: Uint8Array }>("select body from blob where hash=?", hash);
     if (!b) throw this.tail ? new UserError("This older version is still on its way from your other Mac. Try again in a while.") : new Error(`Saved content ${hash} is missing.`);
@@ -434,8 +438,9 @@ export class Store {
       from board b join rev r on r.board_id=b.id and r.rev=(select max(rev) from rev where board_id=b.id) left join seen s on s.board_id=b.id left join session x on x.id=r.session_id
       where r.hash is not null and ${here("board", "b.id")} order by b.design_id, b.sort, b.id`), b => b.d);
     const yours = Map.groupBy(this.yours(), y => y.design), unsent = new Map(this.unsent().map(u => [u.design, u.n])), designs = Map.groupBy(this.all<Design>(`select * from design where ${here("design", "id")} order by at`).filter(d => boards.has(d.id) || d.at > Date.now() - EMPTY), d => d.project_id);
+    const only = new Set(this.all<{ project_id: number }>("select project_id from only_on").map(o => o.project_id));
     return this.projects().map(p => ({
-      slug: p.slug, name: p.name, designs: (designs.get(p.id) ?? []).map(d => {
+      slug: p.slug, name: p.name, /** It stays on this Mac. */ ...(only.has(p.id) && { only: true }), designs: (designs.get(p.id) ?? []).map(d => {
         const bs = boards.get(d.id) ?? [], b = bs[0], todo = yours.get(d.id) ?? [], look = inLook(bs), unseen = (b: Row) => isFresh(b, look.length > 0);
         return {
           id: d.id, slug: d.slug, name: d.name, about: d.about, done: d.done, /** The boards to look at first. */ look: look.map(b => b.slug), boards: bs.length, waiting: todo.length, /** Comments the person wrote and hasn't sent. */ unsent: unsent.get(d.id) ?? 0, first: todo[0]?.slug ?? null, at: bs.reduce((a, b) => Math.max(a, b.at), d.at), cover: b && { hash: b.hash, w: b.w, h: b.h }, names: bs.map(b => ({ slug: b.slug, name: b.name, hash: b.hash, w: b.w, h: b.h, /** What the person hasn't seen of it. */ news: !unseen(b) ? null : b.seen ? "updated" as const : "new" as const })),

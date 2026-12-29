@@ -15,7 +15,7 @@ const send = async (m: Home, text: string, task: string) => { const c = await wr
 
 two("written on one Mac, it goes to the agent on the other, and both see the answer", async (h, a, b) => {
   const x = await joins(a, "Shop"), got = waits(x); await until(async () => (await agent(b, "Shop")).now); expect((await agent(b, "Shop")).mac).toEqual({ name: "Studio Mac", on: true, ours: true });
-  await send(b, "Rounder", "Shop"); expect(await got).toContain("Rounder"); await until(async () => (await one(b, "Rounder")).handed_at !== null); await x.call("answer", { comment: "loaf/order-page#c1", state: "done", text: "Round now" }); await until(async () => (await one(b, "Rounder")).state === "done"); expect((await one(b, "Rounder")).msgs.at(-1).text).toBe("Round now");
+  await send(b, "Rounder", "Shop"); expect(await got).toContain("The person, on MacBook Air: Rounder"); await until(async () => (await one(b, "Rounder")).handed_at !== null); await x.call("answer", { comment: "loaf/order-page#c1", state: "done", text: "Round now" }); await until(async () => (await one(b, "Rounder")).state === "done"); expect((await one(b, "Rounder")).msgs.at(-1).text).toBe("Round now");
 });
 two("one for an agent here goes out at once, also without the relay", async (h, a) => {
   await h.r.stop(); await until(async () => (await a.macs()).state !== "on"); const x = await joins(a, "Shop"), got = waits(x), at = Date.now(); await until(async () => (await agent(a, "Shop")).now); await send(a, "Rounder", "Shop"); expect(await got).toContain("Rounder"); expect(Date.now() - at).toBeLessThan(1500); h.r.up();

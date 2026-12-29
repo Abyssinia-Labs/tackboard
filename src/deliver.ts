@@ -14,7 +14,7 @@ const REMIND_AFTER = 120_000;
 /** Something that waits often stops and starts again. Only when nothing took its place by then has it left. */
 const LEFT_AFTER = 1500;
 
-const saidOn = (store: Store, c: Comment) => store.messages(c.id).map(m => `${m.who === "you" ? "The person" : "You"}: ${m.text}`).join("\n");
+const saidOn = (store: Store, c: Comment) => store.messages(c.id).map(m => { const on = m.who === "you" && store.saidOn(m.id); return `${m.who === "you" ? `The person${on ? `, on ${on}` : ""}` : "You"}: ${m.text}`; }).join("\n");
 export function describe(store: Store, c: Comment): string {
   if (c.boards) {
     const d = store.get<{ ref: string }>("select p.slug||'/'||d.slug ref from design d join project p on p.id=d.project_id where d.id=?", c.design_id)!, { of, boards, others } = store.aboutNow(c), all = boards.length === of;

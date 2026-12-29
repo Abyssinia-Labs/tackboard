@@ -65,13 +65,13 @@ export class Shared implements Refs {
     for (const s of store.all<{ board_id: number }>("select board_id from seen")) this.one("seen", String(s.board_id), 0);
     // Two designs with the same address are one if they were the same when their Macs met.
     for (const d of store.all<{ id: number }>("select id from design")) this.stamp(this.g("design", d.id)!, "design", "like", JSON.stringify(hash(...store.boards(d.id).map(b => `${b.slug} ${b.hash}`).sort())), 0);
-    store.run("delete from dirty"); this.write("n", this.n);
+    store.run("delete from dirty"); this.write("n", this.n); this.cut = null;
   }
   private resume() {
-    this.look(); this.stopped = false; this.watch(); this.store.last = () => this.flush(); this.store.undone = () => { this.own = []; this.lost = []; this.again = []; this.changed.clear(); this.onUndone(); if (this.read("me")) this.look(); else { this.stopped = true; this.store.last = null; this.store.tail = ""; } };
+    this.look(); this.stopped = false; this.watch(); this.store.last = () => this.flush(); this.store.undone = () => { this.cut = null; this.own = []; this.lost = []; this.again = []; this.changed.clear(); this.onUndone(); if (this.read("me")) this.look(); else { this.stopped = true; this.store.last = null; this.store.tail = ""; } };
   }
   private look() {
-    const { store } = this; this.me.id = this.read("me")!; this.n = this.read<number>("n") ?? 0; store.tail = this.read("tail") ?? ""; this.clock = store.get<{ c: number | null }>("select max(clock) c from part")!.c ?? 0;
+    const { store } = this; this.me.id = this.read("me")!; this.n = this.read<number>("n") ?? 0; this.announced = Math.min(this.announced, this.n); store.tail = this.read("tail") ?? ""; this.clock = store.get<{ c: number | null }>("select max(clock) c from part")!.c ?? 0;
     this.seen = Object.fromEntries(store.all<{ mac: string; n: number }>("select mac, n from had").map(h => [h.mac, h.n]));
   }
   /** A statement with its own rule for conflicts puts it in place of the one in a trigger, so these look first whether it is noted already. */
@@ -83,7 +83,7 @@ export class Shared implements Refs {
   /** Not shared any more. Everything stays as it is here. Runs inside a change. */
   end() {
     for (const { table, kind } of WATCHED) for (const when of ["insert", "update", "delete"]) this.store.db.exec(`drop trigger if exists shared_${table}_${kind}_${when}`);
-    for (const t of TABLES) this.store.run(`delete from ${t}`); this.stopped = true; this.store.last = null; this.store.tail = ""; this.n = this.clock = 0; this.seen = {};
+    for (const t of TABLES) this.store.run(`delete from ${t}`); this.stopped = true; this.store.last = null; this.store.tail = ""; this.n = this.clock = this.announced = 0; this.seen = {}; this.cut = null; this.store.run("update only_on set seen='{}'");
   }
 
   /**
@@ -92,7 +92,7 @@ export class Shared implements Refs {
    */
   renew(me: string, had: number) {
     this.stamps(); const { store } = this, old = this.me.id, again = store.all<Part & { seen: string }>("select * from part where mac=? and n>? order by n", old, had);
-    this.me.id = me; this.n = 0; this.seen = { ...this.seen, [old]: had }; this.write("me", me); store.run("insert into had values(?1,?2) on conflict do update set n=?2", old, had); for (const p of again) this.keep({ ...p, mac: me, n: ++this.n, seen: this.seen }); this.write("n", this.n);
+    this.me.id = me; this.n = this.announced = 0; this.seen = { ...this.seen, [old]: had }; this.write("me", me); store.run("insert into had values(?1,?2) on conflict do update set n=?2", old, had); for (const p of again) this.keep({ ...p, mac: me, n: ++this.n, seen: this.seen }); this.write("n", this.n);
   }
 
   /* ---- global IDs ---- */
@@ -116,10 +116,24 @@ export class Shared implements Refs {
 
   /* ---- what changed here ---- */
 
+  /** Projects whose changes don't go to other Macs, each with what this Mac had seen of the others when that began. */
+  private cut: Map<string, Record<string, number>> | null = null; private before: Record<string, number> | null = null;
+  private cuts() { return (this.cut ??= new Map(this.store.all<{ project_id: number; seen: string }>("select * from only_on").flatMap(o => { const g = this.known("project", o.project_id); return g ? [[g, JSON.parse(o.seen)] as const] : []; }))); }
+  /** The Macs that say their own changes again themselves. */ others: () => string[] = () => [];
+  /** "Only on this Mac", and back. What changed on either Mac meanwhile goes to the other one then, and is put together. Runs inside a change. */
+  apart(project: number, on: boolean) {
+    const { store } = this; if (on) { store.run("insert or ignore into only_on values(?,?)", project, JSON.stringify(this.before ?? this.had)); this.cut = null; return; }
+    const gid = this.g("project", project)!; store.run("delete from only_on where project_id=?", project); this.stamps(); this.cut = null; const there = new Set(this.others());
+    for (const p of store.all<Part & { seen: string }>("select * from part where project=? and part<>'only' order by n", gid)) if (!there.has(p.mac)) this.keep({ ...p, mac: this.me.id, n: ++this.n, seen: JSON.parse(p.seen) }); this.write("n", this.n); queueMicrotask(() => this.onNew());
+  }
+  isCut(project: string | null | undefined): boolean { return !!project && this.cuts().has(project); }
+  /** An agent that only ever worked on such a project. Others don't hear what it is called or where it works. */
+  private hidden(gid: string): boolean { if (!this.cuts().size) return false; const id = this.store.get<{ id: string }>("select id from gid where gid=? and kind='session'", gid)?.id, on = id ? this.store.all<{ p: number }>("select distinct d.project_id p from visit v join design d on d.id=v.design_id where v.session_id=?", Number(id)) : []; return on.length > 0 && on.every(x => this.isCut(this.known("project", x.p))); }
+
   now() { return Date.now() + this.off; }
   private tick() { return (this.clock = Math.max(this.now(), this.clock + 1)); }
   private stamp(gid: string, kind: string, part: string, val: string, clock = this.tick()) {
-    const { design, project } = this.place(gid, kind); this.keep({ gid, kind, part, val, mac: this.me.id, n: ++this.n, clock, seen: this.seen, design, project });
+    const { design, project } = this.place(gid, kind); this.keep({ gid, kind, part, val, mac: this.me.id, n: ++this.n, clock, seen: (project && this.cuts().get(project)) || this.seen, design, project });
   }
   private keep(p: Part) { if (p.kind === "msg" && p.part === "made") this.spoken(p.gid, p.clock, p.mac); this.store.run("insert into part values(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) on conflict do update set val=?4, mac=?5, n=?6, clock=?7, seen=?8, design=?9, project=?10", p.gid, p.part, p.kind, p.val, p.mac, p.n, p.clock, JSON.stringify(p.seen), p.design, p.project); }
   /** When something was said, by a clock that is never behind what its Mac had heard. */
@@ -136,10 +150,13 @@ export class Shared implements Refs {
 
   /** Stamps what this commit changed. If that can't be done now, the change itself is saved all the same, and this is tried again with the next one. */
   private flush() {
-    if (this.stopped || !this.store.get("select 1 from dirty limit 1")) return; const { n, clock } = this; this.store.db.exec("savepoint stamps");
+    if (this.stopped) return; if (!this.store.get("select 1 from dirty limit 1")) return this.announce(); const { n, clock } = this; this.store.db.exec("savepoint stamps");
     try { this.stamps(); this.store.db.exec("release stamps"); } catch (e) { this.store.db.exec("rollback to stamps; release stamps"); this.n = n; this.clock = clock; console.error("What changed couldn't be noted for your other Mac.", e); return; }
-    if (this.n > n) queueMicrotask(() => this.onNew());
+    this.announce();
   }
+  /** Also what got its number while something from another Mac was taken in, in the same commit. */
+  private announce() { if (this.n > this.announced) queueMicrotask(() => this.onNew()); this.announced = this.n; }
+  private announced = 0;
   private stamps() {
     if (!this.read("begun")) this.write("begun", true); const all = this.store.all<{ kind: Kind | "seen"; id: string }>("select kind, id from dirty"), order = (k: string) => (k === "seen" ? KINDS.length : KINDS.indexOf(k as Kind)); this.store.run("delete from dirty"); const n = this.n;
     for (const d of all.sort((a, b) => order(a.kind) - order(b.kind) || (a.id.length - b.id.length) || (a.id < b.id ? -1 : 1))) this.one(d.kind, d.id); if (this.n > n) this.write("n", this.n);
@@ -164,11 +181,11 @@ export class Shared implements Refs {
   /** How far this Mac has everything of each. */
   get had(): Record<string, number> { return { ...this.seen, ...(this.me.id ? { [this.me.id]: this.n } : {}) }; }
   /** What one Mac changed after a number, as much as fits. Null when there is nothing. */
-  since(mac: string, from: number, most = 512 * 1024, cap = Infinity): Batch | null {
-    const top = Math.min(this.had[mac] ?? 0, cap); if (top <= from) return null; const parts: Part[] = []; let size = 0, to = top;
+  since(mac: string, from: number, most = 512 * 1024, cap = Infinity, more: (p: Part) => number = () => 0): Batch | null {
+    const top = Math.min(this.had[mac] ?? 0, cap); if (top <= from) return null; const parts: Part[] = [], cut = this.cuts(); let size = 0, to = top;
     // In pages, because a read that is broken off halfway stays open.
     for (let at = from, page: (Part & { seen: string })[]; to === top && (page = this.store.all("select * from part where mac=? and n>? and n<=? order by n limit 200", mac, at, top)).length; at = page.at(-1)!.n)
-      for (const p of page) { if (size > most) { to = parts.at(-1)!.n; break; } size += p.val.length + 120; parts.push({ ...p, seen: JSON.parse(p.seen) }); }
+      for (const p of page) { if (cut.size && ((p.project && p.part !== "only" && cut.has(p.project)) || (p.kind === "session" && p.part === "is" && this.hidden(p.gid) && (p.val = JSON.stringify({ task: null, folder: null })) === ""))) continue; if (size > most) { to = parts.at(-1)!.n; break; } size += p.val.length + 120 + more(p); parts.push({ ...p, seen: JSON.parse(p.seen) }); }
     return { mac, from, to, parts };
   }
 
@@ -181,7 +198,7 @@ export class Shared implements Refs {
   take(b: Batch): boolean {
     if (b.mac === this.me.id || b.from > (this.seen[b.mac] ?? 0)) return false; if (b.to <= (this.seen[b.mac] ?? 0)) return true;
     this.stamps(); const touched = new Map<string, string>(); for (const p of b.parts) if (this.accept(p)) touched.set(p.gid, p.kind);
-    this.seen = { ...this.seen, [b.mac]: b.to }; this.store.run("insert into had values(?1,?2) on conflict do update set n=?2", b.mac, b.to); this.settle(touched); return true;
+    this.before = this.seen; this.seen = { ...this.seen, [b.mac]: b.to }; this.store.run("insert into had values(?1,?2) on conflict do update set n=?2", b.mac, b.to); try { this.settle(touched); } finally { this.before = null; } return true;
   }
   /** Something that others waited for is here now, such as what is on a board. Runs inside a change. */
   retry() { this.stamps(); this.settle(new Map()); }
@@ -226,6 +243,7 @@ export class Shared implements Refs {
           const p = this.parts(gid), name = this.nameOf(kind, p); if (name && name !== gid && this.val(name, OF[kind]!.includes("n") && kind === "version" ? "made" : "is") !== null) continue; // Of the one that this one was put together with.
           const is = this.is(gid), id = store.get<{ id: string }>("select id from gid where gid=? and kind=?", is, kind)?.id ?? null; if (is !== gid) continue;
           if (p.gone === true) { if (id !== null) { this.note(events, this.designOf(kind, id), ""); this.drop(kind, id); more = true; } continue; }
+          if (kind === "project" && p.only && !p.made) continue; // It stays on another Mac, and nothing else is known of it.
           if (THINGS[kind].needs.some(n => p[n] === undefined)) { next.set(gid, kind); continue; }
           this.soften = false;
           try {

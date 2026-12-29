@@ -19,6 +19,7 @@ export class Missing extends Error { constructor(readonly gid: string) { super(`
 export type Refs = {
   store: Store; /** This Mac's ID and name. */ me: { id: string; name: string };
   /** Null when there is no such thing here. */ g(kind: Kind, id: unknown): string | null;
+  /** A project stops going to other Macs, or goes to them again. */ apart(project: number, on: boolean): void;
   /** Throws `Missing`. */ l(kind: Kind, gid: unknown): number;
   /** Null when it isn't here yet. It is looked for again later. */ soft(kind: Kind, gid: unknown): number | null;
   /** A revision's number on its board. */ rev(gid: unknown): number | null;
@@ -94,8 +95,8 @@ const boardDesign = (x: Refs, board: unknown) => nul(x.store.get<{ d: number }>(
 export const THINGS: Record<Kind, Thing> = {
   project: {
     table: "project", key: ["id"], needs: ["made", "name", "slug"], mark: r => `${r.at} ${r.slug}`, design: () => null,
-    read: (r, x) => { const repo = x.store.get<Row>("select origin, first from repo where project_id=?", r.id); return { made: { at: r.at }, name: r.name, slug: r.slug, repo: repo ? { origin: repo.origin, first: repo.first } : null, ...tidied(x, "project", r.id) }; },
-    put: (p, id, x, gid) => { const at = set(x, "project", id, { ...(id === null && { key: `mac:${gid}`, at: p.made.at }), slug: free(x, "project", "", [], id, p.slug, gid), name: p.name }); if (p.repo) x.store.run("insert into repo values(?1,?2,?3) on conflict do update set origin=coalesce(origin,?2), first=coalesce(first,?3)", Number(at), p.repo.origin, p.repo.first); return tidy(x, "project", at, p); },
+    read: (r, x) => { const repo = x.store.get<Row>("select origin, first from repo where project_id=?", r.id); return { made: { at: r.at }, name: r.name, slug: r.slug, repo: repo ? { origin: repo.origin, first: repo.first } : null, /** What is in it doesn't go to other Macs. */ only: x.store.get("select 1 from only_on where project_id=?", r.id) ? true : null, ...tidied(x, "project", r.id) }; },
+    put: (p, id, x, gid) => { const at = set(x, "project", id, { ...(id === null && { key: `mac:${gid}`, at: p.made.at }), slug: free(x, "project", "", [], id, p.slug, gid), name: p.name }); if (p.repo) x.store.run("insert into repo values(?1,?2,?3) on conflict do update set origin=coalesce(origin,?2), first=coalesce(first,?3)", Number(at), p.repo.origin, p.repo.first); if (!!p.only !== !!x.store.get("select 1 from only_on where project_id=?", Number(at))) x.apart(Number(at), !!p.only); return tidy(x, "project", at, p); },
   },
   session: {
     table: "session", key: ["id"], needs: ["made", "is"], mark: r => `${r.harness} ${r.ext_id}`, design: () => null,
@@ -200,5 +201,5 @@ export const THINGS: Record<Kind, Thing> = {
 /** Which rows make a thing different when they change. `on` gives its key from that row. */
 export const WATCHED: { table: string; kind: Kind | "seen"; on: (r: "new" | "old") => string; /** For tables that hold more than one kind. */ kindOf?: (r: "new" | "old") => string }[] = [
   ...KINDS.map(kind => ({ table: THINGS[kind].table, kind, on: (r: string) => THINGS[kind].key.map(k => `${r}.${k}`).join(" || '/' || ") })),
-  { table: "tidy", kind: "project", on: r => `${r}.id`, kindOf: r => `${r}.kind` }, { table: "repo", kind: "project", on: r => `${r}.project_id` }, { table: "seen", kind: "seen", on: r => `${r}.board_id` },
+  { table: "tidy", kind: "project", on: r => `${r}.id`, kindOf: r => `${r}.kind` }, { table: "repo", kind: "project", on: r => `${r}.project_id` }, { table: "only_on", kind: "project", on: r => `${r}.project_id` }, { table: "seen", kind: "seen", on: r => `${r}.board_id` },
 ];
