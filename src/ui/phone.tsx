@@ -26,16 +26,19 @@ const named = () => { const r = readRoute(hashHere()), last = r.board ?? r.ref?.
 /* ---- what it looks like ---- */
 const Page = ({ title, lead, children, end }: { title: string; lead: string; children?: ComponentChildren; end?: ComponentChildren }) => <main class="own ph">
   <div class="brand"><svg width="34" height="34" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7.3" fill="#131514" /><path d="M21.500 5.400a5.100 5.100 0 0 1 0 10.200h-3.900a1.200 1.200 0 0 1-1.200-1.200v-3.900a5.100 5.100 0 0 1 5.100-5.100z" fill="#ff6235" /><path d="M10.500 26.600a5.100 5.100 0 0 1 0-10.200h3.900a1.200 1.200 0 0 1 1.200 1.200v3.900a5.100 5.100 0 0 1-5.100 5.100z" fill="#f1f4f2" /></svg>Tackboard</div>
-  <h1>{title}</h1><p class="lead">{lead}</p>{children}{end && <div class="end">{end}</div>}</main>;
+  <h1>{title}</h1><p class="lead">{lead}</p>{children}{end && <div class="base">{end}</div>}</main>;
 const Big = ({ calm, off, does, children }: { calm?: boolean; off?: boolean; does: () => void; children: ComponentChildren }) => <button type="button" class={`big${calm ? " calm" : ""}`} disabled={off} onClick={does}>{children}</button>;
 const Mac = ({ name, says }: { name: string; says: string }) => <div class="sheet"><div class="line2"><Icon i="monitor" s={22} /><div><b>{name}</b><span>{says}</span></div></div></div>;
 const Steps = () => <div class="sheet steps">{["On the Mac, open Tackboard and its Settings", "Under Phones, choose Connect a phone", "Point this phone’s camera at the code"].map((s, i) => <div class="line2" key={s}><i>{i + 1}</i><div>{s}</div></div>)}</div>;
 
 const NotConnected = ({ over }: { over?: boolean }) => <Page title={over ? "This code has run out" : "This design is on a Mac"} lead={over ? "A code works once, for 5 minutes. Show a new one on the Mac, and point this phone at it." : "Connect this phone to it once, and every link opens here."}
   end={!over && <p class="fine"><b>Did someone send you this link?</b> Only phones connected to their Mac can open it. Ask them for a picture instead.</p>}><Steps /></Page>;
-/** An app that shows pages in a browser of its own can't always get to the passkey. Safari can. */
-const Elsewhere = () => <Page title={IOS ? "Open this in Safari" : "Open this in your browser"} lead={`This app can’t use the passkey you saved when you connected this phone.${IOS ? " Safari can." : " Copy the link, and open it where you connected it."}`}
-  end={IOS && <a class="big" href={`x-safari-${location.href}`}>Open in Safari</a>} />;
+/** An app that shows pages in a browser of its own can't always get to the passkey. Safari can. Not every app lets a page open it, so there is the link itself, too. */
+function Elsewhere() {
+  const [did, set] = useState<boolean | null>(null), copy = () => void Promise.resolve().then(() => navigator.clipboard.writeText(location.href)).then(() => set(true), () => set(false));
+  return <Page title={IOS ? "Open this in Safari" : "Open this in your browser"} lead={`This app can’t use the passkey you saved when you connected this phone.${IOS ? " Safari can." : " Your browser can."}`}
+    end={<>{IOS && <a class="big" href={`x-safari-${location.href}`}>Open in Safari</a>}<Big calm={IOS} does={copy}>{did ? "Copied" : "Copy the link"}</Big><p class="fine" role="status">{did === false ? "This app doesn’t let a page copy. Look for “Open in Safari” in its menu." : IOS ? "If nothing opens, copy the link and paste it in Safari." : "Then paste it where you connected this phone."}</p></>} />;
+}
 const OnTheMac = ({ on }: { on: () => void }) => { const r = readRoute(hashHere()), at = r.ref ? `${r.ref}${r.board ? `/${r.board}` : ""}` : ""; return <Page title="This link is for a phone" lead="Is the design on this Mac? Then it opens in Tackboard itself."
   end={<><a class="big" href={`tackboard://open/${at}`}>Open in Tackboard</a><Big calm does={on}>It’s on another Mac</Big></>} />; };
 const Updates = ({ mac }: { mac: string | null }) => <Page title={mac ? "Update Tackboard on your Mac" : "This page is out of date"} lead={mac ? `${mac} has an older version than this page needs. In its Settings, choose Check now.` : "A newer version is out. Nothing you wrote on your Mac is affected."} end={<Big does={() => location.reload()}>{mac ? "Try again" : "Refresh"}</Big>} />;

@@ -41,7 +41,7 @@ export function PhonesPage() {
   useTall([!!p, scan]); if (!p) return wrong ? <main class="own set"><p class="fine wrong" role="alert">{wrong}</p></main> : null;
   const shut = () => { stop(); if (!p.phones.length) { if (inApp) void ask({ close: true }); else history.back(); } };
   if (!began.current && !p.phones.length) return null;
-  if (scan) return <><Scan p={p} making={making} again={begin} shut={shut} />{wrong && <p class="own fine wrong under" role="alert">{wrong}</p>}</>;
+  if (scan) return <><Scan p={p} making={making} again={begin} shut={shut} />{wrong && <p class="own fine wrong lone" role="alert">{wrong}</p>}</>;
   return <main class="own set"><div class="wintitle">Phones</div><div class="sheet">
     {p.phones.map(x => <Line key={x.id} icon={<Icon i="phone" s={26} />} name={x.name} says={Date.now() - x.added < JUST ? `Connected ${ago(x.added)}. Not yours? Disconnect it.` : last(x)}><button type="button" class="btn" aria-label={`Disconnect ${x.name}`} onClick={() => void act("phone-out", { id: x.id })}>Disconnect</button></Line>)}
     {p.phones.length < p.most ? <Line icon={<Icon i={p.phones.length ? "plus" : "phone"} s={26} />} name={p.phones.length ? "Another phone" : "Open your designs on your phone"} says={p.phones.length ? "Or a tablet" : "From anywhere, while this Mac is awake"}><button type="button" class="btn" onClick={begin}>Connect</button></Line> : <Line icon={<Icon i="plus" s={26} />} name="Another phone" says={`${p.most} are connected, and that is the most. Disconnect one first.`} />}</div>

@@ -645,7 +645,7 @@ body:has(.give) .bar + .view { padding-bottom: 330px; }
 .scan .beneath { display: flex; gap: 24px; align-items: center; margin: 18px 2px 0; }
 .scan .beneath .fine { flex: 1; margin: 0; }
 .scan .beneath .btn { flex: none; }
-.own.under { margin: 0 30px; }
+.own.lone { margin: 0 30px; }
 
 /* ---- on a phone ---- */
 .own.ph { display: flex; flex-direction: column; min-height: 100dvh; max-width: 480px; margin: 0 auto; padding: 22px 20px 24px; }
@@ -656,8 +656,8 @@ body:has(.give) .bar + .view { padding-bottom: 330px; }
 .ph .line2 > .icon { width: 22px; padding: 0; margin-right: 2px; }
 .ph .steps .line2 > i { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 13px 13px 13px 4px; background: var(--solid); color: var(--on-solid); font: 700 14px/1 "Host Grotesk", system-ui, sans-serif; }
 .ph .steps .line2 > div { font-weight: 600; font-size: 16px; line-height: 22px; }
-.ph .end { display: grid; gap: 10px; margin-top: auto; padding-top: 28px; }
-.ph .end .fine { margin-top: 4px; }
+.ph .base { display: grid; gap: 10px; margin-top: auto; padding-top: 28px; }
+.ph .base .fine { margin-top: 4px; }
 .ph .fine b { color: var(--ink); }
 .own.ph .big, .slip.far .big { min-height: 52px; margin-top: 0; border-radius: 13px; font-size: 17px; }
 .own .big.calm { background: var(--fill); color: var(--ink); }
