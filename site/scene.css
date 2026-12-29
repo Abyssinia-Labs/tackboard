@@ -35,6 +35,7 @@
 .acts { display: flex; align-items: center; gap: 6px; margin: 22px 0 0 -12px; } .acts button { display: flex; align-items: center; gap: 9px; height: 40px; padding: 0 12px; border-radius: 10px; color: var(--soft); font-weight: 600; font-size: 16px; white-space: nowrap; } .acts button:hover { color: var(--ink); background: var(--hover); }
 .acts [data-act]::before { content: ""; width: 22px; height: 4px; border-radius: 2px; background: linear-gradient(var(--ink), var(--ink)) 0 / calc(var(--done, 0) * 100%) 100% no-repeat, var(--fill-more, rgba(128, 138, 132, .45)); } .acts [aria-current] { color: var(--ink); }
 #pause { width: 40px; padding: 0; justify-content: center; margin-left: auto; margin-right: -12px; } #pause[data-is="on"] .play, #pause[data-is="off"] .stop { display: none; }
+@media (min-width: 640px) and (max-width: 680px), (min-width: 1000px) and (max-width: 1090px) { .acts { gap: 0; margin-left: -8px; } .acts button { padding: 0 8px; gap: 7px; } .acts [data-act]::before { width: 16px; } }
 @media (min-width: 2200px) and (min-height: 1100px) { .acts { margin-top: 34px; gap: 14px; } .acts button { height: 52px; font-size: 21px; } .acts [data-act]::before { width: 34px; height: 5px; } #pause { width: 52px; } }
 @media (max-width: 639px) {
   .scene { --u: 1.55; width: 700px; height: 860px; } .s-dark { display: none; } .s-desk { top: 142px; } .s-desk .paper { zoom: .593; } .s-hand { left: 474px; top: 440px; } .s-hand .paper { height: 610px; zoom: .58; } .s-desk .label { display: none; }

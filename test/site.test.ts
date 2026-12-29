@@ -100,6 +100,13 @@ test("your pin and the agent's meet where you pointed, and nothing in the pictur
     expect(await b.js(`((a,b)=>a.right<=b.left||b.right<=a.left||a.bottom<=b.top||b.bottom<=a.top)(...["a","b"].map(s=>document.querySelector(".spot-"+s+" .talk").getBoundingClientRect()))`)).toBe(true);
   }, true)));
 }, 40_000);
+test("the picture and its buttons fit beside the left side at every width", async () => {
+  await Promise.all([[640, 900], [681, 900], [820, 1180], [999, 800], [1000, 700], [1024, 768], [1090, 768], [1091, 768], [1180, 820]].map(([w, h]) => visit(w!, h!, MAC, 0, async b => {
+    await there(b); expect([w, await b.js(`(r=>["#scene","#pause",".acts"].filter(q=>{const e=document.querySelector(q).getBoundingClientRect();return e.left<r.left-13||e.right>r.right+13}))(document.querySelector("#try .demo").getBoundingClientRect())`)]).toEqual([w, []]);
+    // Each name stays on one line.
+    expect(await b.js(`[...document.querySelectorAll("[data-act]")].every(e=>{const r=document.createRange();r.selectNodeContents(e);return r.getBoundingClientRect().height<30})`)).toBe(true);
+  }, true)));
+}, 30_000);
 test("with less motion the picture stands still at its end, and every part is there at once", () => visit(1440, 900, MAC, 0, async b => {
   await there(b); expect(await b.js(`[document.querySelector("#scene .claude").getAnimations()[0].playState,document.querySelector(".acts [aria-current]").innerText,document.querySelectorAll(".waits,.frame").length,getComputedStyle(document.querySelector(".n2")).opacity].join()`)).toBe("paused,They change it,0,1");
 }), 20_000);
