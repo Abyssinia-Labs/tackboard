@@ -36,10 +36,35 @@ test("it also comes again with the next line, and to a Mac that was started agai
   AGAIN.ms = 60_000; full(true); await leave([on("basket", LONG)]); await until(() => shut.length === 1); full(false); r.cut(); await until(() => said().length === 1, 4000); await until(() => waits() === 0);
   full(true); await leave([on("menu", `${LONG} Again.`)]); await until(() => shut.length === 2); mac.stop(); full(false); expect(waits()).toBe(1); start(); await until(() => said().length === 2, 4000); await until(() => waits() === 0);
 }, 15_000);
-test("one that can't be saved holds up no other, and a small one after it is taken at once", async () => {
-  AGAIN.ms = 60_000; const real = s.tx.bind(s); let bad = 1; s.tx = (f => (bad-- > 0 ? Promise.reject(new Error("Nothing was saved: disk I/O error")) : real(f))) as typeof s.tx;
-  await leave([on("basket", "First")]); await until(() => shut.length === 1); await leave([on("basket", "Second")]); await until(() => said().length === 1); expect(said()[0]![0]).toBe("Second"); await until(() => waits() === 1); r.cut(); await until(() => said().length === 2, 4000); await until(() => waits() === 0);
-}, 10_000);
+/** Fails while `bad` says so of what is being saved, as a full disk does for one and not for another. */
+const failing = (bad: () => boolean) => { const real = s.tx.bind(s); s.tx = (f => (bad() ? Promise.reject(new Error("Nothing was saved: disk I/O error")) : real(f))) as typeof s.tx; };
+const texts = () => s.all<{ text: string }>("select text from msg order by id").map(m => m.text.split(" ").slice(0, 2).join(" ")), numbers = (n: number) => Array.from({ length: n }, (_, i) => `Number ${i}`);
+/** The first is the longest to unlock, so it would be the last if they were opened at the same time. */
+const long = (t: string, i: number) => (i % 4 ? t : `${t} ${"and more ".repeat(1500)}`);
+
+test("a later one from the same phone waits for one that couldn't be saved, and another phone's doesn't", async () => {
+  AGAIN.ms = 150; let bad = 1; failing(() => bad-- > 0); await leave([on("basket", "First")]); await until(() => shut.length === 1);
+  await mac.invite(); let url: string | null = null; await until(() => (url = mac.view().code?.url ?? null)); const other = await Phone.with(r.at, url!, { name: "iPad" }); bad = 0; AGAIN.ms = 60_000;
+  try {
+    await until(() => said().length === 1); bad = 1; await leave([on("basket", "Second")]); await until(() => shut.length === 2); await leave([on("basket", "Third")]); await leave([on("basket", "Fourth")]);
+    await other.guest.leave({ at: Date.now(), ref: AT, say: [on("menu", "From the iPad")], send: [], to: me }); await until(() => texts().length === 2); expect(texts()).toEqual(["First", "From the"]); await until(() => waits() === 3); expect(shut).toHaveLength(2);
+    r.cut(); await until(() => texts().length === 5, 5000); expect(texts().slice(2)).toEqual(["Second", "Third", "Fourth"]); await until(() => waits() === 0);
+  } finally { other.end(); }
+}, 15_000);
+test("the ones that waited are tried again in the order they were written, and one that never can be saved doesn't stop them for good", async () => {
+  AGAIN.ms = 10; let bad = true; failing(() => bad); for (const t of ["One", "Two", "Three"]) await leave([on("basket", t)]); await until(() => shut.length > 1); bad = false; await until(() => texts().length === 3); expect(texts()).toEqual(["One", "Two", "Three"]); await until(() => waits() === 0);
+  // Only the first of these can't be saved, however often it is tried.
+  const one = s.comment.bind(s); s.comment = ((d: never, b: never, c: { text: string }) => { if (c.text === "Never") throw new TypeError("It can't be saved."); return one(d, b, c as never); }) as never; const n = shut.length;
+  await leave([on("basket", "Never")]); await leave([on("basket", "Later")]); await until(() => texts().length === 4, 4000); expect(texts().at(-1)).toBe("Later"); expect(shut.length - n).toBeGreaterThanOrEqual(5); await until(() => waits() === 1); s.comment = one; await until(() => texts().at(-1) === "Never", 6000); await until(() => waits() === 0);
+}, 20_000);
+test("what a phone leaves while the Mac is there is taken in the order it was written", async () => {
+  // Every other one takes longer to open than it takes the next to arrive.
+  const book = (mac as unknown as { book: { key(): Promise<unknown> } }).book, key = book.key.bind(book); let n = 0; book.key = async () => { if (n++ % 2 === 0) await Bun.sleep(15); return key(); };
+  const all = numbers(40); for (const [i, t] of all.entries()) await leave([on("basket", long(t, i))]); await until(() => texts().length === 40, 5000); expect(texts()).toEqual(all); await until(() => waits() === 0);
+}, 15_000);
+test("so is what waited for a Mac that wakes up to it", async () => {
+  mac.stop(); const all = numbers(40); for (const [i, t] of all.entries()) await leave([on("basket", long(t, i))]); await until(() => waits() === 40); start(); await until(() => texts().length === 40, 5000); expect(texts()).toEqual(all); expect(s.view(d).comments.map(c => c.n).sort((a, b) => a - b)).toEqual(all.map((_, i) => i + 1)); await until(() => waits() === 0);
+}, 15_000);
 test("the relay may forget what was here before, what is too old, and what doesn't open", async () => {
   const id = toText(random(16)), one = [on("basket", "Once")]; await leave(one, {}, id); await until(() => said().length === 1 && waits() === 0); await leave(one, {}, id); await leave(one); await leave([on("basket", "Too old")], { at: Date.now() - 40 * 864e5 }); await until(() => waits() === 0); expect(said()).toHaveLength(1);
   let bent = 0; r.tamper = b => { if (b[1] !== 2) return [b]; const x = b.slice(); x[x.length - 3]! ^= 1; bent++; return [x]; }; await leave([on("basket", "Altered")]); await until(() => bent > 0 && waits() === 0); expect(said()).toHaveLength(1); expect(shut).toEqual([]); expect(words()).toEqual([]);

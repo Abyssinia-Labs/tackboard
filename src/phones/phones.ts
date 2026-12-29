@@ -57,12 +57,15 @@ class Talk {
 
 /** How long after this Mac couldn't save something from a phone it tries again the first time. */
 export const AGAIN = { ms: 5000 };
+/** After so many tries, in about two and a half minutes, what the same phone wrote later no longer waits for it. */
+const PATIENCE = 5;
 
 export class Phones {
   readonly book: Book; readonly awake = new Awake(); state: State = "off";
   private ws: WebSocket | null = null; private lines = new Map<string, Line>(); private code: Shown | null = null; private stopped = false; private codeTimer: Timer | null = null;
   private heard = 0; private pinged = 0; private ticked = 0; private tries = 0; private retry: Timer | null = null; private tick: Timer | null = null; private sweeping: Timer | null = null; private sweeps = 0;
-  /** Mail that couldn't be saved yet. */ private held = new Map<string, { from: string; b: Bytes }>(); private again: Timer | null = null; private fails = 0;
+  /** Mail is taken one after the other, in the order it was left. */ private mails: Promise<unknown> = Promise.resolve();
+  /** Mail that couldn't be saved yet. */ private held = new Map<string, { from: string; b: Bytes; tries: number }>(); private again: Timer | null = null; private fails = 0;
   private queue: Bytes[] = []; private n = this.bucket("n"); private bytes = this.bucket("bytes"); private later: Timer | null = null;
   constructor(private host: Host, private go = GO) { this.book = new Book(host.store); }
 
@@ -152,7 +155,7 @@ export class Phones {
   private came(l: { line: string; device: string }) { if (isId(l?.line) && isId(l.device) && this.lines.size < 2 * LIMITS.lines) this.lines.set(l.line, { device: l.device, confirm: null, talk: null, hellos: new Bucket(1, 10, Date.now()), turn: Promise.resolve() }); }
   private data(b: Bytes) {
     if (b.length <= HEAD || b[0] !== FRAME) return; const who = toText(b.subarray(2, HEAD)), body = b.slice(HEAD);
-    if (b[1] === KIND.mail) return void this.mail(who, body); const l = b[1] === KIND.live ? this.lines.get(who) : null; if (!l) return;
+    if (b[1] === KIND.mail) return this.inTurn(who, body); const l = b[1] === KIND.live ? this.lines.get(who) : null; if (!l) return;
     l.turn = l.turn.then(() => this.live(who, l, body)).catch(() => { l.confirm = null; });
   }
   private async live(id: string, l: Line, b: Bytes) {
@@ -189,8 +192,8 @@ export class Phones {
    * and it is tried again. What was taken and that it was are one change, so trying twice is safe.
    */
   private async mail(from: string, b: Bytes) {
-    if (b.length <= ID) return; const id = toText(b.slice(0, ID));
-    try { await this.takes(from, id, b); } catch (e) { if (!this.stopped) { console.error(e); this.hold(id, from, b); } return; }
+    if (b.length <= ID) return; const id = toText(b.slice(0, ID)); if (this.waits(id, from)) return this.hold(id, from, b, 0);
+    try { await this.takes(from, id, b); } catch (e) { if (!this.stopped) { console.error(e); this.hold(id, from, b, 1); } return; }
     this.held.delete(id); if (!this.held.size) this.fails = 0; this.say({ t: "got", ids: [id] });
   }
   /** Returns when there is nothing left to do with it, and throws when there is. */
@@ -201,10 +204,15 @@ export class Phones {
     await this.host.store.tx(() => { if (this.book.get(from) && this.book.firstTime(id)) take(this.host.store, left, id => this.book.firstTime(id), u => this.book.lose(u, p.name)); });
     if (this.book.unplaced.length !== n) this.host.changed();
   }
+  /** One after the other, in the order the relay has them. What still stands in line when the line to the relay ends comes again with the next. */
+  private inTurn(from: string, b: Bytes) { const ws = this.ws; this.mails = this.mails.then(() => (ws === this.ws ? this.mail(from, b) : undefined)); }
+  /** Whether something the same phone left before this one is still to be saved. One that never can be doesn't hold up the others for good. */
+  private waits(id: string, from: string) { for (const [k, m] of this.held) { if (k === id) return false; if (m.from === from && m.tries < PATIENCE) return true; } return false; }
   /** Tried again in a while. The relay has it too, and brings it whenever the line is new. */
-  private hold(id: string, from: string, b: Bytes) {
-    if (!this.ws || (!this.held.has(id) && this.held.size >= LIMITS.mails)) return; this.held.set(id, { from, b });
-    this.again ??= setTimeout(async () => { this.again = null; this.fails++; for (const m of [...this.held.values()]) await this.mail(m.from, m.b); }, Math.min(300_000, AGAIN.ms * 2 ** this.fails));
+  private hold(id: string, from: string, b: Bytes, tried: number) {
+    const m = this.held.get(id); if (!this.ws || (!m && this.held.size >= LIMITS.mails)) return; if (m) m.tries += tried; else this.held.set(id, { from, b, tries: tried });
+    if (!m && tried) { this.fails = 0; if (this.again) clearTimeout(this.again); this.again = null; } // It doesn't wait as long as one that failed often.
+    this.again ??= setTimeout(() => { this.again = null; this.fails++; for (const m of this.held.values()) this.inTurn(m.from, m.b); }, Math.min(300_000, AGAIN.ms * 2 ** this.fails));
   }
 
   /* ---- groups that are over ---- */
