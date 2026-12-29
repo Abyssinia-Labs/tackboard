@@ -1,0 +1,38 @@
+/** The Phones window and the row in Settings, in a real browser, with the Mac app played by the test. */
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { join } from "node:path";
+import { browser, hasChrome } from "./browser";
+import { Phone, Studio } from "./phone";
+import { until } from "./relay";
+
+setDefaultTimeout(20_000);
+let x: Studio, b: Awaited<ReturnType<typeof browser>>; const shots = process.env.TACKBOARD_SHOTS, shot = (n: string) => shots ? b.shot(join(shots, `${n}.png`)) : null;
+/** What the page asks of the app around it. */
+const APP = `document.documentElement?.classList.add("app");window.asked=[];window.webkit={messageHandlers:{tackboard:{postMessage:async m=>{asked.push(m);if(m.prefs)return{stay:true,others:false,blocked:false,notify:true,muted:false,updates:true}}}}};new MutationObserver((_,o)=>{if(document.documentElement){document.documentElement.classList.add("app");o.disconnect()}}).observe(document,{childList:true})`;
+beforeAll(async () => { if (!hasChrome) return; [x, b] = await Promise.all([Studio.up(), browser()]); await b.cdp("Page.addScriptToEvaluateOnNewDocument", { source: APP }); }, 30_000);
+afterAll(async () => { await Promise.all([x?.end(), b?.end()]); });
+const says = (t: string) => b.until(`document.body.innerText.includes(${JSON.stringify(t)})`), press = async (name: string) => { await b.until(`!!(window.it=[...document.querySelectorAll("button")].find(e=>e.innerText.trim()===${JSON.stringify(name)}&&!e.disabled))`); await b.js("it.click()"); }, open = async (p: string, h: number) => { await b.size(640, h); await b.go(`${x.s.at}/-/${p}`); };
+/** One phone is connected, whatever happened before. */
+const one = async () => { if (!(await phones()).phones.length) await x.connect(); };
+const asked = (what: string) => b.js(`asked.filter(m=>${JSON.stringify(what)} in m).map(m=>m[${JSON.stringify(what)}])`) as Promise<any[]>, phones = () => x.get("phones"), codeOn = `document.querySelector(".code path")?.getAttribute("d")`;
+
+test.skipIf(!hasChrome)("Settings offers to connect a phone, and asks the app for the window", async () => {
+  await open("settings", 876); await says("Open your designs on your phone"); await says("Stay ready"); await shot("settings"); expect((await asked("tall")).pop()).toBeWithin(760, 880); await press("Connect a phone"); expect(await asked("show")).toEqual(["phones"]); expect((await phones()).state).toBe("off");
+});
+test.skipIf(!hasChrome)("with no phone yet it shows a code at once, and a phone that uses it takes its place", async () => {
+  await open("phones", 480); await b.until(codeOn); await says("Point your phone’s camera here"); await shot("scan"); expect((await asked("tall")).pop()).toBeWithin(470, 490); const url = (await phones()).code.url; x.phones.push(await Phone.with(x.r.at, url));
+  await says("Connected just now. Not yours? Disconnect it."); expect(await b.js(codeOn)).toBeUndefined(); await b.size(640, 344); await shot("connected-mac"); await b.until(`(t=>t>330&&t<360)(asked.filter(m=>"tall" in m).pop().tall)`); expect(b.errs).toEqual([]);
+});
+test.skipIf(!hasChrome)("the switch keeps this Mac awake, and Settings says who is connected", async () => {
+  await one(); await open("phones", 480); await says("Another phone"); await b.js(`document.querySelector(".tog").click()`); await until(async () => (await phones()).awake); await b.until(`document.querySelector(".tog").ariaChecked==="true"`); await b.js(`document.querySelector(".tog").click()`); await until(async () => !(await phones()).awake); await open("settings", 876); await says("Can open your designs. Here now"); await says("Phones…"); await shot("settings-later");
+});
+test.skipIf(!hasChrome)("another code is only made when asked for, and Cancel or closing the window ends it", async () => {
+  await one(); await open("phones", 480); await says("Another phone"); expect((await phones()).code).toBeNull(); await press("Connect"); await b.until(codeOn); const first = (await phones()).code.url; await press("Cancel"); await says("Another phone"); expect((await phones()).code).toBeNull();
+  await press("Connect"); await b.until(codeOn); expect((await phones()).code.url).not.toBe(first); await b.js(`dispatchEvent(new Event("shut"))`); await until(async () => !(await phones()).code);
+});
+test.skipIf(!hasChrome)("Disconnect locks the phone out at once, and the next code waits for the window to be shown again", async () => {
+  await one(); await open("phones", 480); const p = x.phones.at(-1)!; await says("Disconnect"); await press("Disconnect"); await until(() => p.guest.line === "out"); await says("Open your designs on your phone"); expect((await phones()).code).toBeNull(); await b.js(`dispatchEvent(new Event("shown"))`); await b.until(codeOn); await press("Cancel"); await b.until(`asked.some(m=>m.close)`); expect((await phones()).code).toBeNull();
+});
+test.skipIf(!hasChrome)("when the relay can't be reached it says so, and shows the code once it can", async () => {
+  await x.r.stop(); await open("phones", 480); await b.until(`document.body.innerText.includes("Our server isn’t answering")`); expect(await b.js(codeOn)).toBeUndefined(); x.r.up(); await b.until(codeOn, 12_000); await says("Point your phone’s camera here");
+}, 30_000);

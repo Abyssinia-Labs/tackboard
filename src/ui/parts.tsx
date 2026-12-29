@@ -9,7 +9,7 @@ import { way } from "./wire";
 
 const PATHS: Record<string, JSX.Element> = {
   again: <><path d="M4 5v5h5" /><path d="M4.600 10A8 8 0 1 1 4 14" /></>, back: <path d="M14.500 5l-7 7 7 7" />, down: <path d="M6 9l6 6 6-6" />, next: <path d="M4.500 12h15M13 5.500l6.500 6.500-6.500 6.500" />, close: <path d="M6.500 6.500l11 11M17.500 6.500l-11 11" />, check: <path d="M5 12.500l4.500 4.500L19 7.500" />,
-  monitor: <><rect x="3.500" y="4.500" width="17" height="11.500" rx="2.500" /><path d="M12 16v3.500M8.500 19.500h7" /></>, phone: <><rect x="7" y="3" width="10" height="18" rx="2.500" /><path d="M11 17.500h2" /></>,
+  monitor: <><rect x="3.500" y="4.500" width="17" height="11.500" rx="2.500" /><path d="M12 16v3.500M8.500 19.500h7" /></>, phone: <><rect x="7" y="2.500" width="10" height="19" rx="2.500" /><path d="M11 18.500h2" /></>,
   copy: <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h8" /></>, find: <><circle cx="11" cy="11" r="6.500" /><path d="M16 16l4.500 4.500" /></>,
   side: <><rect x="3.500" y="4.500" width="17" height="15" rx="3" /><path d="M9.500 4.500v15" /></>, project: <path d="M3.500 17.500v-11a2 2 0 0 1 2-2h3.700l2.300 2.500h7a2 2 0 0 1 2 2v8.500a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />,
   design: <path d="M7 3.500v17M17 3.500v17M3.500 7h17M3.500 17h17" />, all: <><rect x="4" y="4" width="6.500" height="6.500" rx="1.500" /><rect x="13.500" y="4" width="6.500" height="6.500" rx="1.500" /><rect x="4" y="13.500" width="6.500" height="6.500" rx="1.500" /><rect x="13.500" y="13.500" width="6.500" height="6.500" rx="1.500" /></>,

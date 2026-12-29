@@ -630,6 +630,23 @@ body:has(.give) .bar + .view { padding-bottom: 330px; }
 .own .tog[aria-checked="true"] { background: var(--solid); opacity: 1; }
 .own .tog[aria-checked="true"]::after { transform: translateX(16px); background: var(--on-solid); }
 
+.own.set .sheet + .sheet { margin-top: 14px; }
+.own.set > .fine { margin: 16px 2px 0; }
+.own.scan { padding-top: 64px; }
+.scan > .sheet { display: flex; gap: 30px; align-items: center; padding: 26px; }
+/* A camera reads dark on light, so this stays as it is in the dark. */
+.scan .code { flex: none; box-sizing: border-box; width: 276px; height: 276px; padding: 14px; border-radius: 12px; background: #fff; box-shadow: 0 0 0 1px var(--line); }
+.scan .code svg { display: block; width: 100%; height: 100%; fill: #131514; }
+.scan .code + div { flex: 1; align-self: stretch; display: flex; flex-direction: column; align-items: flex-start; padding: 6px 0; }
+.scan .sheet p { margin-top: 10px; font-size: 16px; line-height: 23px; color: var(--card-soft); }
+.scan .sheet .what { margin: 0; font-size: 24px; line-height: 29px; font-weight: 750; letter-spacing: -.5px; text-wrap: balance; color: inherit; }
+.scan .sheet .fine { margin-top: auto; font-size: 14px; line-height: 20px; }
+.scan .sheet .btn { margin-top: 18px; }
+.scan .beneath { display: flex; gap: 24px; align-items: center; margin: 18px 2px 0; }
+.scan .beneath .fine { flex: 1; margin: 0; }
+.scan .beneath .btn { flex: none; }
+.own.under { margin: 0 30px; }
+
 /* ---- on a phone ---- */
 .own.ph { display: flex; flex-direction: column; min-height: 100dvh; max-width: 480px; margin: 0 auto; padding: 22px 20px 24px; }
 .ph .brand { display: flex; align-items: center; gap: 11px; font-weight: 700; font-size: 17px; letter-spacing: -.2px; }

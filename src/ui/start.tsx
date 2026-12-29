@@ -2,9 +2,10 @@
 import type { ComponentChildren } from "preact";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Known } from "../agents";
-import { type Prefs, ask, copy } from "./app";
+import { type Prefs, ask, copy, inApp } from "./app";
 import { api, count } from "./lib";
 import { Icon, Key, Maker } from "./parts";
+import { PhonesRow } from "./phones";
 
 type Setup = { agents: Known[]; browser: boolean; address: string; designs: number; bytes: number; version: string };
 const GET: Record<Known["id"], string> = { claude: "https://claude.com/claude-code", codex: "https://developers.openai.com/codex" }, FROM: Record<Known["id"], string> = { claude: "From Anthropic", codex: "From OpenAI" };
@@ -13,15 +14,15 @@ export const sizeOf = (bytes: number) => (bytes < 1e6 ? "less than 1 MB" : bytes
 /** It looks again when you come back, since an agent is installed or connected somewhere else. */
 function useSetup() {
   const [s, set] = useState<Setup | null>(null), [busy, setBusy] = useState<string | null>(null), [wrong, setWrong] = useState<string | null>(null);
-  const look = useCallback(async () => { try { set(await api<Setup>("setup")); } catch (e) { setWrong(says(e)); } }, []);
+  const look = useCallback(async () => { try { set(await api<Setup>("setup")); } catch (e) { setWrong(saysWrong(e)); } }, []);
   useEffect(() => { void look(); addEventListener("focus", look); return () => removeEventListener("focus", look); }, []);
   /** Whatever happened, what is shown next is how it is. */
-  const change = async (what: string, does: () => Promise<unknown>) => { setBusy(what); setWrong(null); try { await does(); } catch (e) { setWrong(says(e)); } await look(); setBusy(null); };
+  const change = async (what: string, does: () => Promise<unknown>) => { setBusy(what); setWrong(null); try { await does(); } catch (e) { setWrong(saysWrong(e)); } await look(); setBusy(null); };
   return { s, look, busy, wrong, connect: (ids: Known["id"][]) => change(ids.join(), async () => { await api("connect", { agents: ids }); await ask({ connected: true }); }), leave: (id: Known["id"]) => change(id, () => api("disconnect", { agent: id })) };
 }
-const says = (e: unknown) => (e instanceof TypeError ? "Tackboard isn’t answering. Try again in a moment." : (e as Error).message);
+export const saysWrong = (e: unknown) => (e instanceof TypeError ? "Tackboard isn’t answering. Try again in a moment." : (e as Error).message);
 
-const Line = ({ icon, name, says, children }: { icon?: ComponentChildren; name: string; says: ComponentChildren; children?: ComponentChildren }) => <div class="line2">{icon}<div><b>{name}</b><span>{says}</span></div>{children}</div>;
+export const Line = ({ icon, name, says, children }: { icon?: ComponentChildren; name: string; says: ComponentChildren; children?: ComponentChildren }) => <div class="line2">{icon}<div><b>{name}</b><span>{says}</span></div>{children}</div>;
 function Copy({ text, label, main }: { text: string; label: string; main?: boolean }) {
   const [did, set] = useState(0); useEffect(() => { if (!did) return; const t = setTimeout(() => set(0), 2500); return () => clearTimeout(t); }, [did]);
   return <button type="button" class={`btn${main ? " main" : ""}`} aria-live="polite" onClick={() => void copy(text).then(() => set(n => n + 1))}><Icon i={did ? "check" : "copy"} s={15} />{did ? "Copied" : label}</button>;
@@ -54,16 +55,19 @@ export function Start() {
     <p class="fine">This adds Tackboard to {pick.length > 1 ? "their" : "its"} settings and leaves the rest as it is. You can disconnect {pick.length > 1 ? "them" : "it"} later.</p></main>;
 }
 
-const Tog = ({ on, name, set }: { on: boolean; name: string; set: (on: boolean) => void }) => <button type="button" class="tog" role="switch" aria-checked={on} aria-label={name} onClick={() => set(!on)} />;
+/** A window that can't be resized is as tall as what is in it. */
+export const useTall = (when: unknown[]) => useLayoutEffect(() => { const e = document.querySelector<HTMLElement>(".own.set"); if (!inApp || !e) return; const o = new ResizeObserver(() => void ask({ tall: Math.ceil(e.getBoundingClientRect().bottom + scrollY) })); o.observe(e); return () => o.disconnect(); }, when);
+export const Tog = ({ on, name, set }: { on: boolean; name: string; set: (on: boolean) => void }) => <button type="button" class="tog" role="switch" aria-checked={on} aria-label={name} onClick={() => set(!on)} />;
 export function Settings() {
   const { s, busy, wrong, connect, leave } = useSetup(), [p, set] = useState<Prefs | null>(null);
   const prefs = async (x: Partial<Prefs> = {}) => set(await ask<Prefs>({ prefs: x }));
   useEffect(() => { void prefs(); const f = () => void prefs(); addEventListener("focus", f); return () => removeEventListener("focus", f); }, []);
-  if (!s || !p) return null;
+  useTall([!!s && !!p]); if (!s || !p) return null;
   return <main class="own set"><div class="wintitle">Settings</div>
     <h2>Agents</h2><div class="sheet">{s.agents.map(a => <Line key={a.id} icon={<Maker of={a.id} />} name={a.name} says={a.connected ? "Connected" : a.found ? "Found, but not connected" : "Not on this Mac"}>
       {a.connected ? <button type="button" class="btn" disabled={!!busy} onClick={() => void leave(a.id)}>Disconnect</button> : a.found ? <button type="button" class="btn main" disabled={!!busy} onClick={() => void connect([a.id])}>Connect</button> : <Get from={GET[a.id]} what={a.name} />}</Line>)}<Another address={s.address} /></div>
     {wrong && <p class="fine wrong" role="alert">{wrong}</p>}
+    <PhonesRow />
     <h2>While Tackboard is closed</h2><div class="sheet">
       {p.others ? <Line name="Stay ready for my agents" says="Something else on this Mac already runs Tackboard, and decides when." />
         : <Line name="Stay ready for my agents" says={p.blocked ? "macOS blocks this. Allow Tackboard under Login Items." : "They can keep drawing after you quit. It also starts when you log in."}>{p.blocked ? <button type="button" class="btn" onClick={() => void ask({ show: "login" })}>Open Login Items</button> : <Tog name="Stay ready for my agents" on={p.stay} set={stay => void prefs({ stay })} />}</Line>}
