@@ -99,8 +99,8 @@ function Root() {
     } catch (e) { wrongly(e); }
   }, []);
   const back = (u: number | (() => void) | undefined) => { if (typeof u === "function") u(); else void undo(u); };
-  // While a notice offers Undo, ⌘Z means that one, wherever you are by now.
-  useEffect(() => {
+  // While a notice offers Undo, ⌘Z means that one, wherever you are by now, from the moment it shows.
+  useLayoutEffect(() => {
     const f = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "z" || typing(e) || document.querySelector(WRITING)) return;
       const id = lost ? undefined : note?.undo; if (id === undefined && (!now.current.ref || now.current.version)) return;
