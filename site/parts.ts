@@ -42,21 +42,24 @@ const FILMS: Record<string, (f: Film) => number> = {
 const parts = [...document.querySelectorAll<HTMLElement>(".part, #try")];
 /** Everything about one part: what it needs before you see it, and what it does when you do. */
 function part(e: HTMLElement) {
-  const box = e.querySelector<HTMLElement>(".film"), words = e.querySelectorAll(".say > *"), body = e.querySelector<HTMLElement>(".crop, .facts, .demo")!, extras: HTMLElement[] = [], running: Animation[] = []; let ready: Promise<unknown> = Promise.resolve(), frames: HTMLImageElement[] = [], state = 0;
+  const boxes = [...e.querySelectorAll<HTMLElement>(".film")], words = e.querySelectorAll(".say > *:not(.asked)"), asked = e.querySelector(".asked"), body = e.querySelector<HTMLElement>(".crop, .facts, .demo")!, extras: HTMLElement[] = [], running: Animation[] = []; let ready: Promise<unknown> = Promise.resolve(), films: { box: HTMLElement; frames: HTMLImageElement[] }[] = [], state = 0;
   const at: Moves["at"] = (x, from, long, keys, ease = "linear") => { running.push(x.animate(keys, { delay: from * 1e3, duration: Math.max(1, long * 1e3), easing: ease, fill: "forwards" })); };
-  const done = () => { state = 3; for (const a of running) a.cancel(); for (const x of [...frames, ...extras]) x.remove(); e.classList.remove("waits"); };
+  const done = () => { state = 3; for (const a of running) a.cancel(); for (const x of [...films.flatMap(f => f.frames), ...extras]) x.remove(); e.classList.remove("waits", "waits-more"); };
+  const rise = (x: Element, from: number, long: number, delay: number) => x.animate([{ opacity: 0, transform: `translateY(${from}px)` }, { opacity: 1, transform: "none" }], { duration: long, delay, easing: OUT, fill: "backwards" }), cover = () => { for (const f of films) if (!f.frames[0]?.isConnected) f.box.append(...f.frames); };
   return {
-    /** Fetches the pictures, and puts the first of them over the last one. The one shown first lies on top. */
+    /** Fetches the pictures, and puts the first of them over the last one. The one shown first lies on top. A phone shows several places of the same window, and each of them moves. */
     near() {
-      if (state) return; state = 1; if (!box) return; const name = box.dataset.film!, list = box.dataset[dark.matches ? "dark" : "light"]!.split(" "); frames = list.map((src, i) => { const p = new Image(); p.className = "win frame"; p.alt = ""; p.style.zIndex = String(9 - i); if (name === "pick") p.style.opacity = "0"; p.src = src; return p; });
-      const base = box.querySelector("img")!; base.loading = "eager"; ready = Promise.all([base, ...frames].map(p => p.decode())).then(() => { if (state === 1) box.append(...frames); });
+      if (state) return; state = 1; if (!boxes.length) return;
+      films = boxes.filter(b => b.offsetWidth).map(box => ({ box, frames: box.dataset[dark.matches ? "dark" : "light"]!.split(" ").map((src, i) => { const p = new Image(); p.className = "win frame"; p.alt = ""; p.style.zIndex = String(9 - i); if (box.dataset.film === "pick") p.style.opacity = "0"; p.src = src; return p; }) }));
+      ready = Promise.all(films.flatMap(({ box, frames }) => { const base = box.querySelector("img")!; base.loading = "eager"; return [base, ...frames].map(p => p.decode()); })).then(() => { if (state === 1) cover(); });
     },
     async play() {
-      if (state > 1) return; this.near(); state = 2; const missing = await Promise.race([ready.then(() => false, () => true), new Promise<boolean>(r => setTimeout(r, 2500, true))]); if (state !== 2) return; if (box && !frames[0]?.isConnected && !missing) box.append(...frames);
-      e.classList.remove("waits"); words.forEach((w, i) => w.animate([{ opacity: 0, transform: "translateY(18px)" }, { opacity: 1, transform: "none" }], { duration: 600, delay: i * 90, easing: OUT, fill: "backwards" }));
-      if (!box) { const rows = [...body.children]; if (body.matches(".facts")) rows.forEach((r, i) => r.animate([{ opacity: 0, transform: "translateY(20px)" }, { opacity: 1, transform: "none" }], { duration: 550, delay: 200 + i * 95, easing: OUT, fill: "backwards" })); body.animate([{ opacity: 0, transform: "translateY(26px)" }, { opacity: 1, transform: "none" }], { duration: 700, delay: 80, easing: OUT, fill: "backwards" }); if (e.id === "try") invite(e); state = 3; return; }
-      body.animate([{ opacity: 0, transform: "translateY(34px)" }, { opacity: 1, transform: "none" }], { duration: 750, delay: 140, easing: OUT, fill: "backwards" }); if (missing) return done();
-      const long = FILMS[box.dataset.film!]!({ box, frames, at, extra: cls => { const x = make(cls, box); extras.push(x); return x; } }); setTimeout(done, long * 1e3 + 60);
+      if (state > 1) return; this.near(); state = 2;
+      // The words don't wait for the pictures, which can take a while on a phone.
+      words.forEach((w, i) => rise(w, 18, 600, i * 90)); if (boxes.length) e.classList.add("waits-more"); e.classList.remove("waits"); const missing = await Promise.race([ready.then(() => false, () => true), new Promise<boolean>(r => setTimeout(r, 2500, true))]); if (state !== 2) return; if (!missing) cover(); e.classList.remove("waits-more");
+      if (!boxes.length) { if (body.matches(".facts")) [...body.children].forEach((r, i) => rise(r, 20, 550, 200 + i * 95)); rise(body, 26, 700, 80); if (e.id === "try") invite(e); state = 3; return; }
+      if (asked) rise(asked, 18, 600, 0); rise(body, 34, 750, 140); if (missing) return done();
+      const long = Math.max(...films.map(({ box, frames }) => FILMS[box.dataset.film!]!({ box, frames, at, extra: cls => { const x = make(cls, box); extras.push(x); return x; } }))); setTimeout(done, long * 1e3 + 60);
     },
     done,
   };

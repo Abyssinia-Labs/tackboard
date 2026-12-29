@@ -38,14 +38,16 @@
 @media (min-width: 640px) and (max-width: 680px), (min-width: 1000px) and (max-width: 1090px) { .acts { gap: 0; margin-left: -8px; } .acts button { padding: 0 8px; gap: 7px; } .acts [data-act]::before { width: 16px; } }
 @media (min-width: 2200px) and (min-height: 1100px) { .acts { margin-top: 34px; gap: 14px; } .acts button { height: 52px; font-size: 21px; } .acts [data-act]::before { width: 34px; height: 5px; } #pause { width: 52px; } }
 @media (max-width: 639px) {
-  .scene { --u: 1.55; width: 700px; height: 860px; } .s-dark { display: none; } .s-desk { top: 142px; } .s-desk .paper { zoom: .593; } .s-hand { left: 474px; top: 440px; } .s-hand .paper { height: 610px; zoom: .58; } .s-desk .label { display: none; }
+  .scene { --u: 1.55; width: 700px; height: 864px; } .s-dark { display: none; } .s-desk { top: 206px; } .s-desk .paper { zoom: .593; } /* What is said stands above the boards, so it is what you see first. */
+  .line, .ln { bottom: auto; top: 0; } .s-hand { left: 474px; top: 504px; } .s-hand .paper { height: 610px; zoom: .58; } .s-desk .label { display: none; }
   /* The comments stand above their pins: beside them there is no room. */
   .spot-a .talk { left: -168px; bottom: calc(var(--size) + 14px); transform-origin: 70% 100%; } .asks { padding: 0 20px; gap: 12px; font-size: 22.500px; letter-spacing: -.7px; }
-  .codex span { left: auto; right: 0; } .acts { margin: 14px 0 0; gap: 4px; justify-content: space-between; } .acts button { padding: 0; height: 44px; font-size: 14px; gap: 6px; } .acts [data-act]::before { display: none; } #pause { width: 32px; margin: 0; } #try { padding-top: 54px; }
+  .codex span { left: auto; right: 0; } /* Each has its line above it, so the four read as steps and not as one sentence. */
+  .acts { margin: 16px 0 0; gap: 8px; align-items: flex-start; } .acts [data-act] { flex: 1 1 auto; flex-direction: column; align-items: stretch; gap: 8px; height: auto; min-height: 48px; padding: 8px 0 0; border-radius: 0; font-size: 13.5px; line-height: 17px; letter-spacing: -.1px; white-space: normal; text-align: left; } .acts [data-act]:hover { background: none; } .acts [data-act]::before { width: 100%; height: 3px; flex: none; } #pause { flex: none; width: 44px; height: 44px; margin: 0 -14px 0 -6px; } #try { padding-top: 54px; }
 }
 
 /* ---- how the parts come in ---- */
-.waits .say > *, .waits .crop, .waits .facts, .waits .demo { opacity: 0; }
+.waits .say > *, .waits .crop, .waits .facts, .waits .demo, .waits-more .asked, .waits-more .crop { opacity: 0; }
 .film .frame { position: absolute; inset: 0; margin: 0; } .film .ground { position: absolute; z-index: 10; background: var(--ground); }
 .film .hand { position: absolute; z-index: 12; left: 0; top: 0; } .film .hand svg { display: block; width: max(22px, 2.8cqw); height: auto; margin: -2px 0 0 -2px; overflow: visible; fill: #131514; stroke: #fff; filter: drop-shadow(0 3px 4px rgba(19, 21, 20, .4)); transform-origin: 10% 10%; }
 .film .ripple { position: absolute; z-index: 11; width: 6cqw; height: 6cqw; margin: -3cqw 0 0 -3cqw; border-radius: 50%; border: 3px solid #131514; }

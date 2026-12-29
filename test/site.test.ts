@@ -117,3 +117,41 @@ test("each part comes in once and leaves only what the page has without it", asy
     await b.until(`[...document.querySelectorAll("#${id} .say>*,#${id} .film,#${id} .facts")].every(e=>getComputedStyle(e).opacity==="1")`);
   }, true)));
 }, 40_000);
+const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+/** On a phone the app's window is cut into the places that matter. These have to be in one of them: x, y, width and height in the window. */
+const MATTERS: Record<string, number[][]> = { ask: [[328, 40, 416, 270], [776, 40, 126, 298], [328, 370, 416, 271]], comment: [[774, 172, 22, 22], [753, 436, 22, 22], [986, 278, 24, 24], [38, 246, 210, 80], [12, 662, 264, 46]], build: [[936, 141, 54, 30], [494, 454, 42, 25], [572, 455, 30, 22], [22, 260, 232, 142], [22, 418, 164, 34]], several: [[464, 449, 76, 35], [20, 200, 248, 155], [22, 362, 245, 150], [22, 520, 244, 34]] };
+test("on a phone every line stays inside, what you read about is in the picture, and a finger can hit it", async () => {
+  await Promise.all([[320, 568], [360, 740], [375, 667], [390, 664], [430, 932]].map(([w, h]) => visit(w!, h!, IPHONE, 5, async b => {
+    expect([w, await b.js(`[...document.querySelectorAll(".col *,.hint *,.say *,.facts *,.end *,.foot *,.acts [data-act]")].filter(e=>e.offsetWidth&&e.getBoundingClientRect().right>innerWidth-17).map(e=>e.className+" "+e.textContent.slice(0,30))`)]).toEqual([w, []]);
+    expect([w, await b.js(`[...document.querySelectorAll(".col a,.col button,.acts button,.end button,.foot a")].filter(e=>e.offsetWidth&&e.getBoundingClientRect().height<44).map(e=>e.textContent)`)]).toEqual([w, []]);
+    expect(await b.js(`document.querySelector("#try .hint").getBoundingClientRect().bottom<document.querySelector("#try .demo").getBoundingClientRect().top`)).toBe(true);
+    expect([w, await b.js(`(m=>Object.entries(m).flatMap(([id,l])=>l.filter(([x,y,W,H])=>![...document.querySelectorAll("#"+id+" .clip")].some(c=>{const s=getComputedStyle(c),v=k=>+s.getPropertyValue("--"+k),f=c.querySelector(".film").getBoundingClientRect(),r=c.getBoundingClientRect(),z=f.width/1040;return x>=v("x")&&y>=v("y")&&x+W<=v("x")+v("w")&&y+H<=v("y")+v("h")&&f.left+x*z>=r.left-1&&f.left+(x+W)*z<=r.right+1&&f.top+y*z>=r.top-1&&f.top+(y+H)*z<=r.bottom+1})).map(r=>id+" "+r)))(${JSON.stringify(MATTERS)})`)]).toEqual([w, []]);
+  })));
+}, 30_000);
+test("on a phone every place in the window moves, and nothing is left over", async () => {
+  await Promise.all(Object.entries(MATTERS).map(([id]) => visit(390, 780, IPHONE, 5, async b => {
+    const n = Number(await b.js(`document.querySelectorAll("#${id} .clip").length`)); await b.js(`document.documentElement.style.scrollBehavior="auto",document.getElementById("${id}").scrollIntoView(),1`);
+    await b.until(`[...document.querySelectorAll("#${id} .clip")].filter(c=>c.querySelector(".frame")).length===${n}`); await b.until(`!document.querySelector("#${id}.waits,#${id}.waits-more,#${id} .frame,#${id} .hand,#${id} .ripple,#${id} .sweep,#${id} .ground")`, 12_000);
+  }, true)));
+}, 40_000);
+test("the words of a part are there before its pictures", () => visit(390, 780, IPHONE, 5, async b => {
+  await b.js(`Image.prototype.decode=()=>new Promise(()=>{}),document.documentElement.style.scrollBehavior="auto",document.getElementById("comment").scrollIntoView(),1`);
+  await b.until(`getComputedStyle(document.querySelector("#comment h2")).opacity==="1"&&document.querySelector("#comment.waits-more")`, 1500); await b.until(`getComputedStyle(document.querySelector("#comment .crop")).opacity==="1"`);
+}, true), 20_000);
+test("the button is there once more at the end, but not where the one at the top stays", async () => {
+  await Promise.all([
+    visit(1440, 900, MAC, 0, async b => { expect(await b.js(`document.querySelector(".end").offsetParent===null`)).toBe(true); }),
+    visit(820, 1180, MAC, 0, async (b, at, says) => { await b.js(`document.documentElement.style.scrollBehavior="auto",document.querySelector(".end").scrollIntoView({block:"center"}),1`); await at('.end [data-do="get"]'); expect(await b.js("led.join()")).toBe(LINKS.download); expect(await says(".got h1")).toBe("Tackboard is downloading"); await b.until("scrollY===0"); }),
+    visit(390, 844, IPHONE, 5, async (b, at) => { await b.js(`navigator.share=async x=>{window.shared=x.url},document.documentElement.style.scrollBehavior="auto",document.querySelector(".end").scrollIntoView({block:"center"}),1`); await at('.end [data-do="send"]'); expect(await b.js("window.shared")).toBe(`http://127.0.0.1:${web.port}/`); }),
+  ]);
+}, 20_000);
+test("a browser that was here once only comes back over https", () => { expect(String(out.get("_headers")!.body)).toContain("Strict-Transport-Security: max-age=31536000"); });
+test("on a phone the answers open where you can see them, and don't cover what you tapped", async () => {
+  await Promise.all([[320, 568], [390, 664], [430, 932]].map(([w, h]) => visit(w!, h!, IPHONE, 5, async (b, at) => {
+    for (const what of ["#title", "#add0", "#add1", "#add2", "#p2 svg"]) for (const edge of ["end", "start", "center"]) {
+      const top = () => b.js(`document.querySelector("#try .demo").getBoundingClientRect().top+scrollY`), was = await (async () => { await b.js(`document.querySelector(${JSON.stringify(what)}).scrollIntoView({block:"${edge}"}),1`); return top(); })(); await at(what);
+      const seen = () => b.js(`((p,e)=>[p.top>=0,p.bottom<=innerHeight-89,p.bottom<=e.top||p.top>=e.bottom].join())(document.querySelector("#pop").getBoundingClientRect(),document.querySelector(${JSON.stringify(what === "#p2 svg" ? "#p2" : what)}).getBoundingClientRect())`);
+      expect([w, what, edge, await seen(), await top()]).toEqual([w, what, edge, "true,true,true", was]); await at(".opts button:nth-child(1)"); await b.until(`document.querySelector("#pop .row")`); expect([w, what, edge, String(await seen()).slice(0, 9), await top()]).toEqual([w, what, edge, "true,true", was]); await at("#pop .row button:last-child");
+    }
+  })));
+}, 60_000);

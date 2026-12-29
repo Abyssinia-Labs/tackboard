@@ -32,24 +32,27 @@ const hint = (k: keyof typeof HINTS) => { $("#hint").textContent = HINTS[k][0]; 
 let on: HTMLElement | null = null, count = 0, timer = 0, keys = false;
 addEventListener("keydown", () => { keys = true; }, true); addEventListener("pointerdown", () => { keys = false; }, true);
 function close() { clearTimeout(timer); pop.hidden = true; on?.classList.remove("ringed"); on = null; }
+/** In one column the bakery is higher than what you see of it, and a phone's own bar lies over the bottom. So the page moves instead of the answers covering what you tapped. */
+const narrow = matchMedia("(max-width: 999px)");
+function reveal() { const r = pop.getBoundingClientRect(), low = innerHeight - 90, by = r.bottom > low ? Math.min(r.bottom - low, r.top - 8) : r.top < 8 ? r.top - 60 : 0; if (by) scrollBy({ top: by }); }
 /** Under what you clicked, or above it when there is no room, and never outside the demo. */
 function place() {
   const r = on!.getBoundingClientRect(), d = demo.getBoundingClientRect(), h = pop.offsetHeight; let y = r.bottom - d.top + 12;
-  if (y + h > d.height + 60 || r.bottom + 12 + h > innerHeight) y = r.top - d.top - h - 12;
-  if (y < 0 || d.top + y < 0) y = Math.max(8, r.top - d.top + 24);
-  pop.style.left = `${Math.max(0, Math.min(r.left - d.left, d.width - pop.offsetWidth))}px`; pop.style.top = `${y}px`;
+  if (y + h > d.height + 60 || (!narrow.matches && r.bottom + 12 + h > innerHeight)) y = r.top - d.top - h - 12;
+  if (y < 0 || (!narrow.matches && d.top + y < 0)) y = Math.max(8, r.top - d.top + 24);
+  pop.style.left = `${Math.max(0, Math.min(r.left - d.left, d.width - pop.offsetWidth))}px`; pop.style.top = `${y}px`; if (narrow.matches) reveal();
 }
 const said = (words: string) => { const p = make("p", "q"); p.append(make("span", "pin quiet", String(count)), words); return p; };
 function ask(e: HTMLElement, wishes: Wish[]) {
   close(); on = e; e.classList.add("ringed"); count++;
   const opts = make("div", "opts"); for (const w of wishes) { const b = make("button", "", w[0]); b.onclick = () => answer(w); opts.append(b); }
-  pop.replaceChildren(said("What should change here?"), opts); pop.hidden = false; place(); hint("ask"); if (keys) (opts.firstChild as HTMLElement).focus({ preventScroll: true });
+  pop.replaceChildren(said("What should change here?"), opts); pop.hidden = false; hint("ask"); place(); if (keys) (opts.firstChild as HTMLElement).focus({ preventScroll: true });
 }
 function answer([words, reply, change]: Wish) {
   const who = make("p", "who"), told = make("span", "", "Working on it…"), from = on!; who.append(make("b", "", "Claude Code"), told); pop.replaceChildren(said(words), who); place(); if (keys) { pop.tabIndex = -1; pop.focus({ preventScroll: true }); }
   timer = window.setTimeout(() => {
     const undo = change(), row = make("div", "row"), keep = make("button", "go", "Keep it"), back = make("button", "", "Undo"), end = () => { close(); if (keys) from.focus({ preventScroll: true }); };
-    told.textContent = reply; keep.onclick = end; back.onclick = () => { undo(); end(); hint("idle"); }; row.append(keep, back); pop.append(row); place(); hint("done"); if (keys) keep.focus({ preventScroll: true });
+    told.textContent = reply; keep.onclick = end; back.onclick = () => { undo(); end(); hint("idle"); }; row.append(keep, back); pop.append(row); hint("done"); place(); if (keys) keep.focus({ preventScroll: true });
   }, 900);
 }
 for (const [e, wishes] of WISHES) {
@@ -73,13 +76,15 @@ const here = () => location.href.replace(/#.*$/, "");
 /** The words on the button say how it went, and come back after a while. */
 const tell = (b: HTMLElement, words: string) => { const s = b.querySelector("span")!, was = s.dataset.was ??= s.textContent!; s.textContent = words; setTimeout(() => { s.textContent = was; }, 4000); };
 const link = async (b: HTMLElement) => tell(b, (await write(here())) ? "Copied. Open it on your Mac" : here());
-$("#link").onclick = () => link($("#link"));
-$("#send").onclick = async () => { if (!navigator.share) return link($("#send")); try { await navigator.share({ title: "Tackboard", url: here() }); } catch (e) { if ((e as Error).name !== "AbortError") await link($("#send")); } };
+for (const b of all('[data-do="link"]')) b.onclick = () => link(b);
+for (const b of all('[data-do="send"]')) b.onclick = async () => { if (!navigator.share) return link(b); try { await navigator.share({ title: "Tackboard", url: here() }); } catch (e) { if ((e as Error).name !== "AbortError") await link(b); } };
 
 /* ---- the download ---- */
 // The link itself fetches the file. This only shows what comes next.
-$("#get").addEventListener("click", () => {
-  leave(); $(".pitch").hidden = true; $(".got").hidden = false; $("#see").hidden = true; const first = $(".first"); first.hidden = false; $("#see").removeAttribute("id"); first.id = "see"; $(".got h1").focus({ preventScroll: true });
+for (const b of all('[data-do="get"]')) b.addEventListener("click", () => {
+  // What comes next is at the top. In one column, the button at the end is far below it.
+  if (b.closest(".end")) scrollTo({ top: 0, behavior: "instant" });
+  leave(); $(".end").hidden = true; $(".pitch").hidden = true; $(".got").hidden = false; $("#see").hidden = true; const first = $(".first"); first.hidden = false; $("#see").removeAttribute("id"); first.id = "see"; $(".got h1").focus({ preventScroll: true });
 });
 
 /* ---- which part you are at ---- */
