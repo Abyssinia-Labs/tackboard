@@ -32,7 +32,7 @@ bun src/cli.ts start
 - `bun src/cli.ts setup` prints how to connect Claude Code, Codex and others. It changes nothing by itself.
 - Designs are kept in `~/Library/Application Support/Tackboard`. Set `TACKBOARD_HOME` and `TACKBOARD_PORT` for a copy to play with.
 - After changing the page, run `bun run build`, then stop and start it again. Open pages offer to refresh.
-- [Portmates](https://github.com/Abyssinia-Labs/portmates) can run it too: `portmates start --wait` in this folder, with the name and port in `portmates.json`. Behind a proxy such as this one, set `TACKBOARD_URL` to the public address. Links for people always go to a name: when that address is plain `localhost`, they say `tackboard.localhost`.
+- Behind a proxy, set `TACKBOARD_URL` to the public address. Links for people always go to a name: when that address is plain `localhost`, they say `tackboard.localhost`.
 
 ## The Mac app
 
@@ -154,13 +154,13 @@ In the app, Settings (⌘ ,) disconnects the agents it connected. By hand, it is
 
 ## The website
 
-`site/` is Tackboard's own page. `bun run site --port 4519` shows it while you work on it, and `bun run site:build` puts it in `out/site`, as plain files for any host. It is served at [tackboard.sh](https://tackboard.sh) by Cloudflare: `wrangler deploy --config site/wrangler.jsonc` after a build puts it there, with `CLOUDFLARE_ACCOUNT_ID` set. It takes its colours and its pin from the app's styles. `bun run site:pics` retakes its pictures of the app, with a made-up bakery, and those between them that the parts move through. The picture at the top is `site/scene.ts`, and what moves in it `site/play.ts`; how the other parts come in is `site/parts.ts`. All of it stands still for whoever asked their computer for less motion. Its own address, and where its links and the download lead, is in `site/links.ts`. `site/card.jpg` is what a chat shows for a link to it: the top of `site/pics/send-light.webp`, at 1200 by 630.
+`site/` is Tackboard's own page. `bun run site` shows it, on port 4520, while you work on it, and `bun run site:build` puts it in `out/site`, as plain files for any host. It is served at [tackboard.sh](https://tackboard.sh) by Cloudflare: `wrangler deploy --config site/wrangler.jsonc` after a build puts it there, with `CLOUDFLARE_ACCOUNT_ID` set. It takes its colours and its pin from the app's styles. `bun run site:pics` retakes its pictures of the app, with a made-up bakery, and those between them that the parts move through. The picture at the top is `site/scene.ts`, and what moves in it `site/play.ts`; how the other parts come in is `site/parts.ts`. All of it stands still for whoever asked their computer for less motion. Its own address, and where its links and the download lead, is in `site/links.ts`. `site/card.jpg` is what a chat shows for a link to it: the top of `site/pics/send-light.webp`, at 1200 by 630.
 
 ## Working on it
 
 `bun test` checks everything, `bun run check` the types. `bun bench/run.ts load`, `crowd` and `crash` measure many agents, one shared board, and hard kills; `bench/watched.ts` measures an open page while agents draw. `bench/seed.ts` and `bench/story.ts` fill a test copy. `bun run program <file>` makes the one program that is inside the Mac app.
 
-For a test copy that is served by Portmates, start it from another folder: `portmates start --wait -- env TACKBOARD_HOME=<folder>/.dev TACKBOARD_URL=<the address it prints> bun <folder>/src/cli.ts serve --dev --port {3000}`.
+Port 4519 belongs to the Tackboard you use, and agents look for it there. A copy to work on is at 4520, with designs of its own in `.dev`: `bun run dev`. [Portmates](https://github.com/Abyssinia-Labs/portmates) runs several of them side by side, one for each worktree: `portmates start --wait`, with the port in `portmates.json`.
 
 The tests need macOS and Chrome. They use designs and agents' settings of their own, never yours.
 
