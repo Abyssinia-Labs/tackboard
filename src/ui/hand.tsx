@@ -55,8 +55,8 @@ export function GiveAll({ close, add }: { close: () => void; add: () => void }) 
 export function Says({ face, b, page, small }: { face: Face; b: Board; page: Page; small?: boolean }) { const { v } = useContext(Ctx), [name, rest] = faceLine(v, face, b, page, small); return <><b>{name}</b>{rest}</>; }
 /** Design or built, always in the same place. B goes to the other one. Where there is room for both, they can stand side by side. */
 export function Look({ face, set, can = true, keyed = true, both, all }: { face: Face; set: (f: Face | "both") => void; /** Whether both show now. Undefined where there is no room for that. */ both?: boolean; /** It is about every board. */ all?: boolean; /** There is a picture of the built page. */ can?: boolean; /** B does this, and nothing else here. */ keyed?: boolean }) {
-  const one = (f: Face, name: string) => <button type="button" aria-pressed={!both && face === f} disabled={!can && f === "built"} onClick={() => set(f)}>{name} {can && keyed && face !== f && <Key>B</Key>}</button>;
-  return <div class="seg look" role="group" aria-label="What you see">{both !== undefined && <button type="button" aria-pressed={both} onClick={() => set("both")}>Both</button>}{one("design", "Design")}{one("built", all ? "Built pages" : "Built page")}</div>;
+  const one = (f: Face, name: string, more = "") => <button type="button" aria-label={name + more} aria-pressed={!both && face === f} disabled={!can && f === "built"} onClick={() => set(f)}><em>{name}{more && <em class="long">{more}</em>}</em> {can && keyed && face !== f && <Key>B</Key>}</button>;
+  return <div class="seg look" role="group" aria-label="What you see">{both !== undefined && <button type="button" aria-pressed={both} onClick={() => set("both")}>Both</button>}{one("design", "Design")}{one("built", "Built", all ? " pages" : " page")}</div>;
 }
 /** The line under all boards: how they are shown once one of them is built, and a comment on all of them. */
 export function Bar({ look, ask, left, width }: { look: { face: Face; set: (f: Face | "both") => void; keyed: boolean } | null; ask: (() => void) | null; left: number; width: number }) {

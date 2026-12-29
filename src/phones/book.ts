@@ -3,6 +3,7 @@ import { type Bytes, random, toText } from "../wire/bytes";
 import { type Pair, pair } from "../wire/hpke";
 import { MAIL_AGE } from "../wire/session";
 import type { Store } from "../store";
+import type { Unplaced } from "./allowed";
 
 /** `psk` is what only it and this Mac know. `hash` is for the relay, and of a token that this Mac never sees. */
 export type Phone = { id: string; name: string; psk: Bytes; hash: string; added: number; seen: number };
@@ -40,6 +41,11 @@ export class Book {
   had(mail: string): boolean { return this.store.get("select 1 from had_mail where id=?", mail) !== null; }
   /** Runs inside the change that it is part of. False: it was here before. */
   firstTime(mail: string): boolean { this.run("delete from had_mail where at<?", Date.now() - 2 * MAIL_AGE); if (this.store.get("select 1 from had_mail where id=?", mail)) return false; this.run("insert into had_mail values(?,?)", mail, Date.now()); return true; }
+
+  /** What was said on a phone and found no place here. It is kept until the person has seen it. */
+  get unplaced(): (Unplaced & { id: string; from: string })[] { return this.read("unplaced") ?? []; }
+  lose(u: Unplaced, from: string) { this.write("unplaced", [...this.unplaced, { ...u, id: toText(random(8)), from }]); }
+  seenUnplaced(id: string) { const left = this.unplaced.filter(u => u.id !== id); this.write("unplaced", left.length ? left : null); }
 
   get awake(): boolean { return this.read("awake") === true; } set awake(on: boolean) { this.write("awake", on || null); }
   /** Agents say once where a phone can be connected. True the first time this is asked. */

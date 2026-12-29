@@ -7,7 +7,7 @@ import { qr, shapeOf } from "./qr";
 import { Line, Tog, saysWrong, useTall } from "./start";
 import { way } from "./wire";
 
-export type Phones = { go: string; name: string; state: "off" | "calling" | "on" | "lost" | "old"; awake: boolean; most: number; phones: { id: string; name: string; added: number; seen: number | null; here: boolean }[]; code: { url: string | null; until: number } | null };
+export type Phones = { go: string; name: string; state: "off" | "calling" | "on" | "lost" | "old"; awake: boolean; most: number; unplaced: { id: string; from: string; about: string; why: "archived" | "empty" | "gone"; text: string }[]; phones: { id: string; name: string; added: number; seen: number | null; here: boolean }[]; code: { url: string | null; until: number } | null };
 /** As it is now, and whenever it changes. */
 export function usePhones() {
   const [p, set] = useState<Phones | null>(null), [wrong, say] = useState<string | null>(null), [, tick] = useState(0);

@@ -3,7 +3,7 @@
  * nothing a phone says is ever passed on to the service's own addresses. Of what it may ask, only what is named here is read.
  */
 import { UserError } from "../config";
-import type { Rect, Store } from "../store";
+import type { Design, Rect, Store } from "../store";
 import { ASKS, type Ask, UNDOES } from "./list";
 
 export const REFUSED = "Phones can open designs, use them, comment and send. Do this on the Mac.";
@@ -61,19 +61,32 @@ export function allowed({ store, acts, ...at }: Service): (what: unknown, b: Wit
  * can leave this and nothing else. It runs inside one change.
  */
 export type Left = { at: number; ref: string; say: With[]; send: [comment: number, session: number][]; to: number | null };
-export function take(store: Store, b: Partial<Left>, firstTime: (once: string) => boolean): void {
-  const { design } = store.resolve(word(b.ref) ?? ""), there = (s: unknown): s is number => Number.isFinite(s) && store.get("select 1 from session where id=?", s as number) !== null, out: [number, number][] = [];
+/** Words that found no place, and what they were about: a design that is archived, has no boards any more, or isn't on this Mac. */
+export type Unplaced = { about: string; why: "archived" | "empty" | "gone"; text: string };
+/** Null when the store says no to it, which it also would the next time. What goes wrong otherwise is thrown on, so that it is tried again. */
+const said = <T>(f: () => T): T | null => { try { return f(); } catch (e) { if (e instanceof UserError) return null; throw e; } };
+/**
+ * The design may have changed meanwhile, and the phone has said that this was sent. So each comment goes where it was meant to,
+ * also when its board is in another design by now, or else on the whole design. If there is no such place, or it was put away, where
+ * nobody would see the comment, its words are handed to `lose`. One that has no place doesn't take the others with it.
+ */
+export function take(store: Store, b: Partial<Left>, firstTime: (once: string) => boolean, lose: (u: Unplaced) => void): void {
+  const at = (ref: unknown) => said(() => store.resolve(word(ref) ?? "")), there = (s: unknown): s is number => Number.isFinite(s) && store.get("select 1 from session where id=?", s as number) !== null, out = new Map<number, { design: Design; to: [number, number][] }>();
+  const goes = (design: Design, comment: number, to: number) => { const o = out.get(design.id) ?? { design, to: [] }; o.to.push([comment, to]); out.set(design.id, o); };
   for (const raw of list(b.say) ?? []) {
-    const c = comment(raw), about = { text: c.text, to: null, state: c.note ? "note" as const : "waiting" as const }, all = () => store.boards(design.id).map(b => b.slug); const once = onceOf(raw); if (!c.text.trim() || (once && !firstTime(once))) continue;
-    /** The design may have changed meanwhile. What was said isn't lost for that: it is about the place then, or about the whole design. */
-    const tries = [
-      () => { if (c.boards) return store.commentAll(design, c.boards, about); const { board } = store.resolve(c.board ?? ""); if (!board || board.design_id !== design.id) throw new UserError("That board is gone."); return store.comment(design, board, { ...about, el: c.el, rect: c.el ? undefined : c.rect, trail: c.trail, built: c.built }); },
-      () => { const { board } = store.resolve(c.board ?? ""), rect = c.rect ?? (board && { x: 0, y: 0, w: board.w, h: board.h }); if (!board || !rect) throw new UserError("That board is gone."); return store.comment(design, board, { ...about, rect }); },
-      () => store.commentAll(design, all(), about),
-    ];
-    let made; for (const go of tries) try { made = go(); break; } catch (e) { if (!(e instanceof UserError) || go === tries.at(-1)) throw e; }
-    const who = there(raw.to) ? raw.to : b.to; if (made && there(who)) out.push([made.id, who]);
+    if (!raw || typeof raw !== "object") continue; const words = typeof raw.text === "string" ? raw.text.trim() : "", once = onceOf(raw); if (!words || (once && !firstTime(once))) continue;
+    const c = said(() => comment(raw)), on = c?.boards ? null : at(raw.board), home = on ?? at(raw.design) ?? at(b.ref), away = home && store.archived(home.project.id, home.design.id), board = on?.board && !store.archived(on.project.id, on.design.id, on.board.id) ? on.board : null;
+    const about = c && { text: c.text, to: null, state: c.note ? "note" as const : "waiting" as const }; let made: { id: number } | null = null;
+    if (c && about && home && !away) {
+      const { design } = home; if (c.boards) made = said(() => store.commentAll(design, c.boards!, about));
+      if (board) made = said(() => store.comment(design, board, { ...about, el: c.el, rect: c.el ? undefined : c.rect, trail: c.trail, built: c.built })) ?? said(() => store.comment(design, board, { ...about, rect: c.rect ?? { x: 0, y: 0, w: board.w, h: board.h } }));
+      made ??= said(() => store.commentAll(design, store.boards(design.id).map(b => b.slug), about));
+    }
+    if (!made) { lose({ about: home?.design.name ?? word(b.ref) ?? "", why: away ? "archived" : home ? "empty" : "gone", text: words.slice(0, MOST_WORDS) }); continue; }
+    const who = there(raw.to) ? raw.to : b.to; if (there(who)) goes(home!.design, made.id, who);
   }
-  for (const p of list(b.send) ?? []) if (Array.isArray(p) && there(p[1]) && store.get("select 1 from comment where id=? and design_id=? and state='waiting'", number(p[0]) ?? 0, design.id)) out.push([p[0], p[1]]);
-  if (out.length) store.sendReview(design, out);
+  // One that was there already may have gone to another design with its board.
+  for (const p of list(b.send) ?? []) if (Array.isArray(p) && there(p[1])) { const d = store.get<Design>("select d.* from comment c join design d on d.id=c.design_id where c.id=? and c.state='waiting'", number(p[0]) ?? 0); if (d) goes(d, p[0], p[1]); }
+  // What can't be sent stays there, and shows as not sent.
+  for (const { design, to } of out.values()) said(() => store.sendReview(design, to));
 }

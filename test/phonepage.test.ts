@@ -54,6 +54,24 @@ test.skipIf(!hasChrome)("a board can be used, in a frame that belongs to nobody"
   await fresh(`${at}/#${x.at}/menu`); await press("Use"); await b.until(`!!document.querySelector(".run.can")`); const k = await b.js(`(r=>({x:r.x,y:r.y,k:r.width/390}))(document.querySelector(".stage").getBoundingClientRect())`), said = `new Promise(ok=>{const f=e=>{if(e.source===document.querySelector(".run").contentWindow){removeEventListener("message",f);ok(e.origin)}};addEventListener("message",f);setTimeout(()=>ok("silent"),3000)})`, from = b.js(said);
   await Bun.sleep(100); await b.mouse(k.x + 325 * k.k, k.y + 137 * k.k); expect(await from).toBe("null"); await says("Start over"); expect(await b.js(`(()=>{try{return document.querySelector(".run").contentDocument}catch{return null}})()`)).toBeNull(); await shot("use");
 });
+/** What stands in the line under a board: what sticks out of it or is cut off, and what it says that can be seen. */
+const strip = `(()=>{const s=document.querySelector(".strip"),p=s.querySelector("p"),t=p.firstElementChild??p,box=e=>e.getBoundingClientRect(),seen=!!t.textContent&&box(t).width>0&&box(t).top<box(p).bottom-4;return{out:[...s.querySelectorAll(":scope>:not(p),button")].filter(e=>box(e).width&&(box(e).left<0||box(e).right>box(s).right+.5||box(e).right>innerWidth||e.scrollWidth>e.clientWidth+1)).map(e=>e.innerText||e.ariaLabel),cut:seen&&(box(t).right>box(p).right+.5||box(p).right>innerWidth),says:seen?t.innerText:null,keys:!!box(s.querySelector(".ask")).width}})()`;
+test.skipIf(!hasChrome)("the line under a board fits on every phone, whole, and speaks of tapping", async () => {
+  const thumb = async (width: number, height: number, touch: boolean) => { await b.cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: touch }); await b.cdp("Emulation.setTouchEmulationEnabled", { enabled: touch }); };
+  /** Presses "Add" on the board until it reacts: its frame listens a moment after it is there. */
+  const uses = async () => { for (let i = 0; i < 40 && !(await b.js(`!!document.querySelector(".strip .again")`)); i++) { const k = await b.js(`(r=>({x:r.x,y:r.y,k:r.width/390}))(document.querySelector(".stage").getBoundingClientRect())`); await b.mouse(k.x + 325 * k.k, k.y + 137 * k.k); await Bun.sleep(100); } await b.until(`!!document.querySelector(".strip .again")`); };
+  await x.a.call("open", { dir: x.dir, design: "Stall" }); await x.a.call("write", { design: "loaf/stall", board: "front", name: "Front", width: 390, height: 600, html: menu() }); await Bun.write(join(x.dir, "front.png"), png(390, 600)); await x.a.call("built", { board: "loaf/stall/front", state: "built", picture: join(x.dir, "front.png"), text: "Follows the design." });
+  try {
+    for (const [w, touch] of [[390, true], [360, true], [390, false], [360, false]] as const) {
+      const fits = async (what: string) => { const { says: _, ...l } = await b.js(strip); expect([w, touch, what, l]).toEqual([w, touch, what, { out: [], cut: false, keys: false }]); if (touch) { await shot(`strip-${w}-${what}`); expect(await b.js(`document.querySelector(".strip p").innerText`)).not.toMatch(/click/i); } };
+      await thumb(w, 760, touch); await fresh(`${at}/#${x.at}/menu`); await b.until(`!!${drawn}`); await fits("comment"); if (touch) expect(await b.js(`document.querySelector(".strip p").innerText`)).toMatch(/^(Tap to comment)?$/);
+      await press("Use"); await b.until(`!!document.querySelector(".run.can")`); await fits("use"); await uses(); await fits("used");
+      await fresh(`${at}/#${x.at}/basket`); await b.until(`!!${drawn}`); await press("Use"); await b.until(`document.querySelector(".strip p.warns")?.innerText==="Nothing on this board reacts yet"`); await fits("nothing"); expect((await b.js(strip)).says).toBe("Nothing on this board reacts yet");
+      await fresh(`${at}/#loaf/stall/front`); await b.until(`!!document.querySelector(".strip .look")`); await fits("built"); await press("Design"); await b.until(`!!${drawn}`); await shot(`strip-${w}-designed`); await fits("design");
+      await press("Use"); await b.until(`!!document.querySelector(".run.can")`); await uses(); await fits("both");
+    }
+  } finally { await thumb(390, 760, false); await x.post("archive", { ref: "loaf/stall" }); }
+}, 60_000);
 test.skipIf(!hasChrome)("a comment goes to the agent as if it was written on the Mac", async () => {
   await fresh(`${at}/#${x.at}/basket`); await write("Rye first"); expect((await comments()).map(c => [c.state, c.msgs[0]!.text])).toEqual([["waiting", "Rye first"]]); await press("Send 1"); await until(async () => (await comments())[0]!.state === "sent"); expect((await x.a.call("comments", {})).text).toContain("Rye first");
 }, 20_000);
@@ -64,9 +82,15 @@ test.skipIf(!hasChrome)("another app on the phone asks once for the passkey, and
   await b.cdp("Page.navigate", { url: "about:blank" }); await forgets(); await fresh(`${at}/#${x.at}/photo`); await says("and the design opens"); await shot("first-time"); await press("This phone isn’t connected yet"); await says("Connect this phone to it once"); await shot("not-connected"); await fresh(`${at}/#${x.at}/photo`); await press("Continue"); await b.until(`${drawn}?.body.innerText.includes("Bread")`);
   expect((await x.get("phones")).phones).toHaveLength(1);
 }, 20_000);
+/** What the note about the Mac lies over: the board, what is said about it, or the line at the bottom. */
+const apart = `(()=>{const n=document.querySelector(".slip.far").getBoundingClientRect();return[...document.querySelectorAll(".stage,.under,.bar")].filter(e=>{const r=e.getBoundingClientRect();return r.height&&r.top<n.bottom&&r.bottom>n.top&&r.left<n.right&&r.right>n.left}).map(e=>e.className)})()`;
 test.skipIf(!hasChrome)("while the Mac is asleep you can write and send, and it gets there once", async () => {
   await fresh(`${at}/#${x.at}/basket`); await b.until(`!!${drawn}`); const had = (await comments()).length; process.kill(x.s.proc.pid, "SIGSTOP");
-  try { await x.r.later(80_000); x.r.cut(); await says("Studio Mac fell asleep"); await shot("asleep-quiet"); expect(await b.js(`document.querySelector(".slip.far").getBoundingClientRect().bottom<document.querySelector(".strip").getBoundingClientRect().top`)).toBe(true); await write("Buns, too"); await says("Send 1 comment"); await shot("asleep-later"); await press("Send 1 comment"); await says("Your comments are on their way"); } finally { process.kill(x.s.proc.pid, "SIGCONT"); }
+  try { await x.r.later(80_000); x.r.cut(); await says("Studio Mac fell asleep"); await shot("asleep-quiet"); expect(await b.js(apart)).toEqual([]); const top = () => b.js(`document.querySelector(".stage").getBoundingClientRect().top`), before = await top(), spot = await b.until(`(r=>r&&{x:r.x+40,y:r.y+40})(document.querySelector(".stage")?.getBoundingClientRect())`);
+    // The board stays where it is while you write.
+    await b.mouse(spot.x, spot.y); await b.until(`!!document.querySelector(".pop textarea")`); await b.type("Buns, too"); await b.until(`!document.querySelector(".pop .main").disabled`); expect(await top()).toBe(before); await press("Add"); await b.until(`!document.querySelector(".pop")`); await says("Send 1 comment"); await shot("asleep-later");
+    // That one lies over the board, and the page can be scrolled out from under it.
+    await b.js("scrollTo(0,1e6)"); await b.js("new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok)))"); expect(await b.js(apart)).toEqual([]); await shot("asleep-scrolled"); await b.js("scrollTo(0,0)"); await press("Send 1 comment"); await says("Your comments are on their way"); } finally { process.kill(x.s.proc.pid, "SIGCONT"); }
   await until(async () => (await comments()).length > had, 9000); await b.until(`!document.body.innerText.includes("fell asleep")`); const got = (await comments()).slice(had); expect(got.map(c => [c.state, c.msgs[0]!.text])).toEqual([["sent", "Buns, too"]]); await Bun.sleep(900); expect(await comments()).toHaveLength(had + 1);
 }, 30_000);
 test.skipIf(!hasChrome)("a link that is opened while the Mac is away waits for it", async () => {

@@ -16,12 +16,14 @@ const says = (t: string) => b.until(`document.body.innerText.includes(${JSON.str
 const one = async () => { if (!(await phones()).phones.length) await x.connect(); };
 const asked = (what: string) => b.js(`asked.filter(m=>${JSON.stringify(what)} in m).map(m=>m[${JSON.stringify(what)}])`) as Promise<any[]>, phones = () => x.get("phones"), codeOn = `document.querySelector(".code path")?.getAttribute("d")`;
 
+/** The page asks for a height each time it changes, so the first ones are from before it was all there. This waits for the last. */
+const tall = (from: number, to: number) => b.until(`(t=>t>=${from}&&t<${to})(asked.filter(m=>"tall" in m).pop()?.tall)`);
 test.skipIf(!hasChrome)("Settings offers to connect a phone, and asks the app for the window", async () => {
-  await open("settings", 876); await says("Open your designs on your phone"); await says("Stay ready"); await shot("settings"); expect((await asked("tall")).pop()).toBeWithin(760, 880); await press("Connect a phone"); expect(await asked("show")).toEqual(["phones"]); expect((await phones()).state).toBe("off");
+  await open("settings", 876); await says("Open your designs on your phone"); await says("Stay ready"); await shot("settings"); await tall(760, 880); await press("Connect a phone"); expect(await asked("show")).toEqual(["phones"]); expect((await phones()).state).toBe("off");
 });
 test.skipIf(!hasChrome)("with no phone yet it shows a code at once, and a phone that uses it takes its place", async () => {
-  await open("phones", 480); await b.until(codeOn); await says("Point your phone’s camera here"); await shot("scan"); expect((await asked("tall")).pop()).toBeWithin(470, 490); const url = (await phones()).code.url; x.phones.push(await Phone.with(x.r.at, url));
-  await says("Connected just now. Not yours? Disconnect it."); expect(await b.js(codeOn)).toBeUndefined(); await b.size(640, 344); await shot("connected-mac"); await b.until(`(t=>t>330&&t<360)(asked.filter(m=>"tall" in m).pop().tall)`); expect(b.errs).toEqual([]);
+  await open("phones", 480); await b.until(codeOn); await says("Point your phone’s camera here"); await shot("scan"); await tall(470, 490); const url = (await phones()).code.url; x.phones.push(await Phone.with(x.r.at, url));
+  await says("Connected just now. Not yours? Disconnect it."); expect(await b.js(codeOn)).toBeUndefined(); await b.size(640, 344); await shot("connected-mac"); await tall(330, 360); expect(b.errs).toEqual([]);
 });
 test.skipIf(!hasChrome)("the switch keeps this Mac awake, and Settings says who is connected", async () => {
   await one(); await open("phones", 480); await says("Another phone"); await b.js(`document.querySelector(".tog").click()`); await until(async () => (await phones()).awake); await b.until(`document.querySelector(".tog").ariaChecked==="true"`); await b.js(`document.querySelector(".tog").click()`); await until(async () => !(await phones()).awake); await open("settings", 876); await says("Can open your designs. Here now"); await says("Phones…"); await shot("settings-later");
@@ -36,3 +38,9 @@ test.skipIf(!hasChrome)("Disconnect locks the phone out at once, and the next co
 test.skipIf(!hasChrome)("when the relay can't be reached it says so, and shows the code once it can", async () => {
   await x.r.stop(); await open("phones", 480); await b.until(`document.body.innerText.includes("Our server isn’t answering")`); expect(await b.js(codeOn)).toBeUndefined(); x.r.up(); await b.until(codeOn, 12_000); await says("Point your phone’s camera here");
 }, 30_000);
+test.skipIf(!hasChrome)("words from a phone that have no place here any more are shown until they are seen", async () => {
+  await one(); await x.a.call("open", { dir: x.dir, design: "Stall" }); await x.a.call("write", { design: "loaf/stall", board: "front", name: "Front", width: 390, height: 600, html: "<h1>Stall</h1>" }); await b.size(1200, 760); await b.go(`${x.s.at}/${x.at}`); await b.until(`!!document.querySelector(".sidebar")`);
+  await x.post("archive", { ref: "loaf/stall" }); const p = x.phones.at(-1)!; for (const text of ["Rounder buns, and <b>bigger</b>", "Darker"]) await p.guest.leave({ at: Date.now(), ref: "loaf/stall", say: [{ board: "loaf/stall/front", el: "e1", text }], send: [], to: null });
+  await says("A comment from iPhone on Stall"); await says("(1 of 2)"); await says("That is archived, so no agent got it."); await says("Rounder buns, and <b>bigger</b>"); await shot("no-place"); await press("Delete"); await says("Darker"); expect(await b.js(`document.body.innerText.includes("Rounder")`)).toBe(false);
+  await b.go(`${x.s.at}/${x.at}`); await says("Darker"); await press("Delete"); await b.until(`!document.querySelector(".lone-words")`); expect((await phones()).unplaced).toEqual([]); expect(b.errs).toEqual([]);
+});

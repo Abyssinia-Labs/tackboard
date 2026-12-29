@@ -1,6 +1,6 @@
 /** The page on a phone: from the code on the Mac's screen, or a link in a chat, to the design. Then the same pages as on the Mac. */
 import { type ComponentChildren, render } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { fromText, random, toText } from "../wire/bytes";
 import { Guest, type Hello, type Line } from "../wire/guest";
 import { type Card, type Code, codeFrom, codeKeys, deviceKeys, hashOf } from "../wire/keys";
@@ -87,13 +87,21 @@ function Nothing() {
   const at = f.since && when(f.since), today = at && /^\d/.test(at) && f.since! > new Date().setHours(0, 0, 0, 0); return <Page title={`${f.name} isn’t answering`} lead={`It’s probably asleep. ${what ? `“${what}” opens here by itself` : "Your designs open here by themselves"} as soon as the Mac is back.`} end={<p class="fine"><b>For next time:</b> in Tackboard’s settings, under Phones, you can keep the Mac awake while it’s plugged in.</p>}>
     <Mac name={at ? `Last seen ${today ? "today, " : ""}${today ? at : at.replace(/^Y/, "y")}` : f.name} says="Waiting for it to come back" /></Page>;
 }
+/** The note, and how tall it is, so that the page makes room for it instead of lying under it. `calm`: there is nothing to do about it. */
+function Note({ calm, brief, children }: { calm?: boolean; brief?: boolean; children: ComponentChildren }) {
+  const me = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { const root = document.documentElement.style, look = () => root.setProperty("--note", `${me.current!.offsetHeight}px`), o = new ResizeObserver(look); look(); o.observe(me.current!); return () => { o.disconnect(); root.removeProperty("--note"); }; }, []);
+  return <div ref={me} class={`slip far${calm ? " calm" : ""}${brief ? " brief" : ""}`}>{children}</div>;
+}
 /** What is worth saying about the line, at the bottom of whatever is open. */
-function Corner({ unsent }: { unsent: Unsent | null }) {
+function Corner({ unsent: now }: { unsent: Unsent | null }) {
+  // While you write, the note stays as it was: another one is taller or stands elsewhere, and the board would move under your finger.
+  const held = useRef(now); if (!now?.writing) held.current = now; const unsent = held.current;
   const f = useFar(), [seen, see] = useState(!fresh), [sent, set] = useState(false); useEffect(() => { if (unsent) set(false); }, [!!unsent]); useEffect(() => { if (!f.gone) set(false); }, [f.gone]);
   if (!f.shown) return null;
-  if (f.gone && f.line === "offline") return <div class="slip far"><b>Your phone isn’t online</b><p>What you write is kept here until it is.</p></div>;
-  if (f.gone) return <div class="slip far"><b>{f.name} fell asleep</b><p>{unsent ? `You can send now. ${unsent.who ?? "Your agent"} gets your comments when the Mac wakes, also if you close this page.` : sent ? "Your comments are on their way. They get there when the Mac wakes, also if you close this page." : "You can still look around here, and comment."}</p>{unsent && <button type="button" class="big send" onClick={() => { set(true); unsent.send(); }}>Send {count(unsent.n, "comment")}</button>}</div>;
-  return seen ? null : <div class="slip far brief"><div><b>This phone is connected</b><p>{`It works while ${f.name} is awake.`}</p></div><button type="button" class="btn" onClick={() => { fresh = false; see(true); }}>Got it</button></div>;
+  if (f.gone && f.line === "offline") return <Note calm><b>Your phone isn’t online</b><p>What you write is kept here until it is.</p></Note>;
+  if (f.gone) return <Note calm={!unsent}><b>{f.name} fell asleep</b><p>{unsent ? `You can send now. ${unsent.who ?? "Your agent"} gets your comments when the Mac wakes, also if you close this page.` : sent ? "Your comments are on their way. They get there when the Mac wakes, also if you close this page." : "You can still look around here, and comment."}</p>{unsent && <button type="button" class="big send" onClick={() => { set(true); unsent.send(); }}>Send {count(unsent.n, "comment")}</button>}</Note>;
+  return seen ? null : <Note brief><div><b>This phone is connected</b><p>{`It works while ${f.name} is awake.`}</p></div><button type="button" class="btn" onClick={() => { fresh = false; see(true); }}>Got it</button></Note>;
 }
 
 function Open({ k, out }: { k: Kept; out: () => void }) {

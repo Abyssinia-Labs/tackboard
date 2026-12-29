@@ -266,3 +266,7 @@ export type Say = (text: string, undo?: number | (() => void)) => void;
 /** Shows a board, or all of them for null, unless it is what you are looking at. */
 export function show(go: App["go"], ref: string, board: string | null) { const to = { ...HOME, ref, board }; if (urlOf(readRoute()) !== urlOf(to)) go(to); }
 export const Ctx = createContext<App>(null!);
+
+/** With a finger nobody clicks. What the page says about it, there and with a mouse. */
+export const TOUCH = typeof matchMedia === "function" && matchMedia("(hover: none) and (pointer: coarse)").matches;
+export const Tap = TOUCH ? "Tap" : "Click";

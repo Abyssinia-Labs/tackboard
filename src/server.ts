@@ -86,6 +86,7 @@ export async function serve() {
     "phone-code": async () => { await phones.invite(); return phones.view(); },
     "phone-code-over": async () => { phones.cancel(); return phones.view(); },
     "phone-out": async b => { phones.disconnect(String(b.id)); return phones.view(); },
+    "phone-words-seen": async b => { phones.seenUnplaced(String(b.id)); return phones.view(); },
     "keep-awake": async b => { phones.keepAwake(b.on === true); return phones.view(); },
   };
   /** One design, as a page shows it. */

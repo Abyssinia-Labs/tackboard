@@ -6,7 +6,7 @@ import type { ComponentType } from "preact";
 
 export type Heard = { /** Something may be different. */ change(): void; /** It is back after it was gone. */ up(): void; down(): void };
 /** What hasn't been sent on the open design, and how to send it. */
-export type Unsent = { n: number; /** Who gets it. Null: nobody yet. */ who: string | null; send: () => void };
+export type Unsent = { n: number; /** Who gets it. Null: nobody yet. */ who: string | null; /** Some of it is still being written. */ writing: boolean; send: () => void };
 export type Way = {
   /** What this page may ask for. Null: everything. */ may: ReadonlySet<string> | null;
   api(path: string, body?: object): Promise<unknown>;
@@ -35,7 +35,7 @@ const mac: Way = {
     let es: EventSource, away = 0, again = 0, gone = false;
     const open = () => {
       es = new EventSource("/events");
-      es.onmessage = () => on.change(); es.addEventListener("reload", () => on.change());
+      es.onmessage = () => { on.change(); dispatchEvent(new Event("changed")); }; es.addEventListener("reload", () => on.change());
       es.onopen = () => { clearTimeout(away); away = 0; if (gone) { gone = false; on.up(); } on.change(); };
       es.onerror = () => {
         away ||= window.setTimeout(() => { gone = true; on.down(); }, 1500);

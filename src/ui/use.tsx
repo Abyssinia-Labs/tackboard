@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Ask, Reached, Rect4, Snap, Tell } from "../inside";
 import { sameSteps, stepsOf, type Step } from "../steps";
-import { type Board as B, type Comment, shortName } from "./lib";
+import { type Board as B, type Comment, Tap, shortName } from "./lib";
 import { Key, Live } from "./parts";
 import { way } from "./wire";
 
@@ -112,9 +112,9 @@ export function useUse({ b, hash, first, mine, old, go, say }: { b: B | null; ha
   };
   const key = (m: Extract<Tell, { is: "key" }>) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: m.key, metaKey: m.meta, bubbles: true, cancelable: true }));
   const held = at.held && (at.held.hash === hash || at.steps.length) ? at.held : null, on_ = using && !!b && !old, r = at.reached, short = r && r.done < r.of;
-  const says = old || !b ? null : short ? `The board has changed: only the first ${r.done} of ${r.of} steps still work` : on_ ? (at.shut ? "This browser can’t shut the board off, so its scripts don’t run" : from ? `From ${from.name}` : at.works === 0 ? "Nothing on this board reacts yet" : "Clicks go to the design") : resume ? "The board holds still while you comment" : null;
+  const says = old || !b ? null : short ? `The board has changed: only the first ${r.done} of ${r.of} steps still work` : on_ ? (at.shut ? "This browser can’t shut the board off, so its scripts don’t run" : from ? `From ${from.name}` : at.works === 0 ? "Nothing on this board reacts yet" : `${Tap}s go to the design`) : resume ? "The board holds still while you comment" : null;
   return {
-    using: on_, steps: at.steps, held, run: at.run, dead, aim, aimed: () => setAim(null), asks, on, over, comment, resume, says,
+    using: on_, steps: at.steps, held, run: at.run, dead, aim, aimed: () => setAim(null), asks, on, over, comment, resume, says, warns: !!says && (!!short || (on_ && (!!at.shut || (!from && at.works === 0)))),
     use: () => { setAim(null); setResume(false); setUsing(true); set(a => ({ ...a, reached: null })); }, /** Out of using, and not to come back to it with Esc. */ stop: () => comment(null, false),
     /** The frame is there to be used, or to find the place something was said about. */
     runs: !!b && !old && (using || resume || at.steps.length > 0), dirty: at.steps.length > 0 || (on_ && !!from),

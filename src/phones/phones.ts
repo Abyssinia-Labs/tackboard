@@ -55,10 +55,14 @@ class Talk {
   end() { this.over = true; this.off(); this.pipe.end(false); this.wake(); }
 }
 
+/** How long after this Mac couldn't save something from a phone it tries again the first time. */
+export const AGAIN = { ms: 5000 };
+
 export class Phones {
   readonly book: Book; readonly awake = new Awake(); state: State = "off";
   private ws: WebSocket | null = null; private lines = new Map<string, Line>(); private code: Shown | null = null; private stopped = false; private codeTimer: Timer | null = null;
   private heard = 0; private pinged = 0; private ticked = 0; private tries = 0; private retry: Timer | null = null; private tick: Timer | null = null; private sweeping: Timer | null = null; private sweeps = 0;
+  /** Mail that couldn't be saved yet. */ private held = new Map<string, { from: string; b: Bytes }>(); private again: Timer | null = null; private fails = 0;
   private queue: Bytes[] = []; private n = this.bucket("n"); private bytes = this.bucket("bytes"); private later: Timer | null = null;
   constructor(private host: Host, private go = GO) { this.book = new Book(host.store); }
 
@@ -70,6 +74,7 @@ export class Phones {
     const c = this.code;
     return { go: new URL(this.go).host, name: this.host.name(), state: this.state, awake: this.book.awake, most: LIMITS.devices,
       phones: this.book.all().map(p => ({ id: p.id, name: p.name, added: p.added, seen: p.seen, here: this.here(p.id) })),
+      /** Said on a phone, and without a place here. */ unplaced: this.book.unplaced,
       /** `url` only once the relay knows the code, or whoever is quick finds nobody. */
       code: c && !c.used ? { url: this.state === "on" ? `${this.go}/#${codeText(c.code)}` : null, until: c.until } : null };
   }
@@ -89,6 +94,7 @@ export class Phones {
   private hide() { if (this.codeTimer) clearTimeout(this.codeTimer); this.codeTimer = null; const c = this.code; this.code = null; if (c) this.cut(c.keys.id); }
   /** Its key is gone here first, so it doesn't matter whether the relay hears of it. */
   disconnect(id: string) { this.book.remove(id); this.cut(id); this.settle(); }
+  seenUnplaced(id: string) { this.book.seenUnplaced(id); this.host.changed(); }
   keepAwake(on: boolean) { this.book.awake = on; this.settle(); }
   private cut(device: string) { for (const [id, l] of this.lines) if (l.device === device) { l.talk?.end(); this.lines.delete(id); } }
 
@@ -120,7 +126,7 @@ export class Phones {
     if (!this.ws) { if (slept && this.retry) { clearTimeout(this.retry); this.retry = null; this.tries = 0; this.connect(); } return; }
     if (slept || now - this.heard > (this.state === "on" ? SILENT : 20_000)) { this.drop(); this.lost(0, false, slept); } else if (now - this.pinged >= BEAT && this.state === "on") { this.pinged = now; try { this.ws.send(PING); } catch {} }
   }
-  private drop() { const ws = this.ws; this.ws = null; for (const l of this.lines.values()) l.talk?.end(); this.lines.clear(); this.queue = []; if (this.later) clearTimeout(this.later); this.later = null; if (ws) { ws.onclose = null; try { ws.close(); } catch {} } }
+  private drop() { const ws = this.ws; this.ws = null; this.held.clear(); if (this.again) clearTimeout(this.again); this.again = null; this.fails = 0; for (const l of this.lines.values()) l.talk?.end(); this.lines.clear(); this.queue = []; if (this.later) clearTimeout(this.later); this.later = null; if (ws) { ws.onclose = null; try { ws.close(); } catch {} } }
   private close() { this.drop(); if (this.tick) clearInterval(this.tick); if (this.retry) clearTimeout(this.retry); this.tick = this.retry = null; this.tries = 0; }
   private lost(code: number, created: boolean, now = false) {
     this.drop(); if (this.stopped) return; const was = this.state; this.state = code === CLOSED.old ? "old" : "lost";
@@ -177,15 +183,28 @@ export class Phones {
     if (this.codeTimer) clearTimeout(this.codeTimer); this.codeTimer = setTimeout(() => { if (this.code === c) this.cancel(); }, 5000); // The code goes as soon as it has hung up.
     return { type: "application/json", body: Buffer.from(JSON.stringify({ host: me, key })) };
   }
-  /** What a phone left here, now or while this Mac was away. Taken once, and whatever can't be read is thrown away. */
+  /**
+   * What a phone left here, now or while this Mac was away. The relay throws it away once it hears "got", and the phone shows it as
+   * sent. So that is only said when it was taken, now or before, or never can be. When this Mac couldn't save it, the relay keeps it,
+   * and it is tried again. What was taken and that it was are one change, so trying twice is safe.
+   */
   private async mail(from: string, b: Bytes) {
-    const g = this.book.group, id = b.slice(0, ID), p = this.book.get(from); if (!g || b.length <= ID) return;
-    try {
-      if (!p) return; const { head } = unpack(await openMail(await this.book.key(), this.ends(g, from), p.psk, id, b.slice(ID))), left = head as unknown as Partial<Left>, now = Date.now();
-      if (!Number.isFinite(left.at) || left.at! < now - MAIL_AGE || left.at! > now + 864e5) return;
-      await this.host.store.tx(() => { if (this.book.get(from) && this.book.firstTime(toText(id))) take(this.host.store, left, id => this.book.firstTime(id)); });
-    } catch (e) { if (e instanceof Error && !(e instanceof UserError) && e.name !== "OperationError") console.error(e); }
-    finally { this.say({ t: "got", ids: [toText(id)] }); }
+    if (b.length <= ID) return; const id = toText(b.slice(0, ID));
+    try { await this.takes(from, id, b); } catch (e) { if (!this.stopped) { console.error(e); this.hold(id, from, b); } return; }
+    this.held.delete(id); if (!this.held.size) this.fails = 0; this.say({ t: "got", ids: [id] });
+  }
+  /** Returns when there is nothing left to do with it, and throws when there is. */
+  private async takes(from: string, id: string, b: Bytes) {
+    const g = this.book.group, p = this.book.get(from); if (!g || !p) return; const key = await this.book.key(); let left: Partial<Left>;
+    try { left = unpack(await openMail(key, this.ends(g, from), p.psk, b.slice(0, ID), b.slice(ID))).head as unknown as Partial<Left>; } catch { return; } // It isn't from that phone, or was altered.
+    const now = Date.now(), n = this.book.unplaced.length; if (!Number.isFinite(left.at) || left.at! < now - MAIL_AGE || left.at! > now + 864e5) return;
+    await this.host.store.tx(() => { if (this.book.get(from) && this.book.firstTime(id)) take(this.host.store, left, id => this.book.firstTime(id), u => this.book.lose(u, p.name)); });
+    if (this.book.unplaced.length !== n) this.host.changed();
+  }
+  /** Tried again in a while. The relay has it too, and brings it whenever the line is new. */
+  private hold(id: string, from: string, b: Bytes) {
+    if (!this.ws || (!this.held.has(id) && this.held.size >= LIMITS.mails)) return; this.held.set(id, { from, b });
+    this.again ??= setTimeout(async () => { this.again = null; this.fails++; for (const m of [...this.held.values()]) await this.mail(m.from, m.b); }, Math.min(300_000, AGAIN.ms * 2 ** this.fails));
   }
 
   /* ---- groups that are over ---- */
