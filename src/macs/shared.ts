@@ -46,7 +46,7 @@ export class Shared implements Refs {
   me = { id: "", name: "" }; private n = 0; private clock = 0; private seen: Record<string, number> = {}; private stopped = true;
   /** Added to this Mac's clock, when the relay says that it is off. */ off = 0;
   private soften = false; private own: [string, string][] = []; private lost: { design: string; closed: any }[] = []; private again: string[] = []; private changed = new Set<number>();
-  /** Something here was stamped, and is there for the others. */ onNew: () => void = () => {};
+  /** Something here was stamped, and is there for the others. */ onNew: () => void = () => {}; onUndone: () => void = () => {};
   constructor(readonly store: Store, name: string) { store.db.exec(SCHEMA); this.me.name = name; if (this.read("me")) this.resume(); }
 
   read<T = string>(key: string): T | null { const r = this.store.get<{ value: string }>("select value from shared where key=?", key); return r && JSON.parse(r.value) as T; }
@@ -68,7 +68,7 @@ export class Shared implements Refs {
     store.run("delete from dirty"); this.write("n", this.n);
   }
   private resume() {
-    this.look(); this.stopped = false; this.watch(); this.store.last = () => this.flush(); this.store.undone = () => { this.own = []; this.lost = []; this.again = []; this.changed.clear(); if (this.read("me")) this.look(); else { this.stopped = true; this.store.last = null; this.store.tail = ""; } };
+    this.look(); this.stopped = false; this.watch(); this.store.last = () => this.flush(); this.store.undone = () => { this.own = []; this.lost = []; this.again = []; this.changed.clear(); this.onUndone(); if (this.read("me")) this.look(); else { this.stopped = true; this.store.last = null; this.store.tail = ""; } };
   }
   private look() {
     const { store } = this; this.me.id = this.read("me")!; this.n = this.read<number>("n") ?? 0; store.tail = this.read("tail") ?? ""; this.clock = store.get<{ c: number | null }>("select max(clock) c from part")!.c ?? 0;
@@ -84,6 +84,15 @@ export class Shared implements Refs {
   end() {
     for (const { table, kind } of WATCHED) for (const when of ["insert", "update", "delete"]) this.store.db.exec(`drop trigger if exists shared_${table}_${kind}_${when}`);
     for (const t of TABLES) this.store.run(`delete from ${t}`); this.stopped = true; this.store.last = null; this.store.tail = ""; this.n = this.clock = 0; this.seen = {};
+  }
+
+  /**
+   * This Mac came back from a copy, and others know more of it than it does. So it goes on as another one, and gets from them what it
+   * had been. What it changed after `had`, the last that it knows they have, is said again under the new name. Runs inside a change.
+   */
+  renew(me: string, had: number) {
+    this.stamps(); const { store } = this, old = this.me.id, again = store.all<Part & { seen: string }>("select * from part where mac=? and n>? order by n", old, had);
+    this.me.id = me; this.n = 0; this.seen = { ...this.seen, [old]: had }; this.write("me", me); store.run("insert into had values(?1,?2) on conflict do update set n=?2", old, had); for (const p of again) this.keep({ ...p, mac: me, n: ++this.n, seen: this.seen }); this.write("n", this.n);
   }
 
   /* ---- global IDs ---- */

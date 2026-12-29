@@ -74,7 +74,7 @@ type Sent = { was: (Pick<Comment, "id"> & Partial<Comment>)[]; quiet: { id: numb
 /** `out`: the boards that were noted as left out by it. */
 type Built = { build: number; out: number[] };
 type Deleted = { comment: Record<string, string | number | null>; msgs: { who: string; text: string; options: string | null; at: number }[] };
-export type Event = { seq: number; type: "board" | "comment" | "version" | "design" | "session" | "variant" | "page" | "phones"; project?: number; design?: number; board?: number; rev?: number; id?: number };
+export type Event = { seq: number; type: "board" | "comment" | "version" | "design" | "session" | "variant" | "page" | "phones" | "macs"; project?: number; design?: number; board?: number; rev?: number; id?: number };
 /** What the person can rename and archive. */
 export type Kind = "project" | "design" | "board";
 
@@ -264,7 +264,7 @@ export class Store {
 
   blob(hash: string): string {
     const b = this.get<{ body: Uint8Array }>("select body from blob where hash=?", hash);
-    if (!b) throw new Error(`Saved content ${hash} is missing.`);
+    if (!b) throw this.tail ? new UserError("This older version is still on its way from your other Mac. Try again in a while.") : new Error(`Saved content ${hash} is missing.`);
     return new TextDecoder().decode(Bun.gunzipSync(b.body as Uint8Array<ArrayBuffer>));
   }
   putBlob(html: string): string {

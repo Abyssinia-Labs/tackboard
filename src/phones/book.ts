@@ -11,6 +11,7 @@ export type Phone = { id: string; name: string; psk: Bytes; hash: string; added:
 
 export class Book {
   private mine: Pair | null = null;
+  /** The group that this Mac shares with others, if there is one. New phones go there too. */ common: () => Group | null = () => null;
   constructor(private store: Store) {}
   private run(q: string, ...a: any[]) { this.store.db.query(q).run(...a); }
   private read<T>(key: string): T | null { const r = this.store.get<{ value: string }>("select value from phones where key=?", key); return r && JSON.parse(r.value) as T; }
@@ -25,10 +26,12 @@ export class Book {
 
   get group(): Group | null { return this.read("group"); }
   /** Every time the last phone is gone, the group goes too, so the next one can't be told to belong to it. */
-  begin(): Group { const g = this.group; if (g) return g; const made = { group: toText(random(16)), me: toText(random(16)), token: toText(random(32)) }; this.write("group", made); return made; }
+  begin(): Group { const g = this.group; if (g) return g; const made = this.common() ?? { group: toText(random(16)), me: toText(random(16)), token: toText(random(32)) }; this.write("group", made); return made; }
   /** Groups that are over, which the relay wasn't told yet. */
   get ending(): Group[] { return this.read("ending") ?? []; }
-  finish() { const g = this.group; if (g) { this.write("ending", [...this.ending, g].slice(-20)); this.write("group", null); } }
+  finish() { const g = this.group; if (g) { this.write("group", null); if (g.group !== this.common()?.group) this.leave(g); } }
+  /** The relay is to be told that this Mac isn't in it any more. */
+  leave(g: Group) { this.write("ending", [...this.ending, g].slice(-20)); }
   ended(group: string) { const left = this.ending.filter(g => g.group !== group); this.write("ending", left.length ? left : null); }
 
   /** For what is left here while this Mac is away. */

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Hub } from "../src/hub";
 import { AGAIN, Phones } from "../src/phones/phones";
 import { type Design, Store } from "../src/store";
 import { random, toText } from "../src/wire/bytes";
@@ -12,7 +13,7 @@ import { Relay, until } from "./relay";
 /** The Mac is in this process, so that its disk can be full. */
 let home: string, s: Store, d: Design, me: number, r: Relay, mac: Phones, phone: Phone; const shut: string[] = [], AT = "loaf/order-page", WAS = AGAIN.ms, loud = console.error;
 const HTML = "<h1>Loaf</h1>", draw = (board: string, design = d) => s.tx(() => s.write(design, { board, name: board, w: 390, h: 600, html: HTML } as never, null));
-const start = () => { mac = new Phones({ store: s, ask: async () => { throw new Error("Nobody asks here."); }, name: () => "Studio Mac", watch: () => () => {}, changed() {} }, r.at); mac.start(); };
+const start = () => { mac = new Phones({ store: s, ask: async () => { throw new Error("Nobody asks here."); }, name: () => "Studio Mac", watch: () => () => {}, changed() {} }, new Hub(r.at)); mac.start(); };
 beforeEach(async () => {
   console.error = (e: unknown) => { shut.push(String(e)); }; home = mkdtempSync(join(tmpdir(), "tackboard-left-")); s = new Store(home); d = await s.tx(() => s.design(s.project("/k", "loaf").id, "Order page")); me = (await s.tx(() => s.session("claude", "one"))).id; await draw("basket"); await draw("menu");
   r = new Relay(); start(); await mac.invite(); let url: string | null = null; await until(() => (url = mac.view().code?.url ?? null)); phone = await Phone.with(r.at, url!); mac.cancel();

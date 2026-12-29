@@ -1,0 +1,201 @@
+/**
+ * The other Macs of the same person: connecting one, letting one go, and the lines to them. What they share is in shared.ts, and
+ * how it gets from one to the other is in link.ts.
+ */
+import type { Caller, Ear, State, Welcome } from "../caller";
+import { UserError, VERSION } from "../config";
+import type { Hub } from "../hub";
+import { Awake } from "../phones/awake";
+import type { Store } from "../store";
+import { type Bytes, fromText, random, toText } from "../wire/bytes";
+import type { Pair } from "../wire/hpke";
+import { CODE_MS, hashOf } from "../wire/keys";
+import { type FromRelay, type Here, ID, LIMITS, MACS, type ToRelayFromMac, type Why } from "../wire/relay";
+import { type Head, TALK } from "../wire/session";
+import { Cargo, type Coming } from "./cargo";
+import { Circle, type Peer } from "./circle";
+import { codeOf, newMacCode, placeOf, secretOf, shown } from "./code";
+import { Link } from "./link";
+import { type Lost, Meeting, type Side } from "./meeting";
+import { type Repo, repoOf } from "./repo";
+import type { Part, Shared } from "./shared";
+
+export type Host = { store: Store; shared: Shared; name(): string; /** Which computer this is. */ mark: string; /** What others lock things for this Mac with. */ key(): Promise<Pair>; changed(): void; /** This Mac has left a group. */ leave(g: { group: string; me: string; token: string }): void };
+type Unasked = ToRelayFromMac extends infer M ? (M extends { q: number } ? Omit<M, "q"> : never) : never;
+type Answer = Extract<FromRelay, { q: number }>;
+const AWAY = "The server that brings your Macs together can’t be reached. Check that this Mac is online.";
+const textId = () => toText(random(16));
+
+export class Macs implements Ear {
+  readonly circle: Circle; readonly cargo: Cargo; readonly links = new Map<string, Link>(); line: Caller | null = null; key: Pair | null = null; readonly shared: Shared; readonly store: Store;
+  private awake = new Awake("-i"); private stopped = false; private timer: Timer | null = null; private q = 0; private asked = new Map<number, (a: Answer | null) => void>(); private kept = new Map<string, (ok: boolean | null) => void>(); private boxes: Promise<unknown> = Promise.resolve(); private lines = new Map<string, string>(); private isWhole: boolean | null = null; private spread = false;
+  private code: { text: string; until: number; meeting: Meeting | null; used: boolean; timer: Timer } | null = null; private meeting: Meeting | null = null;
+  /** The last Mac that was connected here, for the screen that says so. */ joined: string | null = null; /** Somebody on another Mac disconnected this one. */ private wasLeft: string | null = null;
+  constructor(readonly host: Host, private hub: Hub) {
+    this.shared = host.shared; this.store = host.store; this.circle = new Circle(host.store, host.shared); this.cargo = new Cargo(host.store, host.shared); hub.ears.push(this);
+    this.shared.onUndone = () => this.circle.forget(); this.shared.onNew = () => this.news();
+  }
+  get name() { return this.host.name(); }
+  get me(): string | null { return this.circle.group?.me ?? null; }
+  get group(): string | null { return this.circle.group?.group ?? null; }
+  /** Things can be left at the relay. */
+  get ready() { return this.line?.state === "on" && this.line.can.includes(MACS); }
+  /** Every board that this Mac knows of is here, with what is on it. */
+  get whole(): boolean { return (this.isWhole ??= !this.cargo.lacks(1).length); }
+
+  async start() {
+    this.key = await this.host.key(); if (this.shared.on && this.shared.read("mark") !== this.host.mark) await this.copied();
+    if (this.circle.any) await this.store.tx(() => {}); /* What an older version wrote meanwhile gets its stamps. */ this.settle();
+  }
+  stop() { this.stopped = true; if (this.timer) clearInterval(this.timer); for (const l of this.links.values()) l.stop(); this.cancel(); this.awake.set(false); }
+  /** This is another computer than the one that was connected: its data was copied here. That one goes on, and this one has to connect anew. */
+  private copied() { return this.store.tx(() => { for (const p of this.circle.all()) this.circle.remove(p.id); this.shared.end(); }); }
+
+  /** Holds a line while there is another Mac, or while one is being connected. */
+  private settle() {
+    if (this.stopped) return; const g = this.circle.group, any = this.circle.any;
+    for (const [id, l] of this.links) if (!this.circle.get(id)) { l.stop(); this.links.delete(id); } for (const p of this.circle.all()) if (!this.links.has(p.id)) { const l = new Link(this, p.id); this.links.set(p.id, l); const at = [...this.lines].find(([, d]) => d === p.id); if (at) l.came(at[0]); }
+    if (g && (any || this.connecting)) { if (this.line?.g.group !== g.group) this.hang(); this.line = this.hub.open("macs", g, this.circle.first); this.timer ??= setInterval(() => this.beat(), 1000); } else this.hang(); this.settled(); this.host.changed();
+  }
+  private hang() { const l = this.line; this.line = null; if (l) this.hub.close("macs", l.g.group); if (this.timer) clearInterval(this.timer); this.timer = null; }
+  private get connecting() { return !!this.meeting || !!this.code; }
+  private beat() { const now = Date.now(); for (const l of this.links.values()) l.beat(now); }
+  /** While something still has to go out, this Mac doesn't go to sleep by itself. */
+  settled() { this.awake.set(!this.stopped && [...this.links.values()].some(l => l.busy)); }
+
+  /* ---- connecting ---- */
+
+  /** What each says first. Neither has shown anything else by then. */
+  private about = (): Head => ({ v: TALK, app: VERSION, name: this.name, mark: this.host.mark, macs: this.circle.all().length, designs: this.store.overview().reduce((n, p) => n + p.designs.length, 0) });
+  /** Shows a code. The one before it is no good from then on. */
+  async invite() {
+    this.room(); this.cancel(); const text = newMacCode(), until = Date.now() + CODE_MS, place = await placeOf(secretOf(text)), code: NonNullable<Macs["code"]> = { text, until, meeting: null, used: false, timer: setTimeout(() => { if (this.code === code) this.cancel(); }, CODE_MS) }; this.code = code;
+    code.meeting = this.meet(place, "host", CODE_MS, () => { if (this.code === code) this.cancel(); }, () => {}); this.host.changed();
+  }
+  private room() { if (this.circle.all().length >= LIMITS.leads - 1) throw new UserError(`${LIMITS.leads} Macs belong together already. Disconnect one first.`); }
+  cancel() { const c = this.code; this.code = null; if (c) { clearTimeout(c.timer); c.meeting?.end(); } this.host.changed(); if (!this.circle.any) this.settle(); }
+  /** Connects to the Mac that shows this code. Returns once it is connected. */
+  async type(typed: string): Promise<string> {
+    const text = codeOf(typed); if (!text) throw new UserError("A code has 16 letters and digits. Look again on your other Mac."); if (text === this.code?.text) throw new UserError("That is the code on this Mac. Type it on your other Mac."); this.room(); this.meeting?.end(); const place = await placeOf(secretOf(text));
+    try { return await new Promise<string>((ok, no) => { const late = setTimeout(() => no(new UserError("Your other Mac doesn’t answer. Is Tackboard still open there?")), 20_000), m = (this.meeting = this.meet(place, "guest", CODE_MS, name => { clearTimeout(late); ok(name); }, why => { clearTimeout(late); no(why instanceof Error ? why : new UserError(why === "nobody" ? "No Mac shows this code. Look again, or show a new one there." : why === "offline" ? AWAY : "The line to your other Mac broke. Try it again.")); })); void m; }); }
+    finally { const m = this.meeting; this.meeting = null; m?.end(); this.settle(); }
+  }
+  /**
+   * Both are at the same place, and each has proven to the other that it knows the secret. One of them takes the other in: the one
+   * that belongs to more Macs already, or the one that showed the code.
+   */
+  private meet(place: Awaited<ReturnType<typeof placeOf>>, side: Side, ms: number, done: (name: string) => void, lost: (why: Lost | "gone" | Error) => void): Meeting {
+    let them: Head | null = null, joining: { id: string; token: string } | null = null, given: Peer["id"] | null = null, finished = false;
+    const fail = (e: unknown) => { const why = e instanceof UserError ? e.message : (console.error(e), "That didn’t work. Try it again."); m.say({ no: why }); setTimeout(() => lost(new UserError(why)), 100); };
+    const over = async (name: string) => { if (finished) return; finished = true; this.joined = name; this.wasLeft = null; this.settle(); await Bun.sleep(300); done(name); };
+    const m: Meeting = new Meeting(this.hub.go, place, side, ms, this.about(), {
+      changed: () => this.host.changed(), lost: async why => { if (finished) return; if (given) { const id = given; given = null; await this.out(id); } if (side === "guest" || why !== "gone") lost(why); },
+      open: h => { them = h; void (async () => {
+        if (h.v !== TALK) throw new UserError(`Tackboard ${String(h.app)} is on your other Mac, and ${VERSION} is here. Update the older one first.`); if (h.mark === this.host.mark) throw new UserError("That code is from this Mac. Type it on your other Mac.");
+        const theirs = Number(h.macs) || 0, mine = this.circle.all().filter(p => p.mark !== h.mark).length; if (theirs && mine && !this.circle.all().some(p => p.mark === h.mark)) throw new UserError("Both Macs are connected to others already. Disconnect one of them first.");
+        if (side === "host" ? theirs > 0 && !mine : !mine || theirs > 0) { joining = { id: textId(), token: toText(random(32)) }; m.say({ join: { id: joining.id, hash: await hashOf(fromText(joining.token)!), self: this.self(), key: toText(this.key!.pub) } }); }
+      })().catch(fail); },
+      take: async h => { try {
+        if (typeof h.no === "string") return lost(new UserError(h.no));
+        if (h.join && them) { const j = h.join as Record<string, string>; given = j.id!; const welcome = await this.takeIn(j, them); m.say({ in: welcome }); setTimeout(() => { if (!finished && given) { const id = given; given = null; void this.out(id); } }, 15_000); }
+        else if (h.in && joining && them) { await this.goIn(h.in as Welcomed, joining); m.say({ saved: 1 }); await over(String(them.name)); }
+        else if (h.saved && given && them) { if (this.code && this.code.meeting === m) this.code.used = true; await over(String(them.name)); }
+      } catch (e) { fail(e); } },
+    });
+    return m;
+  }
+  /** What this Mac's changes will be stamped with. */
+  private self(): string { return this.shared.on ? this.shared.me.id : (this.shared.read("next") ?? (() => { const id = textId(); this.shared.write("next", id); return id; })()); }
+  private begin(repos: Map<number, Repo>) { if (this.shared.on) return; for (const [id, r] of repos) this.setRepo(id, r); const self = this.self(); this.shared.write("next", null); this.shared.begin(self, `-${new Bun.CryptoHasher("sha256").update(self).digest("hex").slice(0, 3)}`); this.shared.write("mark", this.host.mark); }
+  private setRepo(id: number, r: Repo) { const had = this.store.get<Repo>("select origin, first from repo where project_id=?", id); if (!had || had.origin !== r.origin || (r.first && had.first !== r.first)) this.store.run("insert into repo values(?1,?2,?3) on conflict do update set origin=?2, first=coalesce(?3,first)", id, r.origin, r.first); }
+  /** What the projects here are known by, so the same ones find each other. */
+  private async repos(): Promise<Map<number, Repo>> { const out = new Map<number, Repo>(); if (this.shared.on) return out; const all = this.store.all<{ id: number; key: string }>("select id, key from project"); for (let i = 0; i < all.length; i += 8) await Promise.all(all.slice(i, i + 8).map(async p => { const r = await repoOf(p.key); if (r) out.set(p.id, r); })); return out; }
+  private async takeIn(j: Record<string, string>, them: Head): Promise<Welcomed> {
+    const { id, hash, self, key } = j; if (fromText(id, ID) === null || fromText(hash, 32) === null || fromText(self, 16) === null || fromText(key, 65) === null) throw new Error("Not understood");
+    for (const p of this.circle.all()) if (p.mark === them.mark) await this.out(p.id); this.room(); // The same computer again, so it isn't there twice.
+    if (!this.circle.group) this.circle.group = this.common() ?? { group: textId(), me: textId(), token: toText(random(32)) }; const g = this.circle.group!; this.line = this.hub.open("macs", g, true);
+    for (let i = 0; i < 100 && this.line.state !== "on"; i++) await Bun.sleep(100); if (this.line.state !== "on") throw new UserError(AWAY); if (!this.line.can.includes(MACS)) throw new UserError("Our server isn’t ready for this yet. Try it again later.");
+    if (!(await this.ask({ t: "add", id: id!, hash: hash!, lead: true }) as { ok?: boolean } | null)?.ok) throw new UserError("Your other Mac couldn’t be added. Try it again.");
+    const psk = random(32), name = String(them.name).slice(0, 60), mark = String(them.mark), app = String(them.app).slice(0, 20), others = this.circle.all().map(p => ({ id: p.id, self: p.self, name: p.name, key: toText(p.key), hash: p.hash, mark: p.mark, app: p.app, psk: toText(random(32)) }));
+    const repos = await this.repos(); await this.store.tx(() => { this.begin(repos); this.circle.add({ id: id!, self: self!, name, psk, key: fromText(key)!, hash: hash!, mark, app, lent: false }); });
+    for (const o of others) void this.links.get(o.id)?.tell({ met: { id, self, name, key, hash, mark, app, psk: o.psk } });
+    return { group: g.group, macs: [{ id: g.me, self: this.shared.me.id, name: this.name, key: toText(this.key!.pub), hash: await hashOf(fromText(g.token)!), mark: this.host.mark, app: VERSION, psk: toText(psk) }, ...others.map(o => ({ ...o, lent: true }))] };
+  }
+  private async goIn(w: Welcomed, me: { id: string; token: string }) {
+    const macs = w.macs.map(peerOf); if (fromText(w.group, ID) === null || !macs.length || macs.some(m => !m)) throw new Error("Not understood"); for (const p of this.circle.all()) await this.out(p.id);
+    const repos = await this.repos(); await this.store.tx(() => { this.begin(repos); this.circle.group = { group: w.group, me: me.id, token: me.token }; for (const p of macs) this.circle.add(p!); }); this.settle();
+  }
+  /** The group that phones of this Mac are in already. */ common: () => { group: string; me: string; token: string } | null = () => null;
+
+  /* ---- letting go ---- */
+
+  /** This Mac and that one go on by themselves. Both keep what they have. */
+  async disconnect(id: string) { const l = this.links.get(id); if (!this.circle.get(id)) return; if (l?.talk) { void l.talk.say({ bye: this.name }); await Bun.sleep(150); } for (const o of this.links.values()) if (o.id !== id) void o.tell({ gone: id }); await this.out(id); }
+  /** Its key is gone here first, so it doesn't matter whether the relay hears of it. */
+  private async out(id: string) {
+    await this.store.tx(() => { this.circle.remove(id); this.forgetComing(id); if (!this.circle.any) this.alone(); }); this.line?.say({ t: "remove", q: ++this.q, id }); if (!this.circle.any) await Bun.sleep(20); this.settle();
+  }
+  /** The last one is gone. Runs inside a change. */
+  private alone() { const g = this.circle.group; this.shared.end(); this.isWhole = null; if (g) queueMicrotask(() => setTimeout(() => this.host.leave(g), 50)); }
+  /** Another Mac put this one out. */
+  private async thrownOut(by: string | null) {
+    if (!this.circle.any) return; this.wasLeft = by ?? this.circle.all()[0]!.name; await this.store.tx(() => { for (const p of this.circle.all()) { this.circle.remove(p.id); this.forgetComing(p.id); } this.shared.end(); }); this.isWhole = null; this.settle();
+  }
+
+  /* ---- the line to the relay ---- */
+
+  welcome(c: Caller, m: Welcome) {
+    if (c !== this.line) return; this.lines.clear(); this.shared.off = Math.abs(c.off) > 5000 ? c.off : 0; this.kept.clear(); if (!c.can.includes(MACS)) return;
+    c.say({ t: "more" }); for (const p of this.circle.all()) if (Array.isArray(m.leads) && !m.leads.includes(p.id)) void this.ask({ t: "add", id: p.id, hash: p.hash, lead: true }).then(a => { if (a && "ok" in a && !a.ok && this.circle.get(p.id)) { this.wasLeft = p.name; void this.out(p.id); } }); // Lost by the relay, or it has left meanwhile.
+    for (const l of this.links.values()) l.fill();
+  }
+  came(c: Caller, l: Here) { if (c !== this.line) return; this.lines.set(l.line, l.device); this.links.get(l.device)?.came(l.line); }
+  went(c: Caller, l: Here) { if (c !== this.line) return; this.lines.delete(l.line); this.links.get(l.device)?.went(l.line); }
+  live(c: Caller, line: string, body: Bytes) { if (c === this.line) this.links.get(this.lines.get(line) ?? "")?.live(line, body); }
+  text(c: Caller, m: FromRelay) {
+    if (c !== this.line) return; if (m.t === "kept" || m.t === "full") { this.kept.get(m.id)?.(m.t === "kept"); this.kept.delete(m.id); } else if ("q" in m) { this.asked.get(m.q)?.(m); this.asked.delete(m.q); }
+    else if (m.t === "page" && m.more) this.boxes = this.boxes.then(() => { this.line?.say({ t: "more" }); });
+  }
+  /** What waited here is taken one after the other, in the order it was left. */
+  box(c: Caller, from: string, b: Bytes) { if (c !== this.line || b.length <= 8 + ID + 1) return; const n = new DataView(b.buffer, b.byteOffset).getFloat64(0), id = b.slice(8, 8 + ID), body = b.slice(8 + ID + 1); this.boxes = this.boxes.then(async () => { const l = this.links.get(from); if (l) await l.boxed(n, id, body); else this.had([n]); }).catch(e => console.error(e)); }
+  dropped(c: Caller) { if (c !== this.line) return; for (const f of this.asked.values()) f(null); this.asked.clear(); for (const f of this.kept.values()) f(null); this.kept.clear(); this.lines.clear(); for (const l of this.links.values()) l.dropped(); }
+  changed() { if (this.line?.state === "out" && this.circle.any) void this.thrownOut(null); this.host.changed(); }
+  send(line: string, b: Bytes) { this.line?.send(line, b); }
+  calm = (): Promise<void> => this.line?.calm() ?? Promise.resolve();
+  /** Asks the relay for something. Null: it can't be reached. */
+  ask(m: Unasked): Promise<Answer | null> { const c = this.line; if (!c || c.state !== "on") return Promise.resolve(null); const q = ++this.q; return new Promise(ok => { const late = setTimeout(() => { this.asked.delete(q); ok(null); }, 10_000); this.asked.set(q, a => { clearTimeout(late); ok(a); }); c.say({ ...m, q } as ToRelayFromMac); }); }
+  async may(to: string, sort: number, bytes: number, n: number): Promise<Why | "lost" | null> { const a = await this.ask({ t: "room", to, sort, bytes, n }); return a?.t === "room" ? a.why : "lost"; }
+  /** True once the relay has it, false when it doesn't take it, null when the line broke. */
+  keep(id: string, b: Bytes): Promise<boolean | null> { return new Promise(ok => { const late = setTimeout(() => { this.kept.delete(id); ok(null); }, 20_000); this.kept.set(id, x => { clearTimeout(late); ok(x); }); this.line?.put(b); if (!this.line) ok(null); }); }
+  had(ns: number[]) { this.line?.say({ t: "had", ns }); }
+
+  /* ---- what the links tell ---- */
+
+  private news() { for (const l of this.links.values()) l.news(); this.settled(); }
+  opened(_: Link) {}
+  /** Something came in. The other Macs may not have it yet. */
+  took(from: Link, _: Part[]) { this.isWhole = null; if (this.links.size > 1 && !this.spread) { this.spread = true; setTimeout(() => { this.spread = false; for (const l of this.links.values()) if (l !== from) l.news(); }, 50); } this.host.changed(); }
+  /** Nothing more to ask it for. */
+  full(l: Link) { if (this.whole) for (const x of this.links.values()) x.whole(); void l; }
+  /** The designs that are on their way from it. */
+  listed(_: Link, __: Coming[], ___: number) {}
+  private forgetComing(_: string) {}
+  /** Others know more of this Mac than it does itself: it was set back to a copy. */
+  async again(had: number) { await this.store.tx(() => this.shared.renew(textId(), had)); for (const l of this.links.values()) l.talk?.end(); }
+  async other(l: Link, h: Head, _: Bytes): Promise<boolean> {
+    if (typeof h.bye === "string") { this.wasLeft = h.bye; await this.out(l.id); return true; }
+    if (typeof h.gone === "string") { if (this.circle.get(h.gone)) await this.out(h.gone); return true; }
+    if (h.met) { const p = peerOf({ ...(h.met as Card), lent: true }); if (p && p.id !== this.me && !this.circle.get(p.id)) { for (const o of this.circle.all()) if (o.mark === p.mark) this.circle.remove(o.id); this.circle.add(p); this.settle(); } return true; }
+    return true; // A newer one says something this one doesn't know.
+  }
+
+  /** For the screens. */
+  view() {
+    const c = this.code; return { state: (this.line?.state ?? "off") as State, name: this.name, joined: this.joined, left: this.wasLeft, macs: this.circle.all().map(p => { const l = this.links.get(p.id); return { id: p.id, name: p.name, here: !!l?.talk, seen: p.seen, app: p.app, behind: (this.shared.had[p.self] ?? 0) < p.top, full: l?.full ?? null, level: l?.level ?? false }; }),
+      /** Only once the relay knows the place, or whoever is quick finds nobody. */ code: c && !c.used ? { text: c.meeting?.ready ? shown(c.text) : null, until: c.until } : null };
+  }
+  seenJoined() { this.joined = null; this.wasLeft = null; this.host.changed(); }
+}
+type Card = { id: string; self: string; name: string; key: string; hash: string; mark: string; app: string; psk: string; lent?: boolean };
+type Welcomed = { group: string; macs: Card[] };
+function peerOf(c: Card) { const psk = fromText(c?.psk, 32), key = fromText(c?.key, 65); if (!psk || !key || fromText(c.id, ID) === null || fromText(c.self, 16) === null || fromText(c.hash, 32) === null) return null; return { id: c.id, self: c.self, name: String(c.name).slice(0, 60), key, hash: c.hash, mark: String(c.mark).slice(0, 80), app: String(c.app).slice(0, 20), psk, lent: !!c.lent }; }

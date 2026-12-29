@@ -9,6 +9,10 @@ import { Images } from "./images";
 import { usable } from "./inside";
 import { Mcp } from "./mcp";
 import { allowed } from "./phones/allowed";
+import { Hub } from "./hub";
+import { Macs } from "./macs/macs";
+import { markOf } from "./macs/mark";
+import { Shared } from "./macs/shared";
 import { Phones } from "./phones/phones";
 import { Shots, browserHere } from "./shots";
 import { Store, type Comment, type Event, type Session } from "./store";
@@ -27,7 +31,7 @@ export function page(html: string): string {
 
 export async function serve() {
   const ui = await screens();
-  const store = new Store(HOME), deliver = new Deliver(store), shots = new Shots(join(HOME, "pictures"), LOCAL), images = new Images(join(HOME, "images")), phones: Phones = new Phones({ store, name: macName, ask: (what, b) => forPhones(what, b), watch: (o, put, reload) => watch(o, put, reload), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "phones" }]); } }), mcp = new Mcp(store, deliver, shots, images, phones);
+  const store = new Store(HOME), deliver = new Deliver(store), shots = new Shots(join(HOME, "pictures"), LOCAL), images = new Images(join(HOME, "images")), hub = new Hub(), shared = new Shared(store, macName()), phones: Phones = new Phones({ store, name: macName, ask: (what, b) => forPhones(what, b), watch: (o, put, reload) => watch(o, put, reload), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "phones" }]); } }, hub), macs = new Macs({ store, shared, name: macName, mark: await markOf(), key: () => phones.book.key(), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, leave: g => phones.leave(g) }, hub), mcp = new Mcp(store, deliver, shots, images, phones);
   const flush = setInterval(() => { try { store.flushSeen(); } catch (e) { console.error(e); } }, 30_000);
   const started = Date.now();
   /** The last events, so a page that was away for a moment catches up instead of loading everything again. */
@@ -87,6 +91,11 @@ export async function serve() {
     "phone-code-over": async () => { phones.cancel(); return phones.view(); },
     "phone-out": async b => { phones.disconnect(String(b.id)); return phones.view(); },
     "phone-words-seen": async b => { phones.seenUnplaced(String(b.id)); return phones.view(); },
+    "mac-code": async () => { await macs.invite(); return macs.view(); },
+    "mac-type": async b => { await macs.type(String(b.code ?? "")); return macs.view(); },
+    "mac-over": async () => { macs.cancel(); return macs.view(); },
+    "mac-out": async b => { await macs.disconnect(String(b.id)); return macs.view(); },
+    "mac-seen": async () => { macs.seenJoined(); return macs.view(); },
     "keep-awake": async b => { phones.keepAwake(b.on === true); return phones.view(); },
   };
   /** One design, as a page shows it. */
@@ -171,6 +180,7 @@ export async function serve() {
     if (path === "/api/brief") return Response.json(store.brief(store.resolve(url.searchParams.get("ref") ?? "").design));
     if (path === "/api/archive" && r.method === "GET") return Response.json(store.archive());
     if (path === "/api/design") return Response.json(designAt(url.searchParams.get("ref") ?? "", Number(url.searchParams.get("version") ?? 0)));
+    if (path === "/api/macs") return Response.json(macs.view(), { headers: { "cache-control": "no-store" } });
     if (path === "/api/phones") return Response.json(phones.view(), { headers: { "cache-control": "no-store" } });
     if (path.startsWith("/picture/")) {
       const f = await pictureAt(path.slice(9)); if (!f) return text("Not found", 404);
@@ -200,11 +210,11 @@ export async function serve() {
     });
   } catch (e) { store.close(); throw e; }
 
-  phones.start();
+  phones.book.common = () => macs.circle.group; macs.common = () => phones.book.group; phones.start(); void macs.start();
   let stopping = false;
   async function stop(code: number) {
     if (stopping) return; stopping = true;
-    clearInterval(flush); phones.stop(); deliver.stop(); shots.stop();
+    clearInterval(flush); macs.stop(); phones.stop(); hub.stop(); deliver.stop(); shots.stop();
     await Promise.race([server.stop(false), Bun.sleep(800)]);
     try { store.close(); } catch {}
     process.exit(code);

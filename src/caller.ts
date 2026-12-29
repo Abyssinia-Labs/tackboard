@@ -19,7 +19,7 @@ export const dial = (go: string, g: Group, create: boolean) => { const ws = new 
 
 export class Caller {
   state: State = "off"; /** What the relay says it can do. Empty before it answered, and for one from before. */ can: string[] = []; /** How far its clock is from this one. */ off = 0;
-  /** Whether this Mac makes the group when the relay doesn't have it. */ makes = true;
+  /** Why the last line ended. */ why = 0; /** Whether this Mac makes the group when the relay doesn't have it. */ makes = true;
   private ws: WebSocket | null = null; private stopped = false; private heard = 0; private pinged = 0; private ticked = 0; private tries = 0; private retry: Timer | null = null; private tick: Timer | null = null;
   private queue: Bytes[] = []; private n = this.bucket("n"); private bytes = this.bucket("bytes"); private later: Timer | null = null; private room: (() => void)[] = [];
   constructor(readonly g: Group, private go: string, private ears: Ear[]) {}
@@ -43,10 +43,10 @@ export class Caller {
   }
   private drop() { const ws = this.ws; this.ws = null; for (const e of this.ears) e.dropped(this); this.queue = []; if (this.later) clearTimeout(this.later); this.later = null; this.free(); if (ws) { ws.onclose = null; try { ws.close(); } catch {} } }
   private lost(code: number, created: boolean, now = false) {
-    this.drop(); if (this.stopped) return; const was = this.state; this.state = code === CLOSED.old ? "old" : code === CLOSED.out ? "out" : "lost";
+    this.why = code; this.drop(); if (this.stopped) return; const was = this.state; this.state = code === CLOSED.old ? "old" : code === CLOSED.out ? "out" : "lost";
     if (code === CLOSED.ended && !created && this.makes) { this.state = "calling"; return this.connect(true); } // The relay has forgotten this group, or never had it.
     const wait = now ? 0 : code === CLOSED.old ? 3600_000 : Math.max(code === CLOSED.much ? 30_000 : 0, Math.min(60_000, 1000 * 2 ** this.tries++)) * (.7 + Math.random() * .6);
-    this.retry = setTimeout(() => { this.retry = null; this.connect(); }, wait); if (was !== this.state) for (const e of this.ears) e.changed();
+    this.retry = setTimeout(() => { this.retry = null; this.connect(); }, wait); if (was !== this.state || code === CLOSED.ended) for (const e of this.ears) e.changed();
   }
   say(m: ToRelay) { try { this.ws?.send(JSON.stringify(m)); } catch {} }
   /** To a line that is open now. */

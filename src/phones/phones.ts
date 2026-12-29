@@ -3,8 +3,9 @@
  * call this Mac. What comes in over that line is a stranger's until it opens with a key that this Mac shares with one phone, and
  * then it can ask for what is in allowed.ts.
  */
-import { Caller, type Ear, type Group, type State, dial } from "../caller";
-import { GO, UserError, VERSION } from "../config";
+import { type Caller, type Ear, type Group, type State, dial } from "../caller";
+import type { Hub } from "../hub";
+import { UserError, VERSION } from "../config";
 import type { Event, Store } from "../store";
 import { type Bytes, fromText, toText } from "../wire/bytes";
 import { CODE_MS, type Code, type Keys, codeKeys, codeText, hashOf, newCode } from "../wire/keys";
@@ -66,11 +67,12 @@ export class Phones implements Ear {
   private sweeping: Timer | null = null; private sweeps = 0;
   /** Mail is taken one after the other, in the order it was left. */ private mails: Promise<unknown> = Promise.resolve();
   /** Mail that couldn't be saved yet. */ private held = new Map<string, { on: Caller; from: string; b: Bytes; tries: number }>(); private again: Timer | null = null; private fails = 0; /** How often a line was lost. */ private drops = 0;
-  constructor(private host: Host, private go = GO) { this.book = new Book(host.store); }
+  private go: string;
+  constructor(private host: Host, private hub: Hub) { this.go = hub.go; this.book = new Book(host.store); hub.ears.push(this); }
 
   get state(): State { return this.line?.state ?? "off"; }
   start() { this.settle(); this.sweep(); }
-  stop() { this.stopped = true; if (this.codeTimer) clearTimeout(this.codeTimer); if (this.sweeping) clearTimeout(this.sweeping); this.close(true); this.awake.set(false); }
+  stop() { this.stopped = true; if (this.codeTimer) clearTimeout(this.codeTimer); if (this.sweeping) clearTimeout(this.sweeping); this.close(); this.awake.set(false); }
 
   /** For the screens. */
   view() {
@@ -104,18 +106,18 @@ export class Phones implements Ear {
   /** Calls the relay or hangs up, as it is needed now, and says who is in the group. */
   private settle() {
     if (this.stopped) return; const any = this.book.any; this.awake.set(any && this.book.awake);
-    if (any || this.code) { const g = this.book.begin(); if (this.line?.g.group !== g.group) { this.close(); this.line = new Caller(g, this.go, [this]); } if (this.state === "on") this.members(); else this.line!.up(); }
+    if (any || this.code) { const g = this.book.begin(); if (this.line?.g.group !== g.group) this.close(); const on = this.state === "on"; this.line = this.hub.open("phones", g); if (on) this.members(); }
     else { this.close(); if (this.book.group) { this.book.finish(); this.sweeps = 0; this.sweep(); } }
     this.host.changed();
   }
-  private close(stop = false) { this.line?.down(stop); this.line = null; }
+  private close() { const l = this.line; this.line = null; if (l) this.hub.close("phones", l.g.group); }
   private members() {
     const c = this.code, all: Member[] = this.book.all().map(({ id, hash }) => ({ id, hash })); if (c && c.until > Date.now()) all.push({ id: c.keys.id, hash: c.hash, ms: c.until - Date.now() }); this.line?.say({ t: "members", all });
   }
 
   /* ---- the line to the relay ---- */
 
-  welcome() { this.members(); }
+  welcome(c: Caller) { if (c === this.line) this.members(); }
   changed() { this.host.changed(); }
   dropped(c: Caller) { this.drops++; this.held.clear(); if (this.again) clearTimeout(this.again); this.again = null; this.fails = 0; for (const [id, l] of this.lines) if (l.on === c) { l.talk?.end(); this.lines.delete(id); } }
   went(_: Caller, m: Here) { const l = this.lines.get(m.line); if (!l) return; this.lines.delete(m.line); l.talk?.end(); if (l.talk && this.book.get(l.device)) this.book.saw(l.device); if (this.code?.used && this.code.keys.id === l.device) this.cancel(); else this.host.changed(); }
@@ -181,6 +183,8 @@ export class Phones implements Ear {
 
   /* ---- groups that are over ---- */
 
+  /** This Mac has left one, and the relay is told as soon as it can be. */
+  leave(g: Group) { this.book.leave(g); this.sweeps = 0; this.sweep(); }
   /** Tells the relay to forget a group. If it can't be reached this is tried again, and the group's phones are locked out here either way. */
   private sweep() {
     if (this.sweeping || this.stopped) return; const g = this.book.ending[0]; if (!g) return; let done = false;
