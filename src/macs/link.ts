@@ -16,21 +16,23 @@ import { Talk } from "./talk";
 const PARTS = 96 * 1024, AHEAD = 6;
 /** How much of a parcel goes into one message that waits at the relay. */
 const CHUNK = 120 * 1024;
+/** "Call me again", from the one that is called. It isn't locked, because there is no line then. The most somebody else could do with it is what they can do anyway: cut the line. */
+const AGAIN = 0;
 /** `answer`: how long until a Mac that says nothing counts as asleep. `rest`: how long until a second change goes with the first. */
 export const WAIT = { answer: 8000, rest: 400, again: 3600_000 };
 type Parcel = { head: Head; pieces: (Bytes | undefined)[]; ns: number[] };
 
 export class Link {
   talk: Talk | null = null; /** Why the relay takes no more for it. */ full: Why | null = null; line: string | null = null;
-  private answered: Awaited<ReturnType<typeof call>>["answered"] | null = null; private confirm: Awaited<ReturnType<typeof answer>>["confirmed"] | null = null; private hellos = new Bucket(1, 10, Date.now()); private turn: Promise<unknown> = Promise.resolve(); private hailed = 0;
+  private answered: Awaited<ReturnType<typeof call>>["answered"] | null = null; private confirm: Awaited<ReturnType<typeof answer>>["confirmed"] | null = null; private hellos = new Bucket(1, 10, Date.now()); private turn: Promise<unknown> = Promise.resolve(); private hailed = 0; private beaten = Date.now(); private pinged = 0;
   /** How far it was sent over this line, and what of that it hasn't confirmed. */ private sent: Record<string, number> = {}; private flying: { mac: string; to: number; at: number }[] = []; private pumping = false; private more = false; private room: (() => void) | null = null;
-  private asking: string[] | null = null; private none = new Set<string>(); private told = "";
+  private asking: string[] | null = null; private none = new Set<string>(); private told = ""; private offered = "";
   private parcels = new Map<string, Parcel>(); private filling = false; private fillAgain = false; private fillLater: Timer | null = null; private cleared = 0; private receipt: string | null = null; private receiptLater: Timer | null = null; private listed = 0;
   constructor(private m: Macs, readonly id: string) {}
   get p(): Peer { return this.m.circle.get(this.id)!; }
   private get there() { return this.m.links.get(this.id) === this; }
   private ends = (): Ends => { const me = this.m.me!; return me < this.id ? { group: this.m.group!, host: this.id, guest: me } : { group: this.m.group!, host: me, guest: this.id }; };
-  private head = (): Head => { const { shared, circle } = this.m; return { v: TALK, app: VERSION, name: this.m.name, self: shared.me.id, had: shared.had, names: circle.names(), key: toText(this.m.key!.pub), whole: this.m.whole }; };
+  private head = (): Head => { const { shared, circle } = this.m; this.offered = JSON.stringify(shared.had) + this.m.whole; return { v: TALK, app: VERSION, name: this.m.name, self: shared.me.id, had: shared.had, names: circle.names(), key: toText(this.m.key!.pub), whole: this.m.whole }; };
 
   /* ---- the locked line ---- */
 
@@ -47,31 +49,34 @@ export class Link {
   live(line: string, b: Bytes) { if (line === this.line) this.turn = this.turn.then(() => (this.line === line && this.there ? this.hear(line, b) : undefined)).catch(() => {}); }
   private async hear(line: string, b: Bytes) {
     if (isHello(b)) { if (this.m.me! < this.id || !this.hellos.take(1, Date.now())) return; const t = this.talk; this.talk = null; t?.end(); const a = await answer(this.ends(), this.p.psk, b, pack(this.head())); this.confirm = a.confirmed; this.hailed = Date.now(); return this.m.send(line, a.bytes); }
+    if (b.length === 1 && b[0] === AGAIN) { if (this.m.me! < this.id && this.hellos.take(1, Date.now()) && !this.answered) { const t = this.talk; this.talk = null; t?.end(); await this.hail(); } return; }
     if (this.talk) return void this.talk.pipe.hear(b);
     if (this.answered) {
       const f = this.answered; let said: Bytes, confirm; try { ({ said, confirm } = await f(b)); } catch { if (this.answered === f) this.nextKey(); return; } this.answered = null; const first = await confirm(pack(this.head())); if (this.line !== line) return;
       const open = this.start(line, first.locks); this.m.send(line, first.bytes); return open(unpack(said).head);
     }
-    if (!this.confirm) return; const f = this.confirm; this.confirm = null; const { said, locks } = await f(b); if (this.line === line) return this.start(line, locks)(unpack(said).head);
+    if (!this.confirm) return this.again(); const f = this.confirm; this.confirm = null; const { said, locks } = await f(b); if (this.line === line) return this.start(line, locks)(unpack(said).head);
   }
   private start(line: string, locks: ConstructorParameters<typeof Pipe>[0]) {
-    const talk: Talk = new Talk(new Pipe(locks, x => this.m.send(line, x), (h, body) => talk.hear(h, body), () => talk.end()), () => this.m.calm(), async (h, body) => void (await this.take(h, body)), () => { if (this.talk === talk) { this.talk = null; this.m.host.changed(); if (this.line === line && this.m.me! < this.id) setTimeout(() => { if (this.line === line && !this.talk) void this.hail(); }, 500); this.fill(); } });
-    return (h: Head) => { this.sent = {}; this.flying = []; this.asking = null; this.none.clear(); this.talk = talk; this.listed = 0; this.opened(h); };
+    const talk: Talk = new Talk(new Pipe(locks, x => this.m.send(line, x), (h, body) => talk.hear(h, body), () => talk.end()), () => this.m.calm(), async (h, body) => void (await this.take(h, body)), () => { if (this.talk === talk) { this.talk = null; this.m.host.changed(); this.fill(); if (this.line !== line) return; if (this.m.me! > this.id) this.again(); else setTimeout(() => { if (this.line === line && !this.talk) void this.hail(); }, 500); } });
+    return (h: Head) => { this.sent = {}; this.flying = []; this.asking = null; this.none.clear(); this.talk = talk; this.listed = 0; this.pinged = 0; this.opened(h); };
   }
   private opened(h: Head) {
     const { circle, shared } = this.m, knew = this.p.had[this.m.shared.me.id] ?? 0, had = numbers(h.had), self = String(h.self); for (const [mac, name] of Object.entries((h.names ?? {}) as Record<string, string>).slice(0, 50)) if (typeof name === "string" && mac !== shared.me.id) circle.name(mac, name.slice(0, 60));
     circle.set(this.id, { name: String(h.name).slice(0, 60), app: String(h.app).slice(0, 20), self, seen: Date.now(), had, key: fromText(h.key) ?? this.p.key, whole: h.whole === true, top: Math.max(self === this.p.self ? this.p.top : 0, had[self] ?? 0), ...(this.m.me! < this.id && this.p.old && { old: null }) }); circle.name(self, this.p.name);
     if ((had[shared.me.id] ?? 0) > (shared.had[shared.me.id] ?? 0)) { void this.m.again(knew); return; } // It knows more of this Mac than this Mac does, which came back from a copy.
     if (this.p.lent && this.m.me! > this.id) { const psk = random(32); this.mine = psk; void this.talk!.say({ psk: toText(psk) }); }
-    this.told = JSON.stringify(shared.had) + this.m.whole; this.m.opened(this); this.pump(); this.want(); this.m.host.changed();
+    this.told = this.offered; this.said(); /* Something may have come in since it said hello. */ this.m.opened(this); this.pump(); this.want(); this.m.host.changed();
   }
   private mine: Bytes | null = null;
+  private again() { if (this.line && this.m.me! > this.id && this.hellos.take(1, Date.now())) this.m.send(this.line, Uint8Array.of(AGAIN)); }
 
   /** Looks now and then whether it is still there. */
   beat(now: number) {
     if (this.line && !this.talk && now - this.hailed > WAIT.answer && this.hailed) { if (this.m.me! < this.id) void this.hail(); this.fill(); }
-    const t = this.talk; if (!t) return; const old = Math.min(...this.flying.map(f => f.at), Infinity);
-    if (now - t.heard > 60_000 || (now - old > WAIT.answer && now - t.heard > WAIT.answer)) { t.end(); return; } if (now - t.heard > 25_000 || now - old > WAIT.answer / 2) t.ping();
+    const gap = now - this.beaten > 5000, t = this.talk; this.beaten = now; if (!t) return; const old = Math.min(...this.flying.map(f => f.at), Infinity), waits = this.pinged > t.heard;
+    if (waits && now - this.pinged > WAIT.answer / 2) { if (!gap) return t.end(); this.pinged = now; return t.ping(); } // This one slept too, or the answer would be here.
+    if (!waits && (gap || now - t.heard > 25_000 || (now - old > WAIT.answer / 2 && now - t.heard > WAIT.answer / 2))) { this.pinged = now; t.ping(); }
   }
   /** Whether everything this Mac has is there too, as far as it said. */
   get level(): boolean { const { had } = this.p; return Object.entries(this.m.shared.had).every(([mac, n]) => mac === this.p.self || (had[mac] ?? 0) >= n); }

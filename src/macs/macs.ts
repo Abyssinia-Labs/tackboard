@@ -159,7 +159,8 @@ export class Macs implements Ear {
   /** What waited here is taken one after the other, in the order it was left. */
   box(c: Caller, from: string, b: Bytes) { if (c !== this.line || b.length <= 8 + ID + 1) return; const n = new DataView(b.buffer, b.byteOffset).getFloat64(0), id = b.slice(8, 8 + ID), body = b.slice(8 + ID + 1); this.boxes = this.boxes.then(async () => { const l = this.links.get(from); if (l) await l.boxed(n, id, body); else this.had([n]); }).catch(e => console.error(e)); }
   dropped(c: Caller) { if (c !== this.line) return; for (const f of this.asked.values()) f(null); this.asked.clear(); for (const f of this.kept.values()) f(null); this.kept.clear(); this.lines.clear(); for (const l of this.links.values()) l.dropped(); }
-  changed() { if (this.line?.state === "out" && this.circle.any) void this.thrownOut(null); this.host.changed(); }
+  /** Put out of an open line, or refused several times. Once is no proof: a relay that forgot everything has to be told by the first Mac who the others are. */
+  changed() { if (this.line?.state === "out" && this.line.refused > 4 && this.circle.any) void this.thrownOut(null); this.host.changed(); }
   send(line: string, b: Bytes) { this.line?.send(line, b); }
   calm = (): Promise<void> => this.line?.calm() ?? Promise.resolve();
   /** Asks the relay for something. Null: it can't be reached. */
