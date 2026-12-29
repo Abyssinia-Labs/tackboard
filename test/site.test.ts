@@ -1,21 +1,25 @@
 /** The website: what it is built from, and a visit with a real mouse and keys, from a phone to an ultra-wide. */
-import { afterAll, beforeAll, expect, test } from "bun:test"; import { build, type Out } from "../site/build"; import { BREW, LINKS } from "../site/links"; import { browser } from "./browser";
+import { afterAll, beforeAll, expect, test } from "bun:test"; import { build, type Out } from "../site/build"; import { BREW, LINKS, SITE, TAPPED } from "../site/links"; import { browser } from "./browser";
 
 let out: Out, page: string, web: ReturnType<typeof Bun.serve>;
 beforeAll(async () => { out = await build(); page = String(out.get("index.html")!.body); web = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: r => { const f = out.get(new URL(r.url).pathname.slice(1) || "index.html"); return f ? new Response(f.body, { headers: { "content-type": f.type } }) : new Response("", { status: 404 }); } }); });
 afterAll(() => web.stop(true));
 
 test("it loads nothing from anywhere else, and everything it names is there", () => {
-  const loads = [...page.matchAll(/(?:\s(?:src|srcset)="|url\()([^")\s]+)|<link [^>]*href="([^"]+)"/g)].map(m => m[1] ?? m[2]!).filter(u => !u.startsWith("data:"));
+  const loads = [...page.matchAll(/(?:\s(?:src|srcset)="|url\()([^")\s]+)|<link rel="(?:icon|preload)" href="([^"]+)"/g)].map(m => m[1] ?? m[2]!).filter(u => !u.startsWith("data:"));
   expect(loads.length).toBeGreaterThan(10); for (const u of loads) expect(out.has(u)).toBe(true);
   // Every file is used, so nothing is left over from before.
-  for (const path of out.keys()) if (path !== "index.html") expect(page).toContain(path);
-  expect(page.replaceAll(/<a [^>]*>/g, "").match(/https?:\/\/(?!www\.w3\.org)[^\s"<)]+/g)).toBeNull();
+  for (const path of out.keys()) if (path !== "index.html" && path !== "_headers") expect(page).toContain(path);
+  expect(page.replaceAll(/<a [^>]*>/g, "").replaceAll(SITE, "").match(/https?:\/\/(?!www\.w3\.org)[^\s"<)]+/g)).toBeNull();
 });
 test("its links lead somewhere", () => {
   for (const [, id] of page.matchAll(/href="#([a-z]+)"/g)) expect(page).toContain(` id="${id}"`);
-  for (const link of [LINKS.source, LINKS.build, LINKS.problem]) expect(page).toContain(`href="${link}"`);
-  expect(page).toContain(`<code>${BREW}</code>`); expect(page).not.toContain("undefined"); expect(page).not.toContain("null");
+  for (const link of [LINKS.source, LINKS.build, LINKS.problem, LINKS.download]) expect(page).toContain(`href="${link}"`);
+  expect(page.includes(`<code>${BREW}</code>`)).toBe(TAPPED); expect(page).not.toContain("undefined"); expect(page).not.toContain("null");
+});
+test("a link to it shows a picture and leads to its own address", () => {
+  expect(page).toContain(`<link rel="canonical" href="${SITE}">`); expect(page).toContain(`<meta property="og:url" content="${SITE}">`);
+  const card = page.match(/<meta property="og:image" content="([^"]+)"/)![1]!; expect(card.startsWith(SITE)).toBe(true); expect(out.get(card.slice(SITE.length))!.type).toBe("image/jpeg");
 });
 
 const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
@@ -24,6 +28,8 @@ type B = Awaited<ReturnType<typeof browser>>;
 async function visit(w: number, h: number, ua: string, touch: number, job: (b: B, at: (s: string) => Promise<void>, says: (s: string) => Promise<string>) => Promise<void>, moves = false) {
   const b = await browser(); try {
     await b.cdp("Emulation.setUserAgentOverride", { userAgent: ua }); if (touch) await b.cdp("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: touch }); await b.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: moves ? "no-preference" : "reduce" }] }); await b.size(w, h); await b.go(`http://127.0.0.1:${web.port}/`);
+    // A click that leads away is only written down, so no test fetches the app.
+    await b.js(`window.led=[],document.addEventListener("click",e=>{const a=e.target.closest('a[href^="https:"]');if(a){e.preventDefault();led.push(a.href)}}),1`);
     const at = async (s: string) => { const [x, y] = (await b.js(`(r=>[r.left+r.width/2,r.top+r.height/2])(document.querySelector(${JSON.stringify(s)}).getBoundingClientRect())`)) as [number, number]; await b.mouse(x, y); await Bun.sleep(50); };
     expect(await b.js("document.documentElement.scrollWidth-innerWidth")).toBeLessThanOrEqual(0);
     await job(b, at, async s => String(await b.js(`document.querySelector(${JSON.stringify(s)}).innerText.replace(/\\s+/g," ").trim()`))); expect(b.errs).toEqual([]);
@@ -54,7 +60,7 @@ test("the list on the left leads to each part and says where you are", () => vis
 }), 20_000);
 test("after the download it says what comes next", () => visit(1440, 900, MAC, 0, async (b, at, says) => {
   expect(await b.js(`document.querySelector("#send").offsetParent===null&&document.querySelector("#link").offsetParent===null`)).toBe(true);
-  await b.js("scrollTo(0,2000),1"); await at("#get"); expect(await says(".got h1")).toBe("Tackboard is downloading"); expect(await b.js(`document.querySelectorAll(".steps li").length`)).toBe(3); expect(await b.js(`document.querySelector("#get").offsetParent===null`)).toBe(true);
+  await b.js("scrollTo(0,2000),1"); await at("#get"); expect(await says(".got h1")).toBe("Tackboard is downloading"); await at("#again"); expect(await b.js("led.join()")).toBe(`${LINKS.download},${LINKS.download}`); expect(await b.js(`document.querySelectorAll(".steps li").length`)).toBe(3); expect(await b.js(`document.querySelector("#get").offsetParent===null`)).toBe(true);
   // The top is where the app's first page stands now.
   await at('.nav a[href="#see"]'); await b.until("scrollY<40"); expect(await says(".first .hint b")).toBe("This is what you see first"); expect(await b.js(`document.querySelectorAll("#see").length`)).toBe(1);
 }), 20_000);

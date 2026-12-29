@@ -143,7 +143,7 @@ In the app, Settings (⌘ ,) disconnects the agents it connected. By hand, it is
 
 ## The website
 
-`site/` is Tackboard's own page. `bun run site --port 4519` shows it while you work on it, and `bun run site:build` puts it in `out/site`, as plain files for any host. It takes its colours and its pin from the app's styles. `bun run site:pics` retakes its pictures of the app, with a made-up bakery, and those between them that the parts move through. The picture at the top is `site/scene.ts`, and what moves in it `site/play.ts`; how the other parts come in is `site/parts.ts`. All of it stands still for whoever asked their computer for less motion. Where its links and the download lead is in `site/links.ts`.
+`site/` is Tackboard's own page. `bun run site --port 4519` shows it while you work on it, and `bun run site:build` puts it in `out/site`, as plain files for any host. It is served at [tackboard.sh](https://tackboard.sh) by Cloudflare: `wrangler deploy --config site/wrangler.jsonc` after a build puts it there, with `CLOUDFLARE_ACCOUNT_ID` set. It takes its colours and its pin from the app's styles. `bun run site:pics` retakes its pictures of the app, with a made-up bakery, and those between them that the parts move through. The picture at the top is `site/scene.ts`, and what moves in it `site/play.ts`; how the other parts come in is `site/parts.ts`. All of it stands still for whoever asked their computer for less motion. Its own address, and where its links and the download lead, is in `site/links.ts`. `site/card.jpg` is what a chat shows for a link to it: the top of `site/pics/send-light.webp`, at 1200 by 630.
 
 ## Working on it
 

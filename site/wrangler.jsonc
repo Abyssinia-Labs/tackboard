@@ -1,0 +1,10 @@
+{
+  // Serves out/site at tackboard.sh. There is no code on the server, only files.
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "tackboard-site",
+  "compatibility_date": "2026-09-25",
+  "assets": { "directory": "../out/site" },
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "tackboard.sh", "custom_domain": true }]
+}

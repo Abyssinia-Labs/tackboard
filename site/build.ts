@@ -2,7 +2,7 @@
 import { readdirSync, rmSync } from "node:fs"; import { join } from "node:path"; import * as loaf from "./loaf"; import { type Files, html } from "./page";
 
 const HERE = import.meta.dir, ROOT = join(HERE, ".."), FONTS = join(ROOT, "node_modules/@fontsource-variable");
-const TYPES: Record<string, string> = { html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", webp: "image/webp", woff2: "font/woff2" };
+const TYPES: Record<string, string> = { html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", webp: "image/webp", jpg: "image/jpeg", woff2: "font/woff2" };
 export type Out = Map<string, { body: Uint8Array<ArrayBuffer> | string; type: string }>;
 
 /** The app's colours, its basics and its pin, straight from its own styles, so the site can't drift away from it. */
@@ -21,8 +21,10 @@ export async function build(): Promise<Out> {
   const pics = new Map<string, string>(); for (const f of readdirSync(join(HERE, "pics")).filter(f => f.endsWith(".webp")).sort()) pics.set(f.slice(0, -5), await file(join(HERE, "pics", f), f.slice(0, -5), "webp"));
   // The fonts are free to use as long as their licences come along.
   out.set("fonts.txt", { body: (await Promise.all(["host-grotesk", "bricolage-grotesque"].map(f => Bun.file(join(FONTS, f, "LICENSE")).text()))).join("\n\n"), type: "text/plain; charset=utf-8" });
+  // Cloudflare reads this file and doesn't serve it.
+  out.set("_headers", { body: "/a/*\n  Cache-Control: public, max-age=31536000, immutable\n/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n", type: "text/plain; charset=utf-8" });
   const css = `/* The fonts' licences: fonts.txt */@font-face{font-family:"Host Grotesk";font-weight:300 800;font-display:swap;src:url(${host}) format("woff2")}@font-face{font-family:"Bricolage Grotesque";font-weight:200 800;font-display:swap;src:url(${bakery}) format("woff2")}\n${base}\n${own}\n${moves}\n${loaf.css({ dark: true }, ".dusk", ".dusk ")}\n${loaf.css({}, ".loaf", ".loaf ")}\n@container (max-width: 640px){${loaf.css({ phone: true }, ".loaf", ".loaf ")}}`;
-  const files: Files = { css, js: put("page", "js", js), font: host, pic: n => { const p = pics.get(n); if (!p) throw new Error(`There is no picture ${n}. Take them with bun run site:pics.`); return p; } };
+  const files: Files = { css, js: put("page", "js", js), font: host, card: await file(join(HERE, "card.jpg"), "card", "jpg"), pic: n => { const p = pics.get(n); if (!p) throw new Error(`There is no picture ${n}. Take them with bun run site:pics.`); return p; } };
   out.set("index.html", { body: html(files, head), type: TYPES.html! }); return out;
 }
 if (import.meta.main) {

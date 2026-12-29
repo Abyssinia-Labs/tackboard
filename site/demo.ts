@@ -1,5 +1,5 @@
 /** What the page does: the demo, the copy buttons, the download, and which part you are at. */
-import { PRICES, RYE } from "./loaf"; import { LINKS } from "./links"; import "./play"; import "./parts";
+import { PRICES, RYE } from "./loaf"; import "./play"; import "./parts";
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!, all = (s: string) => [...document.querySelectorAll<HTMLElement>(s)];
 const make = (tag: string, cls = "", text = "") => { const e = document.createElement(tag); e.className = cls; e.textContent = text; if (e instanceof HTMLButtonElement) e.type = "button"; return e; };
@@ -77,12 +77,10 @@ $("#link").onclick = () => link($("#link"));
 $("#send").onclick = async () => { if (!navigator.share) return link($("#send")); try { await navigator.share({ title: "Tackboard", url: here() }); } catch (e) { if ((e as Error).name !== "AbortError") await link($("#send")); } };
 
 /* ---- the download ---- */
-// Once there is a file, the link itself fetches it. This only shows what comes next.
-$("#get").addEventListener("click", e => {
-  if (!LINKS.download) e.preventDefault();
+// The link itself fetches the file. This only shows what comes next.
+$("#get").addEventListener("click", () => {
   leave(); $(".pitch").hidden = true; $(".got").hidden = false; $("#see").hidden = true; const first = $(".first"); first.hidden = false; $("#see").removeAttribute("id"); first.id = "see"; $(".got h1").focus({ preventScroll: true });
 });
-$("#again").addEventListener("click", e => { if (!LINKS.download) e.preventDefault(); });
 
 /* ---- which part you are at ---- */
 const nav = [...document.querySelectorAll<HTMLAnchorElement>('.nav a[href^="#"]')];
