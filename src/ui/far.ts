@@ -30,7 +30,7 @@ export class Far implements Way {
   /** There is something on the page already. */
   get shown() { return !!this.all || this.views.size > 0; }
   greeted(h: Hello) { this.name = h.name; this.tell(); }
-  get since() { return this.guest.since; }
+  get since() { return this.guest.since; } get several() { return this.guest.several; }
   turned(l: Line) {
     this.line = l; clearTimeout(this.late);
     if (l === "open") { const back = this.gone; this.gone = false; void this.flush(); for (const e of this.ears) e.change(); if (back) dispatchEvent(new Event("reconnected")); }

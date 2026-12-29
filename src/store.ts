@@ -120,6 +120,9 @@ create index if not exists comment_unsent on comment(design_id) where state = 'w
 create table if not exists moved(design_id integer not null, slug text not null, board_id integer not null, was text not null, at integer not null, primary key(design_id, slug)) without rowid;
 create table if not exists moved_comment(design_id integer not null, n integer not null, comment_id integer not null, primary key(design_id, n)) without rowid;
 create table if not exists phone(id text primary key, name text not null, psk blob not null, hash text not null, added integer not null, seen integer not null) without rowid;
+create table if not exists phone_far(id text primary key, grp text not null, name text not null, psk blob not null, hash text not null, added integer not null, seen integer not null) without rowid;
+create table if not exists phone_key(id text primary key, gen integer not null, stale integer not null, old blob) without rowid;
+create table if not exists phone_gone(id text primary key, at integer not null) without rowid;
 create table if not exists phones(key text primary key, value text not null) without rowid;
 create table if not exists had_mail(id text primary key, at integer not null) without rowid;
 create table if not exists had_comment(once text primary key, comment_id integer not null, words text not null, at integer not null) without rowid;
@@ -133,7 +136,7 @@ create table if not exists decided_on(decision_id integer primary key, mac text 
 create table if not exists once_called(kind text not null, scope integer not null, slug text not null, id integer not null, primary key(kind, scope, slug, id)) without rowid;
 `;
 /** Columns that came later. They may be empty, so an older build can still write to the same file. */
-const ADDED = [["comment", "asked_rev", "integer"], ["comment", "asked_at", "integer"], ["comment", "trail", "text"], ["comment", "built", "text"], ["comment", "undo_to", "text"], ["comment", "withdrawn", "integer"], ["comment", "boards", "text"], ["comment", "review", "integer"], ["page", "undo_to", "text"], ["page", "differs", "text"], ["page", "sample", "integer"],
+const ADDED = [["had_comment", "asked", "integer"], ["comment", "asked_rev", "integer"], ["comment", "asked_at", "integer"], ["comment", "trail", "text"], ["comment", "built", "text"], ["comment", "undo_to", "text"], ["comment", "withdrawn", "integer"], ["comment", "boards", "text"], ["comment", "review", "integer"], ["page", "undo_to", "text"], ["page", "differs", "text"], ["page", "sample", "integer"],
   ["design", "about", "text"], ["design", "done", "integer"], ["design", "reopened", "integer"], ["board", "look", "integer"], ["board", "look_yours", "integer"], ["board", "why", "text"]] as const;
 /** Not archived itself. What it is in can still be. */
 const here = (kind: Kind, id: string) => `${id} not in (select id from tidy where kind='${kind}' and away is not null)`;

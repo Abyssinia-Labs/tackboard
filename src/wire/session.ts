@@ -24,12 +24,13 @@ const parts = (b: Uint8Array, n: number, ...sizes: number[]): Bytes[] => { const
 export type Locks = { out: Lock; in: Lock };
 export const isHello = (b: Uint8Array) => b[0] === STEP.hello && b.length === 1 + KEY;
 
-/** The guest's side. `answered` gives what the host said first. */
-export async function call(e: Ends, psk: Uint8Array): Promise<{ hello: Bytes; answered: (b: Uint8Array) => Promise<{ said: Bytes; confirm: (first: Uint8Array) => Promise<{ bytes: Bytes; locks: Locks }> }> }> {
+/** The guest's side. `answered` gives what the host said first, and which of the keys it knew. */
+export async function call(e: Ends, ...psks: Uint8Array[]): Promise<{ hello: Bytes; answered: (b: Uint8Array) => Promise<{ said: Bytes; nth: number; confirm: (first: Uint8Array) => Promise<{ bytes: Bytes; locks: Locks }> }> }> {
   const mine = await pair();
   return { hello: step(STEP.hello, mine.pub), answered: async b => {
-    const [host, enc, ct] = parts(b, STEP.answer, KEY, KEY) as [Bytes, Bytes, Bytes], down = await receiver(mine, enc, known(psk, e, "to guest", mine.pub, host)), said = await down.open(ct);
-    return { said, confirm: async first => { const up = await sender(host, known(psk, e, "to host", mine.pub, host)); return { bytes: step(STEP.confirm, up.enc, await up.lock.seal(first)), locks: { out: up.lock, in: down } }; } };
+    const [host, enc, ct] = parts(b, STEP.answer, KEY, KEY) as [Bytes, Bytes, Bytes]; let nth = 0, down, said: Bytes;
+    for (;; nth++) try { down = await receiver(mine, enc, known(psks[nth]!, e, "to guest", mine.pub, host)); said = await down.open(ct); break; } catch (x) { if (nth + 1 >= psks.length) throw x; }
+    const psk = psks[nth]!, open = down; return { said, nth, confirm: async first => { const up = await sender(host, known(psk, e, "to host", mine.pub, host)); return { bytes: step(STEP.confirm, up.enc, await up.lock.seal(first)), locks: { out: up.lock, in: open } }; } };
   } };
 }
 /** The host's side. */

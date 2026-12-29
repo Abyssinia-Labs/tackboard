@@ -17,13 +17,13 @@ export class Claims {
   private mine = new Set<string>(); private known: number; private late: Timer | null = null;
   constructor(private m: Macs) { this.known = m.shared.on ? (m.shared.had[m.shared.me.id] ?? 0) : 0; }
 
-  private stamp(t: Thing): { gid: string; mac: string; n: number; key: string } | null {
+  private stamp(t: Thing): { gid: string; mac: string; n: number; key: string; phone: boolean } | null {
     const { store, shared } = this.m, page = t.id.startsWith("p"), gid = store.get<{ gid: string }>("select gid from gid where kind=? and id=?", page ? "page" : "comment", page ? t.id.slice(1) : t.id)?.gid, p = gid && store.get<{ mac: string; n: number; val: string }>("select mac, n, val from part where gid=? and part=?", gid, page ? "is" : "state"); if (!p) return null; void shared;
     // Each time somebody is asked is one round, and each round goes to one agent.
-    const v = JSON.parse(p.val); return { gid: gid!, mac: p.mac, n: p.n, key: hash(`${gid} ${page ? `${v.build_id} ${JSON.parse(v.talk ?? "[]").length}` : v.asked_at}`) };
+    const v = JSON.parse(p.val), phone = v.phone === "first"; return { gid: gid!, mac: p.mac, n: p.n, phone, key: hash(`${gid} ${page ? `${v.build_id} ${JSON.parse(v.talk ?? "[]").length}` : phone ? "first" : v.asked_at}`) };
   }
   /** Another Mac may know of it. */
-  private told(s: { mac: string; n: number }) { const me = this.m.shared.me.id; return s.mac !== me || s.n <= this.known || [...this.m.links.values()].some(l => l.reached >= s.n); }
+  private told(s: { mac: string; n: number; phone: boolean }) { const me = this.m.shared.me.id; return s.phone /* It may have offered it to another Mac first, which fell asleep. */ || s.mac !== me || s.n <= this.known || [...this.m.links.values()].some(l => l.reached >= s.n); }
 
   /** Of these, those that this Mac may hand to its agent now. */
   async may(cs: Told[], ps: Page[]): Promise<[Told[], Page[]]> {

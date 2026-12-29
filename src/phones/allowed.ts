@@ -5,6 +5,7 @@
 import { UserError } from "../config";
 import type { Comment, Design, Rect, Store } from "../store";
 import { ASKS, type Ask, UNDOES } from "./list";
+import type { Numbers } from "./numbers";
 
 export const REFUSED = "Phones can open designs, use them, comment and send. Do this on the Mac.";
 /** Null: nothing new to say. */
@@ -18,7 +19,7 @@ export type Before = { had(once: string): boolean; firstTime(once: string): bool
 export type Service = {
   store: Store; acts: Record<string, (b: any) => Promise<unknown>>;
   design(ref: string, version?: number): object; board(hash: string): string | null; use(hash: string): Promise<string | null>;
-  /** What came from phones before. */ before: Before;
+  /** What came from phones before. */ before: Before; numbers: Numbers;
   picture(name: string): Promise<{ path: string; type: string } | null>; image(name: string): { path: string; type: string } | null;
 };
 
@@ -37,17 +38,17 @@ const json = (x: unknown): Answer => ({ type: "application/json", body: Buffer.f
 const html = (s: string | null): Answer => { if (s === null) throw new UserError("That board is gone."); return { type: "text/html", body: Buffer.from(s) }; };
 const file = async (f: { path: string; type: string } | null): Promise<Answer> => { if (!f) throw new UserError("That picture is gone."); return { type: f.type, body: await Bun.file(f.path).bytes() }; };
 
-export function allowed({ store, acts, ...at }: Service): (what: unknown, b: With) => Promise<Answer> {
-  const act = async (name: string, b: object) => json(await acts[name]!(b));
+export function allowed({ store, acts, numbers, ...at }: Service): (what: unknown, b: With, own?: boolean) => Promise<Answer> {
+  const act = async (name: string, b: object) => json(numbers.gave(await acts[name]!(b)));
   const can: Record<Ask, (b: With) => Promise<Answer>> = {
-    overview: async () => json(store.overview()),
+    overview: async () => json(numbers.overview(store.overview())),
     // Where the project is on this Mac is nobody else's business.
-    design: async b => { const d = at.design(word(b.ref) ?? "", number(b.version)) as { project: object }; return json({ ...d, project: { ...d.project, root: "" } }); },
-    decided: async b => { const { design, board } = store.resolve(word(b.of) ?? ""); return json(store.decided(board ?? { id: 0, design_id: design.id })); },
+    design: async b => { const d = at.design(word(b.ref) ?? "", number(b.version)) as Parameters<Numbers["design"]>[0]; return json({ ...numbers.design(d), project: { ...d.project, root: "" } }); },
+    decided: async b => { const { design, board } = store.resolve(word(b.of) ?? ""); return json(numbers.decided(store.decided(board ?? { id: 0, design_id: design.id }))); },
     board: async b => html(at.board(word(b.hash) ?? "")), use: async b => html(await at.use(word(b.hash) ?? "")),
     picture: async b => file(await at.picture(word(b.name) ?? "")), image: async b => file(at.image(word(b.name) ?? "")),
-    seen: b => act("seen", { board: number(b.board), rev: number(b.rev) }),
-    comment: async b => { const once = onceOf(b); if (once && at.before.had(once)) return json({}); const c = comment(b), r = (await acts.comment!(c)) as { id: number }; if (once) { at.before.firstTime(once); at.before.became(once, r.id, c.text.trim()); } return json(r); },
+    seen: async b => (number(b.board) === undefined ? json({}) : act("seen", { board: number(b.board), rev: number(b.rev) })),
+    comment: async b => { const once = onceOf(b); if (once && at.before.had(once)) return json({}); const c = comment(b); /* In the same change, so another Mac hears of both together. */ return json(numbers.gave(await acts.comment!({ ...c, made: (id: number) => { if (once) { at.before.firstTime(once); at.before.became(once, id, c.text.trim()); } } }))); },
     draft: b => act("draft", { id: number(b.id), ...(b.text !== undefined && { text: text(b.text) }), ...(b.to !== undefined && { to: to(b.to) }), ...(typeof b.note === "boolean" && { note: b.note }), ...(b.boards !== undefined && { boards: names(b.boards) }), ...(b.delete === true && { delete: true }) }),
     reply: b => act("reply", { id: number(b.id), text: text(b.text), hold: b.hold === true }),
     "take-back": b => act("take-back", { id: number(b.id) }),
@@ -56,7 +57,7 @@ export function allowed({ store, acts, ...at }: Service): (what: unknown, b: Wit
     send: b => { const of = list(b.to)?.flatMap(p => (Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [[p[0], p[1]]] : [])); if (!of) throw new UserError("Choose who gets this first."); return act("send", { design: word(b.design), to: of }); },
     give: b => act("give", { id: number(b.id), to: number(b.to) }),
   };
-  return async (what, b) => { if (typeof what !== "string" || !ASKS.has(what)) throw new UserError(REFUSED); return can[what as Ask](b && typeof b === "object" ? b : {}); };
+  return async (what, b, own = true) => { if (typeof what !== "string" || !ASKS.has(what)) throw new UserError(REFUSED); return can[what as Ask](numbers.asked(what as Ask, b && typeof b === "object" ? b : {}, own)); };
 }
 
 /**

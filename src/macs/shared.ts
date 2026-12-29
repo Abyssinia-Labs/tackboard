@@ -14,7 +14,7 @@ import type { Edit } from "../html";
 import { index } from "../html";
 import { type Store, slugOf } from "../store";
 import { type Beside, type Side, join, later, whole } from "./join";
-import { KINDS, type Kind, Missing, type Parts, type Refs, type Row, THINGS, WATCHED, isTemporary } from "./things";
+import { KINDS, type Kind, Missing, type Parts, type Refs, type Row, THINGS, WATCHED, fromPhone, isTemporary } from "./things";
 
 export type Stamp = { mac: string; n: number; clock: number; /** How far it had heard of the others. */ seen: Record<string, number> };
 export type Part = Stamp & { gid: string; kind: string; part: string; /** As JSON. */ val: string; design: string | null; project: string | null };
@@ -105,8 +105,10 @@ export class Shared implements Refs {
   g(kind: Kind, id: unknown): string | null { if (id === null || id === undefined) return null; const had = this.known(kind, id); if (had) return had; const r = this.row(kind, String(id)); return r && this.name(kind, String(id), r); }
   /** The first copy of something that was here before the Macs met is known by what it is. So a Mac that was set up as a copy of another has the same things. */
   private name(kind: Kind, key: string, r: Row): string {
+    const phone = kind === "comment" ? fromPhone(this.store, r as { id: number; at: number }) : kind === "msg" ? this.firstWords(r) : null; if (phone) { const gid = hash(kind, "phone", phone.once); this.know(kind, key, gid); return gid; }
     const gid = kind in OF ? this.nameOf(kind, THINGS[kind].read(r, this))! : hash(kind, ...([key, kind === "board" ? this.firstOf(r.id) : THINGS[kind].mark(r), ...(this.n && this.read("begun") ? [this.me.id, this.n] : [])])); this.know(kind, key, gid); return gid;
   }
+  private firstWords(r: Row) { const c = this.store.get<{ id: number; at: number; first: number }>("select id, at, (select min(id) from msg where comment_id=c.id) first from comment c where id=?", r.comment_id); return c && c.first === r.id ? fromPhone(this.store, c) : null; }
   private nameOf(kind: Kind, p: Parts): string | null { const v = p.made ?? p.is; return OF[kind] && v ? hash(kind, ...OF[kind].map(k => (typeof v[k] === "string" && k !== "slug" ? this.is(v[k]) : v[k]))) : null; }
   private firstOf(board: number) { const r = this.store.get<Row>("select at, hash from rev where board_id=? order by rev limit 1", board); return `${r?.at} ${r?.hash}`; }
   l(kind: Kind, gid: unknown): number { const is = this.is(String(gid)), r = this.store.get<{ id: string }>("select id from gid where gid=? and kind=?", is, kind); if (!r) throw new Missing(is); return Number(r.id); }
@@ -214,7 +216,10 @@ export class Shared implements Refs {
   /** Both changed it while neither knew. Null: the later one wins. */
   private wins(p: Part, here: Part): boolean | null {
     const a = JSON.parse(p.val), b = JSON.parse(here.val), mine = later({ clock: here.clock, id: here.mac }, { clock: p.clock, id: p.mac });
-    if (p.kind === "comment" && p.part === "state") { const person = (s: any) => ["note", "waiting", "kept"].includes(s.state) || (s.state === "sent" && s.handed_at === null); return person(a) === person(b) ? null : person(a); }
+    if (p.kind === "comment" && p.part === "state") { const rank = (s: any) => (!s.phone || s.undo_to !== null || s.withdrawn !== null ? 2 : s.state === "waiting" && !s.asked_at ? 0 : s.phone === "first" && s.state === "sent" && s.handed_at === null ? 1 : 2);
+      // A phone gave the same comment to both. What one of them did with it already counts.
+      if (rank(a) !== rank(b)) return rank(a) > rank(b); const has = (s: any) => ["sent", "working", "asked", "done"].includes(s.state) && (s.state !== "sent" || s.handed_at !== null); if (a.to_session === b.to_session && [a, b].every(s => (has(s) || s.state === "sent") && s.undo_to === null) && has(a) !== has(b)) return has(a);
+      const person = (s: any) => ["note", "waiting", "kept"].includes(s.state) || (s.state === "sent" && s.handed_at === null); return person(a) === person(b) ? null : person(a); }
     if (p.kind === "variant" && p.part === "state" && a !== "open" && b !== "open") { this.again.push(p.gid); return a === "taken"; }
     if (p.kind === "variant" && p.part === "state") return a !== "open";
     // The one that was closed first keeps the number. The Mac whose version has to move puts it after the others.

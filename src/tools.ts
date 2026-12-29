@@ -64,7 +64,7 @@ function wrote(ref: string, r: WriteResult, c: Ctx, went = ""): string {
 }
 
 /** The link for a phone, once one is connected. Until then the person hears one time where to connect it. */
-const onPhone = (c: Ctx, ref: string) => { const at = c.phones.link(ref); return at ? `\nOn their phone it opens at ${at}\nAlways give both, as two links: “Open it on your phone” and “Open it on your Mac”.` : c.phones.book.tellOnce() ? "\nThey can open designs on their phone, too, once it is connected: in Tackboard’s Settings, under Phones. Tell them that once, beside the link, and not again." : ""; };
+const onPhone = (c: Ctx, ref: string) => { const at = c.phones.link(ref); return at ? `\nOn their phone it opens at ${at}\nAlways give both, as two links: “Open it on your phone” and “Open it on your Mac”.` : c.phones.book.tellOnce() ? "\nThey can open designs on their phone, too, once it is connected: in Tackboard’s Settings, under Your other devices. Tell them that once, beside the link, and not again." : ""; };
 
 export const TOOLS: Tool[] = [
   {

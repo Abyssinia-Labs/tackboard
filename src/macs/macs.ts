@@ -6,6 +6,7 @@ import type { Caller, Ear, State, Welcome } from "../caller";
 import { UserError, VERSION } from "../config";
 import type { Hub } from "../hub";
 import { Awake } from "../phones/awake";
+import type { Both } from "../phones/both";
 import type { Store } from "../store";
 import { type Bytes, fromText, random, toText } from "../wire/bytes";
 import type { Pair } from "../wire/hpke";
@@ -24,7 +25,7 @@ import { Reach } from "./reach";
 import { type Repo, repoOf } from "./repo";
 import type { Part, Shared } from "./shared";
 
-export type Host = { store: Store; shared: Shared; name(): string; /** Which computer this is. */ mark: string; /** Where images are kept. */ images: string; /** Images are here now that these boards were waiting for. */ came(hashes: string[]): void; /** What others lock things for this Mac with. */ key(): Promise<Pair>; changed(): void; /** Whether that agent would get something at once. */ takes(session: number): boolean; /** Why it didn't the last time. */ failed(session: number): string | null; /** Something about a comment or a page changed that isn't in the store. */ told(id: string): void; /** These agents may get what they wait for now. */ again(sessions: number[]): void; /** This Mac has left a group. */ leave(g: { group: string; me: string; token: string }): void };
+export type Host = { /** The same phones on each. */ phones?: Both; store: Store; shared: Shared; name(): string; /** Which computer this is. */ mark: string; /** Where images are kept. */ images: string; /** Images are here now that these boards were waiting for. */ came(hashes: string[]): void; /** What others lock things for this Mac with. */ key(): Promise<Pair>; changed(): void; /** Whether that agent would get something at once. */ takes(session: number): boolean; /** Why it didn't the last time. */ failed(session: number): string | null; /** Something about a comment or a page changed that isn't in the store. */ told(id: string): void; /** These agents may get what they wait for now. */ again(sessions: number[]): void; /** This Mac has left a group. */ leave(g: { group: string; me: string; token: string }): void };
 type Unasked = ToRelayFromMac extends infer M ? (M extends { q: number } ? Omit<M, "q"> : never) : never;
 type Answer = Extract<FromRelay, { q: number }>;
 const AWAY = "The server that brings your Macs together can’t be reached. Check that this Mac is online.";
@@ -153,13 +154,14 @@ export class Macs implements Ear {
   async disconnect(id: string) { const l = this.links.get(id); if (!this.circle.get(id)) return; if (l?.talk) { void l.talk.say({ bye: this.name }); await Bun.sleep(150); } for (const o of this.links.values()) if (o.id !== id) void o.tell({ gone: id }); await this.out(id); }
   /** Its key is gone here first, so it doesn't matter whether the relay hears of it. */
   private async out(id: string) {
+    this.host.phones?.left(id);
     await this.store.tx(() => { this.forgetComing(id); this.pictures.forget(id); this.circle.remove(id); if (!this.circle.any) this.alone(); }); this.line?.say({ t: "remove", q: ++this.q, id }); if (!this.circle.any) await Bun.sleep(20); this.settle();
   }
   /** The last one is gone. Runs inside a change. */
   private alone() { const g = this.circle.group; this.shared.end(); this.isWhole = null; if (g) queueMicrotask(() => setTimeout(() => this.host.leave(g), 50)); }
   /** Another Mac put this one out. */
   private async thrownOut(by: string | null) {
-    if (!this.circle.any) return; this.wasLeft = by ?? this.circle.all()[0]!.name; await this.store.tx(() => { for (const p of this.circle.all()) { this.forgetComing(p.id); this.pictures.forget(p.id); this.circle.remove(p.id); } this.shared.end(); }); this.isWhole = null; this.settle();
+    if (!this.circle.any) return; this.wasLeft = by ?? this.circle.all()[0]!.name; await this.store.tx(() => { for (const p of this.circle.all()) { this.forgetComing(p.id); this.pictures.forget(p.id); this.circle.remove(p.id); } this.shared.end(); }); this.isWhole = null; this.host.phones?.alone(); this.settle();
   }
 
   /* ---- the line to the relay ---- */
@@ -200,7 +202,7 @@ export class Macs implements Ear {
   /** An agent that works on another Mac. */
   afar(session: number | null): boolean { return session !== null && !!this.store.get("select 1 from afar where session_id=?", session); }
   news() { for (const l of this.links.values()) l.news(); this.settled(); }
-  opened(l: Link) { this.reach.tell(l.id); }
+  opened(l: Link) { this.reach.tell(l.id); this.host.phones?.opened(l.id); }
   /** Something came in. The other Macs may not have it yet. */
   took(from: Link, _: Part[]) { this.isWhole = null; if (this.links.size > 1 && !this.spread) { this.spread = true; setTimeout(() => { this.spread = false; for (const l of this.links.values()) if (l !== from) l.news(); }, 50); } this.host.changed(); }
   /** Nothing more to ask it for. */
@@ -219,7 +221,8 @@ export class Macs implements Ear {
   async again(had: number) { await this.store.tx(() => this.shared.renew(textId(), had)); for (const l of this.links.values()) l.talk?.end(); }
   async other(l: Link, h: Head, _: Bytes): Promise<boolean> {
     if (h.reach) { this.reach.heard(l.id, h.reach); return true; }
-    if (typeof h.bye === "string") { this.wasLeft = h.bye; await this.out(l.id); return true; }
+    if (h.phones) { await this.host.phones?.heard(l.id, h.phones); return true; }
+    if (typeof h.bye === "string") { await this.thrownOut(h.bye.slice(0, 60)); return true; }
     if (typeof h.gone === "string") { if (this.circle.get(h.gone)) await this.out(h.gone); return true; }
     if (h.met) { const p = peerOf({ ...(h.met as Card), lent: true }); if (p && p.id !== this.me && !this.circle.get(p.id)) { for (const o of this.circle.all()) if (o.mark === p.mark) this.circle.remove(o.id); this.circle.add(p); this.settle(); } return true; }
     return true; // A newer one says something this one doesn't know.

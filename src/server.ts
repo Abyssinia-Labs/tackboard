@@ -13,6 +13,8 @@ import { Hub } from "./hub";
 import { Macs } from "./macs/macs";
 import { markOf } from "./macs/mark";
 import { Shared } from "./macs/shared";
+import { Both } from "./phones/both";
+import { Numbers } from "./phones/numbers";
 import { Phones } from "./phones/phones";
 import { Shots, browserHere } from "./shots";
 import { type Project, Store, type Comment, type Event, type Session } from "./store";
@@ -31,7 +33,7 @@ export function page(html: string): string {
 
 export async function serve() {
   const ui = await screens();
-  const store = new Store(HOME), deliver = new Deliver(store), shots = new Shots(join(HOME, "pictures"), LOCAL), images = new Images(join(HOME, "images")), hub = new Hub(), shared = new Shared(store, macName()), phones: Phones = new Phones({ store, name: macName, ask: (what, b) => forPhones(what, b), watch: (o, put, reload) => watch(o, put, reload), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "phones" }]); } }, hub), macs = new Macs({ store, shared, name: macName, mark: await markOf(), images: join(HOME, "images"), came: hashes => { for (const v of viewers) v([{ seq: store.seq, type: "image", hashes }]); }, key: () => phones.book.key(), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, leave: g => phones.leave(g), takes: id => { const s = store.get<Session>("select * from session where id=?", id); return !!s && deliver.now(s); }, failed: id => deliver.failed.get(id) ?? null, told: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, again: ids => deliver.again(ids) }, hub), mcp = new Mcp(store, deliver, shots, images, phones);
+  const store = new Store(HOME), deliver = new Deliver(store), shots = new Shots(join(HOME, "pictures"), LOCAL), images = new Images(join(HOME, "images")), hub = new Hub(), shared = new Shared(store, macName()), numbers = new Numbers(store, shared), phones: Phones = new Phones({ store, name: macName, numbers, ask: (what, b, own) => forPhones(what, b, own), watch: (o, put, reload) => watch({ ...o, design: numbers.in("design", o.design) ?? 0 }, es => put(numbers.events(es)), reload), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "phones" }]); } }, hub), macs = new Macs({ store, shared, name: macName, mark: await markOf(), images: join(HOME, "images"), came: hashes => { for (const v of viewers) v([{ seq: store.seq, type: "image", hashes }]); }, key: () => phones.book.key(), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, leave: g => phones.leave(g), takes: id => { const s = store.get<Session>("select * from session where id=?", id); return !!s && deliver.now(s); }, failed: id => deliver.failed.get(id) ?? null, told: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, again: ids => deliver.again(ids) }, hub), mcp = new Mcp(store, deliver, shots, images, phones);
   const flush = setInterval(() => { try { store.flushSeen(); } catch (e) { console.error(e); } }, 30_000);
   const started = Date.now();
   /** The last events, so a page that was away for a moment catches up instead of loading everything again. */
@@ -51,11 +53,11 @@ export async function serve() {
     comment: async b => {
       if (Array.isArray(b.boards)) {
         const { design } = store.resolve(String(b.design));
-        const c = await store.tx(() => { const c = store.commentAll(design, b.boards.map(String), { text: String(b.text ?? ""), to: b.to, state: b.note ? "note" : "waiting" }); if (b.send) store.send([c.id]); return c; });
+        const c = await store.tx(() => { const c = store.commentAll(design, b.boards.map(String), { text: String(b.text ?? ""), to: b.to, state: b.note ? "note" : "waiting" }); if (typeof b.made === "function") b.made(c.id); if (b.send) store.send([c.id]); return c; });
         return { id: c.id, n: c.n };
       }
       const { design, board } = boardAt(b.board);
-      const c = await store.tx(() => { const c = store.comment(design, board, { el: b.el, rect: b.rect, text: String(b.text ?? ""), to: b.to, state: b.note ? "note" : "waiting", trail: b.trail, built: b.built ? { name: String(b.built.name ?? ""), el: typeof b.built.el === "string" ? b.built.el : undefined } : undefined }); if (b.send) store.send([c.id]); return c; });
+      const c = await store.tx(() => { const c = store.comment(design, board, { el: b.el, rect: b.rect, text: String(b.text ?? ""), to: b.to, state: b.note ? "note" : "waiting", trail: b.trail, built: b.built ? { name: String(b.built.name ?? ""), el: typeof b.built.el === "string" ? b.built.el : undefined } : undefined }); if (typeof b.made === "function") b.made(c.id); if (b.send) store.send([c.id]); return c; });
       return { id: c.id, n: c.n };
     },
     draft: b => store.tx(() => store.editDraft(the(b.id), b)),
@@ -121,7 +123,7 @@ export async function serve() {
     viewers.add(send); if (from) { if (from < (recent[0]?.seq ?? store.seq)) reload(); else send(recent.filter(e => e.seq > from)); } return () => { viewers.delete(send); };
   };
   /** The same for a phone, and only what is on its list: it never gets to the addresses below. */
-  const forPhones = allowed({ store, acts, design: designAt, board: boardPage, use: usePage, picture: async n => (blob(n.slice(0, 40)) === null ? null : pictureAt(n)), image: n => images.file(n.split("?")[0]!), get before() { return phones.book; } });
+  const forPhones = allowed({ store, acts, numbers, design: designAt, board: boardPage, use: usePage, picture: async n => (blob(n.slice(0, 40)) === null ? null : pictureAt(n)), image: n => images.file(n.split("?")[0]!), get before() { return phones.book; } });
 
   async function route(r: Request): Promise<Response> {
     const url = new URL(r.url), path = url.pathname;
@@ -215,7 +217,7 @@ export async function serve() {
     });
   } catch (e) { store.close(); throw e; }
 
-  mcp.macs = macs; deliver.may = (cs, ps) => macs.claims.may(cs, ps); shots.lacks = h => macs.pictures.lacks(h); phones.book.common = () => macs.circle.group; macs.common = () => phones.book.group; phones.start(); void macs.start();
+  mcp.macs = macs; deliver.may = (cs, ps) => macs.claims.may(cs, ps); shots.lacks = h => macs.pictures.lacks(h); phones.book.common = () => macs.circle.group; macs.common = () => phones.book.group; macs.host.phones = new Both(phones, macs); phones.start(); void macs.start();
   let stopping = false;
   async function stop(code: number) {
     if (stopping) return; stopping = true;

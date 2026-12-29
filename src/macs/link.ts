@@ -170,7 +170,7 @@ export class Link {
   }
   /** Leaves one parcel. Returns the numbers the relay knows it by, or why it can't be left. Null: the line broke. */
   async box(head: Head, body: Uint8Array, sort: number = SORT.change): Promise<string[] | Why | null> {
-    const line = this.m.line; if (!line || !this.m.ready) return null; const k = toText(random(8)), of = Math.max(1, Math.ceil(body.length / CHUNK)), ids: string[] = [], all: Bytes[] = [];
+    const line = this.m.line; if (!line || !this.m.ready || !this.there || !this.m.circle.get(this.id)) return null; const k = toText(random(8)), of = Math.max(1, Math.ceil(body.length / CHUNK)), ids: string[] = [], all: Bytes[] = [];
     for (let i = 0; i < of; i++) { const id = random(ID); ids.push(toText(id)); all.push(await sealMail(this.p.key, this.ends(), this.p.psk, id, pack({ k, i, of, ...(i === 0 && { h: head }) }, body.subarray(i * CHUNK, (i + 1) * CHUNK)))); }
     const no = await this.m.may(this.id, sort, all.reduce((n, b) => n + b.length, 0), of); if (no) return no === "lost" ? null : no;
     const kept = await Promise.all(all.map(async (b, i) => { await line.calm(); return this.m.keep(ids[i]!, frame(KIND.box, fromText(this.id)!, join(fromText(ids[i]!)!, Uint8Array.of(sort), b))); })); return kept.every(x => x) ? ids : kept.some(x => x === false) ? "box" : null;
@@ -183,7 +183,7 @@ export class Link {
     if (await this.take(p.head, p.pieces.length === 1 ? p.pieces[0]! : join(...(p.pieces as Bytes[])))) this.m.had(p.ns);
   }
   /** Says something, now or as soon as it is back. */
-  async tell(h: Head) { if (this.talk) await this.talk.say(h); else await this.box(h, new Uint8Array(0)); }
+  async tell(h: Head): Promise<boolean> { if (this.talk) { await this.talk.say(h); return true; } return Array.isArray(await this.box(h, new Uint8Array(0))); }
   dropped() { this.parcels.clear(); this.line = null; this.close(); }
   stop() { if (this.fillLater) clearTimeout(this.fillLater); if (this.receiptLater) clearTimeout(this.receiptLater); this.fillLater = this.receiptLater = null; const t = this.talk; this.talk = null; t?.end(); }
 }
