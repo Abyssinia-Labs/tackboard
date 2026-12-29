@@ -14,6 +14,9 @@ const words = new TextDecoder(), wait = (ms: number) => new Promise<void>(ok => 
 /** How much of what was shown is kept to be shown again, and how much is asked for at once, so that a comment never waits behind pictures. */
 const MOST = 80e6, AT_ONCE = 6;
 
+/** A design's address is all after the #, so the server that the page comes from never hears it. */
+export const hashHere = () => { const [path, search] = location.hash.slice(1).split("?"); return { pathname: `/${(path ?? "").replace(/^\/|\/$/g, "")}`, search: search ? `?${search}` : "" }; };
+
 export class Far implements Way {
   readonly may = ASKS; line: Line = "calling"; /** It has been away for a moment, not only between two networks. */ gone = false; name: string; Nothing: Way["Nothing"]; Corner: Way["Corner"];
   private ears = new Set<Heard>(); private watchers = new Set<() => void>(); private views = new Map<string, View>(); private all: Overview | null = null; private box: Outbox; private late = 0;
@@ -74,7 +77,7 @@ export class Far implements Way {
   watching(design: number) { this.guest.watch(design); }
 
   /* ---- addresses ---- */
-  here() { const [path, search] = location.hash.slice(1).split("?"); return { pathname: `/${(path ?? "").replace(/^\/|\/$/g, "")}`, search: search ? `?${search}` : "" }; }
+  here = hashHere;
   /** A lone name keeps a slash, so that no address is ever taken for a code. */
   href(path: string) { const [at, search] = path.slice(1).split("?"); return `#${at}${at && !at.includes("/") ? "/" : ""}${search ? `?${search}` : ""}`; }
 

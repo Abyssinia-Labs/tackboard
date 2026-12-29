@@ -25,9 +25,10 @@ export class Phone {
 const BOARD = `<main style="padding:20px"><h1>Loaf</h1><button>Order sourdough</button></main>`;
 /** A Mac called Studio Mac with one design on it, an agent that drew it, and a relay. */
 export class Studio {
-  r = new Relay(); s!: Service; a!: Agent; phones: Phone[] = []; /** Address of the design. */ at = "loaf/order-page"; dir = "";
-  static async up(env = {}) {
-    const x = new Studio(); x.s = await Service.start({ TACKBOARD_GO: x.r.at, TACKBOARD_MAC: "Studio Mac", ...env }); x.dir = `${x.s.home}/loaf`; mkdirSync(x.dir); x.a = await new Agent(x.s.at).join();
+  s!: Service; a!: Agent; phones: Phone[] = []; /** Address of the design. */ at = "loaf/order-page"; dir = "";
+  constructor(readonly r = new Relay()) {}
+  static async up(env = {}, r?: Relay) {
+    const x = new Studio(r); x.s = await Service.start({ TACKBOARD_GO: x.r.at, TACKBOARD_MAC: "Studio Mac", ...env }); x.dir = `${x.s.home}/loaf`; mkdirSync(x.dir); x.a = await new Agent(x.s.at).join();
     await x.a.call("open", { dir: x.dir, design: "Order page", about: "Order bread" }); await x.a.call("write", { design: x.at, board: "basket", name: "Basket", width: 390, height: 600, html: BOARD }); return x;
   }
   get = async (p: string): Promise<any> => (await fetch(`${this.s.at}/api/${p}`)).json();

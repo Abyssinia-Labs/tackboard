@@ -50,7 +50,7 @@ let passed: Passed = new Map();
 
 export function Root() {
   const [route, setRoute] = useState(readRoute), [v, setV] = useState<View | null>(null), [wrong, setWrong] = useState<string | null>(null), [note, setNote] = useState<Said | null>(null), [lost, setLost] = useState(false), [away, setAway] = useState<{ ref: string; name: string } | null>(null), [all, setAll] = useState<Overview | null>(null), [fresh, setFresh] = useState(false), [unsent, offerSend] = useState<Unsent | null>(null);
-  const now = useRef(route); now.current = route; if (!route.ref && passed.size) passed = new Map();
+  const asleep = way.useAsleep(), now = useRef(route); now.current = route; if (!route.ref && passed.size) passed = new Map();
   const say = useCallback<Say>((text, undo) => { setNote(n => ({ key: (n?.key ?? 0) + 1, text, undo })); }, []);
   const go = useCallback((r: Partial<Route>, replace = false) => { const next = { ...now.current, ...r }; next.board ||= null; now.current = next; history[replace ? "replaceState" : "pushState"](null, "", way.href(urlOf(next))); setRoute(next); }, []);
   useEffect(() => { const f = () => { now.current = readRoute(); setRoute(now.current); }; addEventListener("popstate", f); return () => removeEventListener("popstate", f); }, []);
@@ -108,7 +108,7 @@ export function Root() {
       : wrong && !v && away ? <div class="empty"><h1>{away.name} is archived</h1><p>Nothing in it is deleted. Bring it back to see it, and so that agents can draw on it again.</p><div class="does"><Back at={away.ref} name={away.name} cls="main">Bring it back</Back><button type="button" class="btn quiet" onClick={() => go({ ...HOME })}>See every design</button></div></div>
       : wrong && !v ? <div class="empty"><h1>That design isn’t here</h1><p>{wrong}</p><button type="button" class="btn main" onClick={() => go({ ...HOME })}>See every design</button></div>
       : app && v && `${v.project.slug}/${v.design.slug}` === route.ref ? <Ctx.Provider value={app}><Design key={route.ref} /></Ctx.Provider> : way.Nothing && <way.Nothing />}
-    <div class="corner" aria-live="polite">{way.Corner && <way.Corner unsent={unsent} />}{lost ? <div class="slip">Tackboard stopped. Waiting for it to come back.</div> : note && <Notice key={note.key} note={note} undo={back} close={() => setNote(n => (n === note ? null : n))} />}<AskFirst /><Update /></div>
+    <div class="corner" aria-live="polite">{way.Corner && <way.Corner unsent={unsent} />}{lost ? <div class="slip">Tackboard stopped. Waiting for it to come back.</div> : note && !(asleep && !note.undo) && <Notice key={note.key} note={note} undo={back} close={() => setNote(n => (n === note ? null : n))} />}<AskFirst />{/* Loading the page again would lose the design while its Mac is away. */ !asleep && <Update />}</div>
     <Keys />
   </Does.Provider>;
 }

@@ -19,7 +19,8 @@ export class NoAnswer extends TypeError { constructor(m = "The Mac isn’t answe
 
 type Pending = { ok: (g: Got) => void; no: (e: Error) => void; first: { ok: number; type: string; zip: boolean } | null; parts: Bytes[] };
 type Mail = { id: string; body: Bytes; ok: () => void; no: (e: Error) => void };
-export const PATIENCE = { answer: 5000, hello: 8000 };
+/** `quiet`: how long nothing is heard of the Mac before an open page asks whether it is still there. */
+export const PATIENCE = { answer: 5000, hello: 8000, quiet: 40_000 };
 const unzip = async (b: Bytes): Promise<Bytes> => new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
 
 export class Guest {
@@ -55,7 +56,7 @@ export class Guest {
     if (this.ws.readyState === 1 && now - this.asked >= BEAT) { this.asked = now; this.ws.send(PING); }
     // It is still at the relay as far as anybody knows, and may be asleep.
     if (this.answered && now - this.hailed > PATIENCE.hello) { this.away(this.macHeard || null); void this.hail(); }
-    if (this.pipe && this.pending.size && now - this.macHeard > PATIENCE.answer) { if (this.pinged <= this.macHeard) { this.pinged = now; void this.pipe.say({ ping: true }); } else if (now - this.pinged > PATIENCE.answer) { const to = this.to; this.hangUp(); this.to = to; this.away(this.macHeard); void this.hail(); } }
+    if (this.pipe && now - this.macHeard > (this.pending.size || this.pinged > this.macHeard ? PATIENCE.answer : typeof document === "undefined" || document.visibilityState === "visible" ? PATIENCE.quiet : Infinity)) { if (this.pinged <= this.macHeard) { this.pinged = now; void this.pipe.say({ ping: true }); } else if (now - this.pinged > PATIENCE.answer) { const to = this.to; this.hangUp(); this.to = to; this.away(this.macHeard); void this.hail(); } }
   }
   private away(since: number | null) { this.since = since ?? this.since; this.set("away"); }
   private say(m: ToRelay) { this.ws?.send(JSON.stringify(m)); }

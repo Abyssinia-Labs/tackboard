@@ -651,3 +651,7 @@ body:has(.give) .bar + .view { padding-bottom: 330px; }
 .slip.far.brief > div { flex: 1; }
 .slip.far .big.send { display: flex; align-items: center; width: 100%; margin-top: 14px; padding: 0 16px; background: var(--orange); color: var(--on-orange); font-weight: 700; }
 .corner:has(.slip.far) { left: 12px; right: 12px; bottom: 16px; width: auto; max-width: 480px; margin: 0 auto; }
+/* What you write comes first. */
+body:has(.pop) .slip.far { display: none; }
+/* No keys to press there. */
+@media (hover: none) and (pointer: coarse) { kbd, .strip .ask { display: none; } }

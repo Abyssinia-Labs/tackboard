@@ -5,7 +5,7 @@ import { fromText, random, toText } from "../wire/bytes";
 import { Guest, type Hello, type Line } from "../wire/guest";
 import { type Card, type Code, codeFrom, codeKeys, deviceKeys, hashOf } from "../wire/keys";
 import { TALK } from "../wire/session";
-import { Far } from "./far";
+import { Far, hashHere } from "./far";
 import { ago, count, readRoute, when } from "./lib";
 import { Icon } from "./parts";
 import { type Kept, ask, forget, keepKey, kept, save } from "./passkey";
@@ -16,10 +16,12 @@ const PHONE = navigator.userAgent, IPAD = /Macintosh/.test(PHONE) && navigator.m
 const NAME = IPAD || /iPad/.test(PHONE) ? "iPad" : /iPhone|iPod/.test(PHONE) ? "iPhone" : /Android/.test(PHONE) ? (/Mobile/.test(PHONE) ? "Android phone" : "Android tablet") : ON_A_MAC ? "Another Mac" : "Another computer";
 const note = { get: (k: string) => { try { return sessionStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string | null) => { try { if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch {} } };
 
+/** The link that couldn't open yet. Connecting happens in another tab, which the camera opens, and shortly after. */
+const wanted = { keep: () => { try { if (readRoute(hashHere()).ref) localStorage.setItem("wanted", JSON.stringify([Date.now(), location.hash])); } catch {} }, take: (): string => { try { const [at, to] = JSON.parse(localStorage.getItem("wanted") ?? "[0,\"\"]") as [number, string]; localStorage.removeItem("wanted"); return Date.now() - at < 3_600_000 ? to : ""; } catch { return ""; } } };
 /** The code leaves the address at once, so it is in no history and nobody copies it along. It lasts as long as this tab, in case the page is loaded again. */
 function codeHere(): Code | null { const c = codeFrom(location.hash.slice(1)); if (c) { note.set("code", location.hash.slice(1)); history.replaceState(null, "", "/"); return c; } const had = note.get("code"); return had && !location.hash ? codeFrom(had) : null; }
 /** The design in the address, in words. All that is known of it before the Mac has answered. */
-const named = () => { const r = readRoute(), last = r.board ?? r.ref?.split("/")[1]; return last ? last.replace(/-/g, " ").replace(/^./, c => c.toUpperCase()) : null; };
+const named = () => { const r = readRoute(hashHere()), last = r.board ?? r.ref?.split("/")[1]; return last ? last.replace(/-/g, " ").replace(/^./, c => c.toUpperCase()) : null; };
 
 /* ---- what it looks like ---- */
 const Page = ({ title, lead, children, end }: { title: string; lead: string; children?: ComponentChildren; end?: ComponentChildren }) => <main class="own ph">
@@ -34,7 +36,7 @@ const NotConnected = ({ over }: { over?: boolean }) => <Page title={over ? "This
 /** An app that shows pages in a browser of its own can't always get to the passkey. Safari can. */
 const Elsewhere = () => <Page title={IOS ? "Open this in Safari" : "Open this in your browser"} lead={`This app can’t use the passkey you saved when you connected this phone.${IOS ? " Safari can." : " Copy the link, and open it where you connected it."}`}
   end={IOS && <a class="big" href={`x-safari-${location.href}`}>Open in Safari</a>} />;
-const OnTheMac = ({ on }: { on: () => void }) => { const r = readRoute(), at = r.ref ? `${r.ref}${r.board ? `/${r.board}` : ""}` : ""; return <Page title="This link is for a phone" lead="Is the design on this Mac? Then it opens in Tackboard itself."
+const OnTheMac = ({ on }: { on: () => void }) => { const r = readRoute(hashHere()), at = r.ref ? `${r.ref}${r.board ? `/${r.board}` : ""}` : ""; return <Page title="This link is for a phone" lead="Is the design on this Mac? Then it opens in Tackboard itself."
   end={<><a class="big" href={`tackboard://open/${at}`}>Open in Tackboard</a><Big calm does={on}>It’s on another Mac</Big></>} />; };
 const Updates = ({ mac }: { mac: string | null }) => <Page title={mac ? "Update Tackboard on your Mac" : "This page is out of date"} lead={mac ? `${mac} has an older version than this page needs. In its Settings, choose Check now.` : "A newer version is out. Nothing you wrote on your Mac is affected."} end={<Big does={() => location.reload()}>{mac ? "Try again" : "Refresh"}</Big>} />;
 
@@ -68,7 +70,7 @@ function First({ done, not }: { done: (k: Kept) => void; not: () => void }) {
   const [busy, hold] = useState(false), [wrong, say] = useState<string | null>(null), [cant, never] = useState(false);
   const go = async () => { if (busy) return; hold(true); say(null); const got = await ask(); hold(false); if (got === "never") never(true); else if (got === "no" || !got.card) say("That didn’t open it. Try again, or connect this phone first."); else done({ ...got.card, root: got.root, key: null, name: "Your Mac", pass: true }); };
   if (cant) return <Elsewhere />;
-  return <Page title="Is it you?" lead={`This app hasn’t opened Tackboard before. Say it’s you, and ${readRoute().ref ? "the design opens" : "your designs open"}.`} end={<><Big off={busy} does={() => void go()}>Continue</Big><Big calm does={not}>This phone isn’t connected yet</Big><p class="fine" role={wrong ? "alert" : undefined}>{wrong ?? "Continue uses the passkey you saved when you connected this phone. Each app asks once."}</p></>} />;
+  return <Page title="Is it you?" lead={`This app hasn’t opened Tackboard before. Say it’s you, and ${readRoute(hashHere()).ref ? "the design opens" : "your designs open"}.`} end={<><Big off={busy} does={() => void go()}>Continue</Big><Big calm does={not}>This phone isn’t connected yet</Big><p class="fine" role={wrong ? "alert" : undefined}>{wrong ?? "Continue uses the passkey you saved when you connected this phone. Each app asks once."}</p></>} />;
 }
 
 /* ---- the pages themselves ---- */
@@ -113,9 +115,9 @@ function Phone({ first, code: had }: { first: Kept | null; code: Code | null }) 
   // A code that is opened in a tab where Tackboard is open already.
   useEffect(() => { const f = () => { if (codeFrom(location.hash.slice(1))) { codeHere(); location.reload(); } }; addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
   const keep = (k: Kept) => { void keepKey(k); set(k); };
-  if (code) return <Connect code={code} had={k} done={k => { fresh = true; keep(k); setCode(null); }} out={() => { note.set("code", null); setCode(null); if (!k) say("over"); }} />;
-  if (k) return <Open key={k.me} k={k} out={() => { set(null); say("not"); }} />;
+  if (code) return <Connect code={code} had={k} done={k => { fresh = true; const to = wanted.take(); if (to) history.replaceState(null, "", `/${to}`); keep(k); setCode(null); }} out={() => { note.set("code", null); setCode(null); if (!k) say("over"); }} />;
+  if (k) return <Open key={k.me} k={k} out={() => { set(null); wanted.keep(); say("not"); }} />;
   if (not) return <NotConnected over={not === "over"} />;
-  return !here ? <OnTheMac on={() => go(true)} /> : <First done={keep} not={() => say("not")} />;
+  return !here ? <OnTheMac on={() => go(true)} /> : <First done={keep} not={() => { wanted.keep(); say("not"); }} />;
 }
 const code = codeHere(); void kept().then(k => render(<Phone first={k} code={code} />, document.getElementById("app")!));
