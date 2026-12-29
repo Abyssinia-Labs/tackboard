@@ -79,8 +79,8 @@ function Two({ b, x, side, setSide, neither, more, under, onName }: Props & { b:
 /** One comment, as one line. Pressing it shows it where it is. What needs you says so; what you haven't sent says nothing, because the button below counts it. */
 export function Line({ c, hot }: { c: Comment; hot?: (id: number | null) => void }) {
   const { v } = useContext(Ctx), { open, on } = useContext(ReviewCtx), mine = c.state === "done" || c.state === "asked", words = c.state === "waiting" || c.state === "note" ? unsent(c)?.text.trim() || yourWords(c) : yourWords(c);
-  const lost = (c.state === "sent" || c.state === "working") && fateOf(c, v.sessions.find(s => s.id === c.to_session)).stuck, is = c.state === "waiting" ? null : lost ? "Unread" : WORD[c.state];
-  return <button type="button" class={`word${on === c.id ? " on" : ""}`} aria-current={on === c.id ? "true" : undefined} title={words.length > 30 ? words : undefined} onClick={() => open(c)} onPointerEnter={() => hot?.(c.id)} onPointerLeave={() => hot?.(null)}><Pin n={c.n} on={mine} /><span>{words}</span>{mine ? <b class="need"><Dot />{c.state === "asked" ? "Question" : c.same ? "No change" : "Changed"}</b> : is && <small>{is}</small>}</button>;
+  const lost = (c.state === "sent" || c.state === "working") && fateOf(c, v.sessions.find(s => s.id === c.to_session)).stuck, is = c.going ? "On its way" : c.state === "waiting" ? null : lost ? "Unread" : WORD[c.state];
+  return <button type="button" class={`word${on === c.id ? " on" : ""}`} aria-current={on === c.id ? "true" : undefined} title={words.length > 30 ? words : undefined} onClick={() => open(c)} onPointerEnter={() => hot?.(c.id)} onPointerLeave={() => hot?.(null)}><Pin n={c.n} on={mine} /><span>{words}</span>{mine ? <b class="need"><Dot />{c.state === "asked" ? "Question" : c.same ? "No change" : "Changed"}</b> : is && <small class={c.going ? "soon" : undefined}>{is}</small>}</button>;
 }
 
 const WORD: Record<string, string> = { working: "Working", note: "Note", sent: "Sent" };

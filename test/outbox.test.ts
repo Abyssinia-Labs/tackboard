@@ -33,3 +33,14 @@ test("what was never sent goes as it is, and the list counts it", () => {
   expect(p.b.say.map(s => [s.text, s.note, s.to])).toEqual([["Rye first", undefined, null], ["For me", true, null]]); expect(p.b.send).toEqual([]);
   const all = [{ slug: "loaf", designs: [{ slug: "order-page", unsent: 1 }, { slug: "basket", unsent: 0 }] }] as unknown as Overview; expect(b.onAll(all)[0]!.designs.map(d => d.unsent)).toEqual([2, 0]);
 });
+test("one the Mac was asked to take shows as on its way, isn't sent twice, and can't be changed meanwhile", () => {
+  const { box: b } = box(), s = b.add({ board: `${REF}/phone`, text: " Rye first " }, "a", { going: "asked", had: [] }), c = (v = view()) => b.on(v, REF).comments.slice(1) as { id: number; going?: boolean }[];
+  expect(c()).toMatchObject([{ id: -1, going: true }]); expect(b.left().size).toBe(0); expect(b.change({ id: s.id, text: "x" })).toBe(false); b.went(s, false); expect(c()).toMatchObject([{ id: -1, going: false }]); expect(b.left().get(REF)).toHaveLength(1); b.went(s, true); expect(b.taken(REF)).toEqual([s]); expect(b.left().size).toBe(0); b.drop(b.taken(REF)); expect(b.empty).toBe(true);
+});
+test("once the Mac shows it, it is there once, whether its answer came or not", () => {
+  const mac = (...more: object[]) => view({ comments: [...view().comments, ...more] }), real = (id: number, text: string, board_id = 1) => ({ id, n: id, board_id, state: "waiting", to_session: null, msgs: [{ who: "you", text }] }), { box: b } = box(), ids = (v: View) => b.on(v, REF).comments.map(c => c.id);
+  const s = b.add({ board: `${REF}/phone`, text: "Rye first" }, "a", { going: "asked", had: [6] }); expect(ids(mac(real(6, "Rye first")))).toEqual([5, 6, -1]); expect(ids(mac(real(6, "Rye first"), real(7, "Rye first")))).toEqual([5, 6, 7]); expect(ids(mac(real(7, "Rye first", 2)))).toEqual([5, 7, -1]);
+  b.add({ board: `${REF}/phone`, text: "Rye first" }, "b", { going: "asked", had: [6] }); expect(ids(mac(real(7, "Rye first")))).toEqual([5, 7, -2]); expect(ids(mac(real(7, "Rye first"), real(8, "Rye first")))).toEqual([5, 7, 8]);
+  b.went(s, false); b.sent([[s.id, 9]]); expect(b.on(mac(real(7, "Rye first")), REF).comments[1]).toMatchObject({ id: 7, state: "sent", to_session: 9 });
+});
+test("after loading the page again nobody waits for that answer, so it goes with the rest", () => { const a = box(); a.box.add({ board: `${REF}/phone`, text: "Rye first" }, "a", { going: "asked", had: [] }); expect(box(a.kept).box.left().get(REF)).toHaveLength(1); });

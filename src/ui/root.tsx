@@ -273,11 +273,12 @@ function Design() {
     const w = openWide(ref); if (!w?.text.trim()) return true; const boards = v.boards.flatMap(b => (w.left.includes(b.slug) ? [] : b.slug)), c = v.comments.find(c => c.id === w.edit); if (!boards.length) { say("Pick the boards your comment is about first."); return false; } sentWide(ref);
     // Of one that you added before, only what is different is saved.
     const same = !!c && v.boards.every(b => boards.includes(b.slug) === c.boards!.some(x => x.id === b.id)), text = c && w.text.trim() === yourWords(c) ? undefined : w.text; if (c && same && text === undefined) return true;
-    if (await act(w.edit === undefined ? "comment" : "draft", w.edit === undefined ? { design: ref, boards, text: w.text, to: null, send: false } : { id: w.edit, text, boards: same || c?.reply ? undefined : boards })) { store("commented", "yes"); return true; }
+    const does = act(w.edit === undefined ? "comment" : "draft", w.edit === undefined ? { design: ref, boards, text: w.text, to: null, send: false } : { id: w.edit, text, boards: same || c?.reply ? undefined : boards }); under_way.current.add(does); void does.finally(() => under_way.current.delete(does));
+    if (await does) { store("commented", "yes"); return true; }
     if (!openWide(ref)) writeWide(ref, w); return false;
   };
   /** The words you are writing somewhere on this page count as well, because they go out with the rest. */
-  const words = (draft?.text.trim() ? 1 : 0) + (saying?.text.trim() && saying.edit === undefined ? 1 : 0) + [...writings].filter(w => w.text.trim()).length, kept = review.length + adding.length, toGo = old ? 0 : kept + words;
+  const words = (draft?.text.trim() ? 1 : 0) + (saying?.text.trim() && saying.edit === undefined ? 1 : 0) + [...writings].filter(w => w.text.trim()).length, /** Those on some boards or all of them are in no box, so they are counted from the design. */ wideGoing = v.comments.filter((c: Comment) => c.going && c.boards), kept = review.length + adding.length + wideGoing.length, toGo = old ? 0 : kept + words;
   /** Adds whatever you are still writing. Then the design with all of it in there, or null when something couldn't be added. */
   const gather = async (): Promise<View | null> => {
     const on = draft, all = [on?.text.trim() ? (sentDraft(ref, on.board), add(on)) : true, edit ? save(edit) : true, overall ? addAll() : true, ...[...writings].map(w => !w.text.trim() || w.add()), ...under_way.current];
@@ -296,6 +297,7 @@ function Design() {
   };
   const openOne = (c: Comment) => {
     const at = v.boards.find(b => b.id === c.board_id)?.slug, here = c.boards ? overall : shown.some(b => b.id === c.board_id), go_ = () => { if (!here) go({ board: c.boards ? null : at, part: null, versions: false, version: null }); };
+    if (c.going) { setHot(c.id); say("This is on its way. You can change it once it is there."); return; }
     if (c.state !== "waiting" && c.state !== "note") { want({ id: c.id }); setHot(c.id); if (!c.boards && live) go({ board: at, part: null }); else if (here) { if (hidden) reveal(); } else go_(); return; }
     // It is open already, so it stays as you changed it.
     if (here && (c.boards ? saying?.edit === c.id : edit?.id === c.id)) { document.querySelector<HTMLElement>(c.boards ? ".give textarea" : ".pop textarea")?.focus(); return; }
@@ -451,7 +453,7 @@ function Design() {
   const several = overall && v.boards.length > 1, see = { face: giving ? "design" as const : face, picked: giving ? ticked : null, verb: saying ? "Comment on" : "Build", was: wasAll, before: before && overall && !real, flip: (slug: string) => saying ? !v.comments.find(c => c.id === saying.edit)?.reply && writeWide(ref, { ...saying, left: saying.left.includes(slug) ? saying.left.filter(s => s !== slug) : [...saying.left, slug] }) : setPicked(p => { const n = new Set(p); if (!n.delete(slug)) n.add(slug); return n; }) }, /** In a small window what is said about all boards comes before them, or many boards would push it out of sight. */ upper = overall && loud, under = (upper && size.narrow ? tall * .72 : tall) - (pictures || several ? strip - (size.narrow ? 0 : air) : 0);
   const look = !old && page && (image || page.state !== "out") ? { face, set: (f: Face | "both") => { if (f !== "design") setBefore(false); choose(f); }, can: !!image, keyed: !was || real, both: pair ? both : undefined, url: page.url,
     says: !image ? "No picture of the built page yet" : both ? (needsYou(page) && page.differs?.length ? "Point at a line in the list to see it in both" : `${Tap} the built page to comment`) : <><Says face={face} b={active!} page={page} small={size.narrow} />{real && !draft && !size.narrow && `. ${Tap} it to comment`}</> } : null;
-  const aims = [...review, ...[...adding, ...(draft?.text.trim() ? [draft] : [])].map(d => ({ to_session: null, board_id: d.board, boards: null, built: d.built ? {} as Comment["built"] : null })), ...(saying?.text.trim() && saying.edit === undefined ? [{ to_session: null, board_id: 0, boards: [], built: null }] : []), ...[...writings].flatMap(w => (w.text.trim() ? [{ to_session: w.to, board_id: active?.id ?? 0, boards: null, built: null }] : []))].map(c => aimOf(v, c, chosen_));
+  const aims = [...review, ...wideGoing, ...[...adding, ...(draft?.text.trim() ? [draft] : [])].map(d => ({ to_session: null, board_id: d.board, boards: null, built: d.built ? {} as Comment["built"] : null })), ...(saying?.text.trim() && saying.edit === undefined ? [{ to_session: null, board_id: 0, boards: [], built: null }] : []), ...[...writings].flatMap(w => (w.text.trim() ? [{ to_session: w.to, board_id: active?.id ?? 0, boards: null, built: null }] : []))].map(c => aimOf(v, c, chosen_));
   // While the Mac is away, sending is offered in the corner, which says what happens then.
   const asleep = way.useAsleep(), who = toGo ? namesOf(v, aims) : null, goes = useRef(sendAll), writing = !!draft || !!edit; goes.current = sendAll; useEffect(() => { offerSend(toGo ? { n: toGo, who, writing, send: () => void goes.current() } : null); return () => offerSend(null); }, [toGo, who, writing]);
   const mine_: Review = { aims, gather, n: toGo, kept, send: sendAll, open: openOne, on: edit?.id ?? saying?.edit ?? null, wanted, to: chosen_, pick: choosePick };

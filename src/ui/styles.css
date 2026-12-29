@@ -122,6 +122,9 @@ a.row:hover, .with:hover > a.row { background: var(--hover); }
 .word > span:not(.pin) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .word .need, .word > small { flex: none; font-size: 13px; }
 .word .need { color: var(--ink); }
+/* Mostly it is there before anybody could read this. */
+.word > .soon { animation: soon .2s .7s backwards; }
+@keyframes soon { from { opacity: 0; } }
 .word.on { background: var(--card); box-shadow: var(--ring); color: var(--ink); }
 .said .word { align-items: flex-start; padding: 3px 0; color: var(--card-soft); }
 .said .word:hover, .said .word.on { background: none; box-shadow: none; color: var(--ink); }

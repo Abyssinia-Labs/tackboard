@@ -7,7 +7,7 @@ import { ASKS } from "../phones/list";
 import { random, toText } from "../wire/bytes";
 import { type Got, type Guest, type Hello, type Line, NoAnswer } from "../wire/guest";
 import type { Overview, View } from "./lib";
-import { Outbox, type Words } from "./outbox";
+import { Outbox, type Words, refOf } from "./outbox";
 import { type Heard, type Way, newest, refusal } from "./wire";
 
 const words = new TextDecoder(), wait = (ms: number) => new Promise<void>(ok => setTimeout(ok, ms)), IMAGE = /\/image\/([0-9a-f]{40}\.[a-z]{3,4})/g;
@@ -49,15 +49,31 @@ export class Far implements Way {
     const [what, q] = path.split("?") as [string, string?], b = (body ?? Object.fromEntries(new URLSearchParams(q))) as Record<string, any>; if (!ASKS.has(what)) throw refusal({ error: "Do this on your Mac." });
     if (what === "overview") { try { this.all = await this.json(what, {}); } catch (e) { if (!(e instanceof NoAnswer) || !this.all) throw e; } return this.box.onAll(this.all!); }
     if (what === "design") {
-      const at = `${b.ref} ${b.version ?? ""}`; try { this.views.set(at, await this.json(what, { ref: b.ref, version: Number(b.version) || undefined })); } catch (e) { if (!(e instanceof NoAnswer) || !this.views.has(at)) throw e; }
-      return this.box.on(this.views.get(at)!, b.ref);
+      const at = `${b.ref} ${b.version ?? ""}`, here = () => this.box.on(this.views.get(at)!, b.ref); if (this.wrote === at && this.views.has(at)) { this.wrote = null; return here(); }
+      const n = ++this.n, taken = this.box.taken(b.ref), asked = this.json(what, { ref: b.ref, version: Number(b.version) || undefined }).then(v => { if (n < (this.shownTo.get(at) ?? 0)) return; this.shownTo.set(at, n); this.views.set(at, v); if (!b.version) this.box.drop(taken); /* It was asked after the Mac had them. */ });
+      let off = () => {}; const written = new Promise<void>(ok => { const f = () => { if (this.wrote === at && this.views.has(at)) { this.wrote = null; ok(); } }; this.pens.add(f); off = () => this.pens.delete(f); });
+      try { await Promise.race([asked, written]); } catch (e) { if (!(e instanceof NoAnswer) || !this.views.has(at)) throw e; } finally { off(); asked.catch(() => {}); }
+      return here();
     }
-    if (what === "comment") { const once = toText(random(16)); try { if (!this.gone) return await this.json(what, { ...b, once }); } catch (e) { if (!(e instanceof NoAnswer)) throw e; } this.box.add(b as Words, once); return {}; }
+    if (what === "comment") return this.comment(b as Words);
     if (what === "draft" && b.id < 0) { if (!this.box.change(b as { id: number })) throw refusal({ error: "This is on its way already." }); return {}; }
     if (what === "send") return this.send(b as { design: string; to: [number, number][] });
     if (b.id < 0) throw refusal({ error: `This is on its way already. You can change it once ${this.name} is back.` });
     if (what === "seen" && this.line !== "open") return {};
     return this.json(what, b);
+  }
+  /** What was just written on, as in `views`. That design is shown from here once, without asking the Mac, which may be asleep. */
+  private wrote: string | null = null; private pens = new Set<() => void>(); private n = 0; private shownTo = new Map<string, number>();
+  /** It shows at once. Whether the Mac fell asleep is only known after some seconds, and until then it would look lost. */
+  private async comment(b: Words): Promise<unknown> {
+    const once = toText(random(16)), ref = refOf(b), had = (this.views.get(`${ref} `)?.comments ?? []).filter(c => c.msgs[0]?.text === b.text.trim()).map(c => c.id), s = this.box.add(b, once, { going: this.gone ? undefined : "asked", had }); if (this.gone) return {};
+    this.wrote = `${ref} `; for (const f of [...this.pens]) f(); this.changed();
+    // Once it is known, only the Mac says what is there: what is sent next goes by that.
+    const known = () => { if (this.wrote === `${ref} ` && !this.box.asked(ref)) this.wrote = null; };
+    try { const r = await this.json("comment", { ...b, once }); this.box.went(s, true); known(); return r; } catch (e) {
+      if (!(e instanceof NoAnswer)) { this.box.drop([s]); known(); this.changed(); throw e; }
+      this.box.went(s, false); known(); if (this.line === "open") void this.flush(); return {}; // It is back already, so nothing else would take it along.
+    }
   }
   /** Over the line while the Mac is there. Otherwise the relay keeps it, locked, and this phone needn't be there when the Mac is back. */
   private async send(b: { design: string; to: [number, number][] }): Promise<unknown> {
@@ -71,7 +87,7 @@ export class Far implements Way {
     try { for (const s of this.box.left().values()) { const p = this.box.unsent(s); await this.guest.leave(p.b, p.id); } await this.settle(); } catch {} finally { this.flushing = false; }
   }
   /** Until the Mac shows them itself, they are shown from here. */
-  private async settle() { const had = this.box.left(), ids = new Set([...had.values()].flat().map(s => s.id)); if (!this.box.empty) await wait(700); this.box.over(s => s.to !== null || ids.has(s.id)); this.changed(); }
+  private async settle() { const had = this.box.left(), ids = new Set([...had.values()].flat().map(s => s.id)); if (!this.box.empty) await wait(700); this.box.over(s => s.to !== null || s.going === "taken" || ids.has(s.id)); this.changed(); }
 
   hear(on: Heard) { this.ears.add(on); if (this.line === "open") on.change(); return () => { this.ears.delete(on); }; }
   watching(design: number) { this.guest.watch(design); }
