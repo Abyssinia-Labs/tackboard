@@ -59,11 +59,11 @@ export class Cargo {
   opened(body: Uint8Array): Bodies { const x = open(body); if (typeof x !== "object" || x === null) throw new Error("Not understood"); return x; }
 
   /** The designs that have changes after a number, with what they are called, for whoever waits for them. */
-  list(after: number): Coming[] {
-    const { store, shared } = this; return store.all<{ design: string; n: number; id: string | null }>("select p.design, max(p.n) n, (select id from gid where gid=p.design and kind='design') id from part p where p.mac=? and p.n>? and p.design is not null group by p.design order by min(p.n)", shared.me.id, after).flatMap(x => {
+  list(mac: string, after: number, upto: number): Coming[] {
+    const { store, shared } = this; return store.all<{ design: string; n: number; id: string | null }>("select p.design, max(p.n) n, (select id from gid where gid=p.design and kind='design') id from part p where p.mac=? and p.n>? and p.n<=? and p.design is not null group by p.design order by min(p.n)", mac, after, upto).flatMap(x => {
       const d = x.id && store.get<{ name: string; slug: string; project_id: number; pname: string; pslug: string }>("select d.name, d.slug, d.project_id, p.name pname, p.slug pslug from design d join project p on p.id=d.project_id where d.id=?", Number(x.id)); if (!d || shared.isCut(shared.g("project", d.project_id))) return [];
-      return [{ design: x.design, n: x.n, name: d.name, slug: d.slug, boards: store.boards(Number(x.id)).length, project: { gid: shared.g("project", d.project_id)!, name: d.pname, slug: d.pslug, repo: shared.val(shared.g("project", d.project_id)!, "repo") } }];
+      return [{ ...(mac !== shared.me.id && { mac }), design: x.design, n: x.n, name: d.name, slug: d.slug, boards: store.boards(Number(x.id)).length, project: { gid: shared.g("project", d.project_id)!, name: d.pname, slug: d.pslug, repo: shared.val(shared.g("project", d.project_id)!, "repo") } }];
     });
   }
 }
-export type Coming = { design: string; n: number; name: string; slug: string; boards: number; project: { gid: string; name: string; slug: string; repo: { origin: string | null; first: string | null } | null } };
+export type Coming = { /** Whose change it is, if it isn't from the one that says so. */ mac?: string; design: string; n: number; name: string; slug: string; boards: number; project: { gid: string; name: string; slug: string; repo: { origin: string | null; first: string | null } | null } };

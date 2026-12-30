@@ -48,30 +48,42 @@ export class Early {
     return { own, far: null, ask: null };
   }
 
-  /** Null: the design can be opened. Otherwise what the agent is told instead. */
-  async ready(p: Folder, design: string, who: string, said: Said, signal?: AbortSignal): Promise<string | null> {
-    const { m } = this, { store } = m; if (!m.shared.on || !m.circle.any) return null; const until = async (f: () => boolean | Promise<boolean>, ms: number) => { for (const end = Date.now() + ms; ; ) { if (await f()) return true; if (Date.now() >= end || signal?.aborted) return false; await Bun.sleep(100); } };
+  private async until(f: () => boolean, till: number, signal?: AbortSignal) { for (;;) { if (f()) return true; if (Date.now() >= till || signal?.aborted) return false; await Bun.sleep(100); } }
+  /** Waits until this Mac knows what the others have. One that isn't there isn't waited for. */
+  async heard(signal?: AbortSignal, end = Date.now() + PATIENCE.ms) {
+    const { m } = this; if (!m.shared.on || !m.circle.any) return;
     // It just started or woke up, and hasn't heard what waited for it.
-    await until(() => m.caughtUp, PATIENCE.first);
+    await this.until(() => m.caughtUp, Math.min(end, Date.now() + PATIENCE.first), signal); await this.until(() => !m.silent(PATIENCE.asleep).some(x => x.here), end, signal);
+  }
+  /** Those that were just connected and haven't said yet what they have. */
+  private silent() { return this.m.silent(PATIENCE.asleep).filter(x => x.never); }
+
+  /** Null: the design can be opened. Otherwise what the agent is told instead. `end`: all of the waiting together takes no longer. */
+  async ready(p: Folder, design: string, who: string, said: Said, signal?: AbortSignal, end = Date.now() + PATIENCE.ms): Promise<string | null> {
+    const { m } = this, { store } = m; if (!m.shared.on || !m.circle.any) return null; const until = (f: () => boolean, ms = PATIENCE.ms) => this.until(f, Math.min(end, Date.now() + ms), signal);
+    if (said.without) await store.tx(() => m.circle.heard(m.circle.silent)); await this.heard(signal, end); if (!m.shared.on || !m.circle.any) return null; // The connection can have come to nothing.
     let at = await this.find(p);
     if (at.ask) {
       const a = at.ask; await store.tx(() => store.run("insert or ignore into ask_same(key,gid,name,mac,who,one,at) values(?,?,?,?,?,?,?)", a.key, a.gid, a.name, a.mac, who, a.one, Date.now())); const id = store.get<{ id: number }>("select id from ask_same where key=? and gid=?", a.key, a.gid)!.id; m.host.changed(); if (typeof said.same === "boolean") await this.answer(id, said.same);
       // A project that was here before goes on meanwhile. The question stays on the screen.
-      if (at.own === null && !(await until(() => this.row(id)?.answer !== null, PATIENCE.ms))) return `Nothing is open yet. ${a.mac} has a project called ${a.name} too, and ${a.one ? "only one of the two has" : "neither has"} a repository to compare, so only the person can say if this folder is the same project. Tackboard asks them on its screen. Ask them here as well, then call canvas_open again with same: true or same: false, as they say. Don't draw anything before that.`;
-      at = await this.find(p); if (at.ask && at.own === null) return this.ready(p, design, who, {}, signal);
+      if (at.own === null && !(await until(() => this.row(id)?.answer !== null))) return `Nothing is open yet. ${a.mac} has a project called ${a.name} too, and ${a.one ? "only one of the two has" : "neither has"} a repository to compare, so only the person can say if this folder is the same project. Tackboard asks them on its screen. Ask them here as well, then call canvas_open again with same: true or same: false, as they say. Don't draw anything before that.`;
+      at = await this.find(p); if (at.ask && at.own === null) return this.ready(p, design, who, {}, signal, end);
     }
     if (at.far) await m.adopt(p, at.far);
     // Designs of this project that aren't all here yet: the one that was asked for, or any of them if it isn't known.
     const slug = slugOf(design.split("/").at(-1)!), left = () => { const mine = m.coming().filter(c => !c.without && ((at.far !== null && c.project.gid === m.shared.is(at.far)) || (at.own !== null && c.project.gid === m.shared.g("project", at.own)))), it = mine.filter(c => c.slug === slug || slugOf(c.name) === slug); if (it.length) return it; const id = store.get<{ id: number }>("select id from project where key=?", p.key)?.id; return id !== undefined && store.get("select 1 from design where project_id=? and slug=?", id, slug) ? [] : mine; };
     if (said.without) { await m.without(left().map(c => c.design)); return null; }
-    let now = left(); if (!now.length) return null; let seen = Date.now(); const asleep = () => { if (left().some(c => c.here)) seen = Date.now(); return Date.now() - seen >= PATIENCE.asleep; }; /* The line may just be opened again. */ await until(() => !left().length || asleep(), PATIENCE.ms); if (!(now = left()).length) { if (at.far) await m.adopt(p, at.far); return null; }
+    /** Nothing is known of it, but not everybody has said what they have. */
+    const unknown = () => { const all = this.silent(); if (!all.length || store.get("select 1 from design d join project p on p.id=d.project_id where (p.key=? or p.key=?) and d.slug=?", p.key, p.was ?? p.key, slug)) return null; const who = names(all.map(x => x.name)), one = all.length === 1;
+      return `Not open yet. ${who} ${one ? "was" : "were"} just connected to this Mac and ${one ? "hasn’t" : "haven’t"} said yet which designs ${one ? "it has" : "they have"}, so “${design}” may be there already. Don't start it anew. ${all.some(x => x.here) ? `Call canvas_open once more, which waits for up to ${PATIENCE.ms / 1000} seconds. If the person doesn't want to wait, call it with without: true.` : `${one ? "It doesn’t" : "They don’t"} answer now. Ask the person: they can wake ${who} up, or go on without knowing. If they want to go on, call canvas_open again with without: true.`}`; };
+    let now = left(); if (!now.length) return unknown(); let seen = Date.now(); const asleep = () => { if (left().some(c => c.here)) seen = Date.now(); return Date.now() - seen >= PATIENCE.asleep; }; /* The line may just be opened again. */ await until(() => !left().length || asleep()); if (!(now = left()).length) { if (at.far) await m.adopt(p, at.far); return unknown(); }
     const from = m.circle.get(now[0]!.from)?.name ?? "The other Mac", what = names(now.slice(0, 8).map(c => `“${c.name}” (${c.project.slug}/${c.slug}, ${c.boards} ${c.boards === 1 ? "board" : "boards"})`)), it = now.length === 1 ? "it" : "them";
     return !asleep() ? `Not open yet. ${what} ${now.length === 1 ? "is" : "are"} still on the way here from ${from}. Don't start ${it} again: call canvas_open once more, which waits for up to ${PATIENCE.ms / 1000} seconds. If the person doesn't want to wait, call it with without: true.`
       : `Not open yet. ${from} went to sleep before it had sent everything, so its last changes to ${what} are missing here. They come when it is awake again. Don't start ${it} again. Ask the person: they can wake ${from} up, or go on without those changes. If they want to go on, call canvas_open again with without: true.`;
   }
   /** What is still on its way, for one project or for all of them, as a line for an agent. */
   line(project?: number): string {
-    const { shared, store } = this.m, gid = shared.on && project !== undefined ? shared.g("project", project) : null, key = project === undefined ? "" : store.get<{ key: string }>("select key from project where id=?", project)?.key ?? "", left = shared.on ? this.m.coming().filter(c => (project === undefined || c.project.gid === gid || this.said(key, c.project.gid) === 1) && !c.without) : []; if (!left.length) return ""; const from = this.m.circle.get(left[0]!.from)?.name ?? "the other Mac";
-    return `\nStill on the way here from ${from}, so don't start ${left.length === 1 ? "it" : "them"} again: ${left.slice(0, 20).map(c => `${c.project.slug}/${c.slug} “${c.name}”`).join(", ")}.`;
+    const { shared, store } = this.m, gid = shared.on && project !== undefined ? shared.g("project", project) : null, key = project === undefined ? "" : store.get<{ key: string }>("select key from project where id=?", project)?.key ?? "", left = shared.on ? this.m.coming().filter(c => (project === undefined || c.project.gid === gid || this.said(key, c.project.gid) === 1) && !c.without) : [], silent = shared.on ? this.silent().map(x => `\n${x.name} hasn’t said yet which designs it has, so there may be more.`).join("") : ""; if (!left.length) return silent; const from = this.m.circle.get(left[0]!.from)?.name ?? "the other Mac";
+    return `\nStill on the way here from ${from}, so don't start ${left.length === 1 ? "it" : "them"} again: ${left.slice(0, 20).map(c => `${c.project.slug}/${c.slug} “${c.name}”`).join(", ")}.${silent}`;
   }
 }

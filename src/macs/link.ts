@@ -3,7 +3,7 @@
  * after that. While the other one is away, what changed here waits for it at the relay, locked.
  */
 import { VERSION } from "../config";
-import { type Bytes, fromText, join, random, toText } from "../wire/bytes";
+import { type Bytes, fromText, join, random, toText, utf8, words } from "../wire/bytes";
 import { Bucket, ID, KIND, LIMITS, SORT, type Why, frame } from "../wire/relay";
 import { type Ends, type Head, Pipe, TALK, answer, call, isHello, openMail, pack, sealMail, unpack } from "../wire/session";
 import type { Coming } from "./cargo";
@@ -31,7 +31,8 @@ export class Link {
   private answered: Awaited<ReturnType<typeof call>>["answered"] | null = null; private confirm: Awaited<ReturnType<typeof answer>>["confirmed"] | null = null; private hellos = new Bucket(1, 10, Date.now()); private turn: Promise<unknown> = Promise.resolve(); private hailed = 0; private beaten = Date.now(); private pinged = 0;
   /** How far it was sent over this line, and what of that it hasn't confirmed. */ private sent: Record<string, number> = {}; private flying: { mac: string; to: number; at: number }[] = []; private pumping = false; private more = false; private room: (() => void) | null = null;
   private asking: string[] | null = null; private fetching: string | null = null; private none = new Set<string>(); private told = ""; private offered = "";
-  private parcels = new Map<string, Parcel>(); private filling = false; private fillAgain = false; private fillLater: Timer | null = null; private cleared = 0; private receipt: string | null = null; private receiptLater: Timer | null = null; private listed = 0;
+  private parcels = new Map<string, Parcel>(); private filling = false; private fillAgain = false; private fillLater: Timer | null = null; private cleared = 0; private receipt: string | null = null; private receiptLater: Timer | null = null; private listed = 0; private blank = false;
+  /** It has said over this line what it has. */ allSaid = false; /** When it was last there, or came. */ quiet = Date.now();
   constructor(private m: Macs, readonly id: string) {}
   /** How far this Mac's changes may be known there. */ private reach = 0;
   get reached() { return Math.max(this.reach, this.p.had[this.m.shared.me.id] ?? 0, this.p.boxed); }
@@ -42,9 +43,11 @@ export class Link {
 
   /* ---- the locked line ---- */
 
-  came(line: string) { this.close(); this.line = line; if (this.m.me! < this.id) void this.hail(); else this.hailed = Date.now(); }
+  came(line: string) { this.close(); this.quiet = Date.now(); this.line = line; if (this.m.me! < this.id) void this.hail(); else this.hailed = Date.now(); }
   went(line: string) { if (line !== this.line) return; this.line = null; this.close(); }
-  close() { this.answered = this.confirm = null; this.hailed = 0; const t = this.talk; this.talk = null; t?.end(); this.fill(); }
+  close() { this.answered = this.confirm = null; this.hailed = 0; this.allSaid = false; const t = this.talk; this.talk = null; if (t) this.quiet = Date.now(); t?.end(); this.free(); this.fill(); }
+  /** Whatever waited for room looks again. */
+  private free() { this.room?.(); this.room = null; }
   private keys = () => [this.p.psk, ...(this.p.old ? [this.p.old] : [])];
   private async hail() {
     const { line } = this; if (!line) return; this.hailed = Date.now(); const tries = await Promise.all(this.keys().map(k => call(this.ends(), k))); if (this.line !== line || !this.there) return;
@@ -64,15 +67,15 @@ export class Link {
     if (!this.confirm) return this.again(); const f = this.confirm; this.confirm = null; const { said, locks } = await f(b); if (this.line === line) return this.start(line, locks)(unpack(said).head);
   }
   private start(line: string, locks: ConstructorParameters<typeof Pipe>[0]) {
-    const talk: Talk = new Talk(new Pipe(locks, x => this.m.send(line, x), (h, body) => talk.hear(h, body), () => talk.end()), () => this.m.calm(), async (h, body) => void (await this.take(h, body)), () => { if (this.talk === talk) { this.talk = null; this.m.host.changed(); this.fill(); if (this.line !== line) return; if (this.m.me! > this.id) this.again(); else setTimeout(() => { if (this.line === line && !this.talk) void this.hail(); }, 500); } });
-    return (h: Head) => { if (!this.there) return talk.end(); this.sent = {}; this.flying = []; this.asking = this.fetching = null; this.none.clear(); this.m.pictures.let(this); this.talk = talk; this.listed = 0; this.pinged = 0; this.opened(h); };
+    const talk: Talk = new Talk(new Pipe(locks, x => this.m.send(line, x), (h, body) => talk.hear(h, body), () => talk.end()), () => this.m.calm(), async (h, body) => void (await this.take(h, body)), () => { this.free(); if (this.talk === talk) { this.talk = null; this.quiet = Date.now(); this.m.host.changed(); this.fill(); if (this.line !== line) return; if (this.m.me! > this.id) this.again(); else setTimeout(() => { if (this.line === line && !this.talk) void this.hail(); }, 500); } });
+    return (h: Head) => { if (!this.there) return talk.end(); this.sent = {}; this.flying = []; this.free(); this.allSaid = false; this.asking = this.fetching = null; this.none.clear(); this.m.pictures.let(this); this.talk = talk; this.listed = 0; this.pinged = 0; this.opened(h); };
   }
   private opened(h: Head) {
     const { circle, shared } = this.m, knew = this.p.had[this.m.shared.me.id] ?? 0, had = numbers(h.had), self = String(h.self); this.going = []; this.newer = Number(h.v) > TALK; for (const [mac, name] of Object.entries((h.names ?? {}) as Record<string, string>).slice(0, 50)) if (typeof name === "string" && mac !== shared.me.id) circle.name(mac, name.slice(0, 60));
     circle.set(this.id, { name: String(h.name).slice(0, 60), app: String(h.app).slice(0, 20), self, seen: Date.now(), had, key: fromText(h.key) ?? this.p.key, whole: h.whole === true, top: Math.max(self === this.p.self ? this.p.top : 0, had[self] ?? 0), ...(this.m.me! < this.id && this.p.old && { old: null }) }); circle.name(self, this.p.name);
     if ((had[shared.me.id] ?? 0) > (shared.had[shared.me.id] ?? 0)) { void this.m.again(knew); return; } // It knows more of this Mac than this Mac does, which came back from a copy.
     if (this.p.lent && this.m.me! > this.id) { const psk = random(32); this.mine = psk; void this.talk!.say({ psk: toText(psk) }); }
-    this.told = this.offered; this.said(); /* Something may have come in since it said hello. */ this.m.opened(this); this.pump(); this.want(); this.m.host.changed();
+    this.told = this.offered; this.said(); /* Something may have come in since it said hello. */ this.m.opened(this); this.first(); this.pump(); this.want(); this.m.host.changed();
   }
   private mine: Bytes | null = null;
   private again() { if (this.line && this.m.me! > this.id && this.hellos.take(1, Date.now())) this.m.send(this.line, Uint8Array.of(AGAIN)); }
@@ -82,13 +85,17 @@ export class Link {
     if (this.line && !this.talk && now - this.hailed > WAIT.answer && this.hailed) { if (this.m.me! < this.id) void this.hail(); this.fill(); }
     const gap = now - this.beaten > 5000, t = this.talk; this.beaten = now; if (!t) return; const old = Math.min(...this.flying.map(f => f.at), Infinity), waits = this.pinged > t.heard;
     if (waits && now - this.pinged > WAIT.answer / 2) { if (!gap) return t.end(); this.pinged = now; return t.ping(); } // This one slept too, or the answer would be here.
-    if (!waits && (gap || now - t.heard > 25_000 || (now - old > WAIT.answer / 2 && now - t.heard > WAIT.answer / 2))) { this.pinged = now; t.ping(); }
+    if (!waits && (gap || now - t.heard > (this.allSaid ? 25_000 : 2000) || (now - old > WAIT.answer / 2 && now - t.heard > WAIT.answer / 2))) { this.pinged = now; t.ping(); }
   }
   /** Whether everything this Mac has is there too, as far as it said. */
   get level(): boolean { const { had } = this.p; return Object.entries(this.m.shared.had).every(([mac, n]) => mac === this.p.self || (had[mac] ?? 0) >= n); }
   get busy(): boolean { return this.talk ? !this.level || !this.talk.idle : this.filling; }
 
   /* ---- what is sent while it is there ---- */
+
+  /** What it doesn't have yet, before any of it goes, also what others changed. Or that there is nothing, so nobody there waits. */
+  private first() { const { shared, cargo, claims } = this.m, me = shared.me.id; const list = Object.keys(shared.had).filter(mac => mac !== this.p.self).flatMap(mac => cargo.list(mac, this.p.had[mac] ?? 0, mac === me ? claims.cap() : Infinity)); void this.talk!.say(this.lists(this.m.knows()), utf8(JSON.stringify(list))); }
+  private lists = (of: string[], top = this.m.shared.had[this.m.shared.me.id] ?? 0): Head => ({ list: 1, top, of });
 
   /** Something is new here. */
   news() { if (this.talk) this.pump(); else this.fill(); }
@@ -98,10 +105,12 @@ export class Link {
     for (const mac of macs) for (let had = from(mac), cap; had < (cap = mac === me ? Math.min(shared.had[me]!, this.m.claims.cap()) : (shared.had[mac] ?? 0)); had = from(mac)) {
       while (this.flying.length >= AHEAD && this.talk === t) await new Promise<void>(go => (this.room = go)); if (this.talk !== t) return;
       const b = shared.since(mac, had, PARTS, cap, cargo.weigh)!, more = shared.had[me]!;
-      const has = (p: { mac: string; n: number }) => this.p.whole && p.n <= (this.p.had[p.mac] ?? 0), body = cargo.load(b, has); if (mac === me && this.listed < more && (b.to < more || body.length > 64 * 1024)) { this.listed = more; const list = cargo.list(had); if (!this.sending) this.going = []; this.going = [...this.going, ...list.map(c => c.n)]; void t.say({ list, top: more }); this.m.host.changed(); } this.sent[mac] = b.to; if (mac === me) this.reach = Math.max(this.reach, b.to); this.flying.push({ mac, to: b.to, at: Date.now() }); await t.say({ b: 1 }, body, body.length > 64 * 1024);
+      const has = (p: { mac: string; n: number }) => this.p.whole && p.n <= (this.p.had[p.mac] ?? 0), body = cargo.load(b, has); if (mac === me && this.listed < more && (b.to < more || body.length > 64 * 1024)) { this.listed = more; const list = cargo.list(me, had, cap); if (!this.sending) this.going = []; this.going = [...this.going, ...list.map(c => c.n)]; void t.say(this.lists([me], more), utf8(JSON.stringify(list))); this.m.host.changed(); } this.sent[mac] = b.to; if (mac === me) this.reach = Math.max(this.reach, b.to); this.flying.push({ mac, to: b.to, at: Date.now() }); await t.say(this.batch(b, cap), body, body.length > 64 * 1024);
     }
     if (this.level && this.p.boxed) this.empty();
   }
+  /** `all`: with this it knows everything that this Mac knows of that one. */
+  private batch = (b: { mac: string; to: number }, top: number): Head => ({ b: 1, ...(b.to >= top && this.m.knows().includes(b.mac) && { all: 1 }) });
   /** It has everything, so nothing has to wait for it any more. */
   private empty() { this.m.circle.set(this.id, { boxed: 0 }); this.full = null; for (const sort of [SORT.change, SORT.picture]) this.m.line?.say({ t: "clear", to: this.id, sort }); }
 
@@ -112,13 +121,13 @@ export class Link {
     const { shared, cargo, circle, store } = this.m; if (!this.there) return true; this.m.spoke();
     if (h.b) {
       const { b, bodies } = cargo.open(body); let took = false; await store.tx(() => { if (!shared.on) return; cargo.bring(bodies); took = shared.take(b); if (!took) return; for (const p of b.parts) this.m.pictures.scan(p.val); this.m.early.merge(); }); if (!took && this.talk) return true;
-      if (took) { this.m.took(this, b.parts as Part[]); this.said(); this.want(); } return took || b.to <= (shared.had[b.mac] ?? 0);
+      if (took && h.all) this.m.knownOf(this, [b.mac]); if (took) { this.m.took(this, b.parts as Part[]); this.said(); this.want(); } return took || b.to <= (shared.had[b.mac] ?? 0);
     }
     if (h.had) {
       const had = numbers(h.had); if (!Object.keys(had).every(k => (had[k] ?? 0) >= (this.p.had[k] ?? 0))) for (const [k, n] of Object.entries(this.p.had) as [string, number][]) had[k] = Math.max(had[k] ?? 0, n);
       circle.set(this.id, { had, whole: h.whole === true, seen: Date.now() }); this.flying = this.flying.filter(f => (had[f.mac] ?? 0) < f.to); this.room?.(); this.room = null; if (this.talk) this.pump(); this.m.host.changed(); return true;
     }
-    if (h.list) { this.m.listed(this, h.list as Coming[], Number(h.top)); return true; }
+    if (h.list) { this.allSaid = true; this.m.listed(this, JSON.parse(words(body)) as Coming[], Number(h.top), Array.isArray(h.of) ? h.of.map(String) : []); return true; }
     if (Array.isArray(h.want)) { const { body, none } = cargo.give(h.want.filter(x => typeof x === "string")); void this.talk?.say({ gave: 1, none }, body, true); return true; }
     if (h.gave) { const bodies = cargo.opened(body); for (const x of (h.none as string[]) ?? []) this.none.add(x); await store.tx(() => { cargo.bring(bodies); if (shared.on) shared.retry(); }); if (!Object.keys(bodies).length) for (const x of this.asking ?? []) this.none.add(x); this.asking = null; this.m.took(this, []); this.said(); this.want(); return true; }
     if (typeof h.img === "string") { const x = await this.m.pictures.give(h.img, Number(h.from)); if (x && x.head.from + x.body.length >= x.head.size) this.m.pictures.has(this.id, h.img); void this.talk?.say(x ? x.head : { nopic: h.img }, x?.body, true); return true; }
@@ -155,9 +164,9 @@ export class Link {
   private async fills() {
     const { shared, cargo, circle } = this.m, me = shared.me.id; let sent = 0;
     while (!this.talk && this.there && this.m.ready && shared.on) {
-      const from = Math.max(this.p.had[me] ?? 0, this.p.boxed), top = Math.min(shared.had[me] ?? 0, this.m.claims.cap()); if (from >= top) { this.full = null; return this.fillPictures(); }
-      const b = shared.since(me, from, PARTS, top, cargo.weigh)!; this.reach = Math.max(this.reach, b.to); if (b.to < top && !sent++) await this.box({ list: cargo.list(from), top }, new Uint8Array(0));
-      const has = (p: { mac: string; n: number }) => this.p.whole && p.n <= Math.max(this.p.had[p.mac] ?? 0, p.mac === me ? this.p.boxed : 0), ok = await this.box({ b: 1 }, cargo.load(b, has)); if (!this.there) return;
+      const from = Math.max(this.p.had[me] ?? 0, this.p.boxed), top = Math.min(shared.had[me] ?? 0, this.m.claims.cap()); if (from >= top) { if (!top && !this.blank && !Object.keys(this.p.had).length) this.blank = Array.isArray(await this.box(this.lists([me]), utf8("[]"))); this.full = null; return this.fillPictures(); }
+      const b = shared.since(me, from, PARTS, top, cargo.weigh)!; this.reach = Math.max(this.reach, b.to); if (b.to < top && !sent++) await this.box(this.lists([me], top), utf8(JSON.stringify(cargo.list(me, from, top))));
+      const has = (p: { mac: string; n: number }) => this.p.whole && p.n <= Math.max(this.p.had[p.mac] ?? 0, p.mac === me ? this.p.boxed : 0), ok = await this.box(this.batch(b, top), cargo.load(b, has)); if (!this.there) return;
       if (Array.isArray(ok)) { circle.set(this.id, { boxed: Math.max(this.p.boxed, b.to) }); this.full = null; continue; }
       // Most of what waits there may be out of date by now. So it is taken back, and what there is now is left instead.
       if (ok === "box" && this.p.boxed > (this.p.had[me] ?? 0) && Date.now() - this.cleared > WAIT.again) { this.cleared = Date.now(); this.m.line?.say({ t: "clear", to: this.id, sort: SORT.change }); circle.set(this.id, { boxed: 0 }); continue; }

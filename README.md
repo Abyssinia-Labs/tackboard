@@ -159,7 +159,7 @@ If you use Tackboard on more than one Mac, they can keep the same boards, commen
 What was on either Mac is on both then, and nothing is lost.
 
 - **Projects are recognised by their repository**, also when the folder is somewhere else. If there is no repository but the name is the same, Tackboard asks once whether it is the same project. Without the code on a Mac you can still look and comment there; an agent can draw once it has the folder.
-- **An agent that starts before everything arrived is told so.** It hears which designs are still on their way and waits for them, and doesn't start over. If the other Mac fell asleep before it had sent everything, the design says that its last changes are missing. They come when that Mac is back. **Go on without it** stops the waiting.
+- **An agent that starts before everything arrived is told so.** It hears which designs are still on their way and waits for them, and doesn't start over. Right after connecting it waits until the other Mac has said what it has. If the other Mac fell asleep before it had sent everything, the design says that its last changes are missing. They come when that Mac is back. **Go on without it** stops the waiting.
 - **A comment goes to one agent, once**, on whichever Mac it works. If that Mac sleeps, the comment waits, or you give it to an agent here.
 - **Both changed the same board?** Changes to different things are put together. For the same thing, both versions are kept and you pick.
 - **What you looked at on one Mac isn't new on the other**, and a link opens the same board on both.

@@ -30,9 +30,14 @@ export class Circle {
   isUnsure(id: string): boolean { const u = this.unsure; return !!u && (u.joins || u.id === id); }
   /** Those that both sides know to be connected. */
   sure(): Peer[] { const u = this.unsure; return u ? this.all().filter(p => !u.joins && p.id !== u.id) : this.all(); }
+  /** Those that haven't said yet what they have, since they were connected. Until then nobody here can say that there is nothing. */
+  get silent(): string[] { const ids = this.shared.read<string[]>("silent") ?? []; return ids.filter(id => this.get(id)); }
+  /** Now they have, or nobody waits for it any more. */
+  heard(ids: string[]) { const was = this.silent, now = was.filter(id => !ids.includes(id)); if (now.length < was.length) this.shared.write("silent", now); }
   /** Something was undone, so what it remembers may not be so. */
   forget() { this.kept = null; }
-  add(p: Omit<Peer, "added" | "seen" | "had" | "top" | "boxed" | "whole" | "old">) { const now = Date.now(); this.store.run("insert or replace into mac(id,self,name,psk,key,hash,mark,app,added,seen,lent) values(?,?,?,?,?,?,?,?,?,?,?)", p.id, p.self, p.name, p.psk, p.key, p.hash, p.mark, p.app, now, now, p.lent ? 1 : 0); this.name(p.self, p.name); this.kept = null; }
+  /** `empty`: it said already that it has nothing. */
+  add(p: Omit<Peer, "added" | "seen" | "had" | "top" | "boxed" | "whole" | "old">, empty = false) { const now = Date.now(); this.store.run("insert or replace into mac(id,self,name,psk,key,hash,mark,app,added,seen,lent) values(?,?,?,?,?,?,?,?,?,?,?)", p.id, p.self, p.name, p.psk, p.key, p.hash, p.mark, p.app, now, now, p.lent ? 1 : 0); this.name(p.self, p.name); this.kept = null; this.shared.write("silent", [...this.silent.filter(id => id !== p.id), ...(empty ? [] : [p.id])]); }
   set(id: string, x: Partial<Peer>) { const p = this.get(id); if (!p) return; const ks = Object.keys(x); Object.assign(p, x); this.store.run(`update mac set ${ks.map(k => `${k}=?`).join(",")} where id=?`, ...ks.map(k => { const v = (x as Record<string, unknown>)[k]; return k === "had" ? JSON.stringify(v) : typeof v === "boolean" ? Number(v) : (v as any); }), id); }
   remove(id: string) { this.store.run("delete from mac where id=?", id); this.kept = null; }
 

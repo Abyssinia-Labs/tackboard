@@ -33,6 +33,8 @@ const AWAY = "The server that brings your Macs together can’t be reached. Chec
 const BROKE = "The line to your other Mac broke. Try it again.";
 /** How long a Mac that let another in waits to hear that it has saved it, and how long the person at that other one waits for the answer. The first decides, so it gives up first. */
 export const SURE = { lets: 15_000, joins: 20_000 };
+/** One that has said before what it has is waited for only so long while its line opens. */
+const OPENING = 3000;
 const textId = () => toText(random(16));
 
 export class Macs implements Ear {
@@ -122,7 +124,7 @@ export class Macs implements Ear {
         if (typeof h.no === "string") { if (given && joining) return void (await this.drop()); return lost(new UserError(h.no)); }
         if (h.saved) { if (h.saved === given) this.sure(); else m.say(h.saved === finished ? { done: 1 } : { no: BROKE }); return; } if (h.done) { if (given && joining) this.sure(); return; } if (finished) return;
         if (h.join && them) { const j = h.join as Record<string, string>, { with: line } = m, welcome = await this.takeIn(j, them, () => line !== null && m.with === line); waits(j.id!, String(them.name), false); m.say({ in: welcome }); }
-        else if (h.in && joining && them && !given) { await this.drop(); /* One from before that it still waited for. */ waits(joining.id, String(them.name), true); try { await this.goIn(h.in as Welcomed, joining, String(them.name), () => !m.over); } catch (e) { given = null; throw e; } m.say({ saved: joining.id }); }
+        else if (h.in && joining && them && !given) { await this.drop(); /* One from before that it still waited for. */ waits(joining.id, String(them.name), true); try { await this.goIn(h.in as Welcomed, joining, them, () => !m.over); } catch (e) { given = null; throw e; } m.say({ saved: joining.id }); }
       } catch (e) { fail(e); } },
     });
     return m;
@@ -157,13 +159,13 @@ export class Macs implements Ear {
     for (let i = 0; i < 100 && this.line.state !== "on"; i++) await Bun.sleep(100); if (this.line.state !== "on") throw new UserError(AWAY); if (!this.line.can.includes(MACS)) throw new UserError("Our server isn’t ready for this yet. Try it again later.");
     if (!(await this.ask({ t: "add", id: id!, hash: hash!, lead: true }) as { ok?: boolean } | null)?.ok) throw new UserError("Your other Mac couldn’t be added. Try it again.");
     const psk = random(32), name = String(them.name).slice(0, 60), mark = String(them.mark), app = String(them.app).slice(0, 20), others = this.circle.all().map(p => ({ id: p.id, self: p.self, name: p.name, key: toText(p.key), hash: p.hash, mark: p.mark, app: p.app, psk: toText(random(32)) }));
-    const repos = await this.repos(); const still = await this.store.tx(() => { if (!there()) { if (!this.circle.any) this.alone(); return false; } this.begin(repos); this.circle.add({ id: id!, self: self!, name, psk, key: fromText(key)!, hash: hash!, mark, app, lent: false }); this.circle.unsure = { joins: false, id: id!, name, tell: others.map(o => ({ to: o.id, met: { id, self, name, key, hash, mark, app, psk: o.psk } })) }; return true; });
+    const repos = await this.repos(); const still = await this.store.tx(() => { if (!there()) { if (!this.circle.any) this.alone(); return false; } this.begin(repos); this.circle.add({ id: id!, self: self!, name, psk, key: fromText(key)!, hash: hash!, mark, app, lent: false }, them.designs === 0); this.circle.unsure = { joins: false, id: id!, name, tell: others.map(o => ({ to: o.id, met: { id, self, name, key, hash, mark, app, psk: o.psk, empty: them.designs === 0 } })) }; return true; });
     if (!still) { this.line?.say({ t: "remove", q: ++this.q, id: id! }); throw new UserError(BROKE); } this.waits(); this.settle(); // It has left already, so it can't hear that it was let in.
     return { group: g.group, macs: [{ id: g.me, self: this.shared.me.id, name: this.name, key: toText(this.key!.pub), hash: await hashOf(fromText(g.token)!), mark: this.host.mark, app: VERSION, psk: toText(psk) }, ...others.map(o => ({ ...o, lent: true }))] };
   }
-  private async goIn(w: Welcomed, me: { id: string; token: string }, name: string, there: () => boolean) {
+  private async goIn(w: Welcomed, me: { id: string; token: string }, them: Head, there: () => boolean) {
     const macs = w.macs.map(peerOf); if (fromText(w.group, ID) === null || !macs.length || macs.some(m => !m)) throw new Error("Not understood"); for (const p of this.circle.all()) await this.out(p.id);
-    const repos = await this.repos(); await this.store.tx(() => { if (!there()) throw new UserError(BROKE); this.begin(repos); this.circle.group = { group: w.group, me: me.id, token: me.token }; for (const p of macs) this.circle.add(p!); this.circle.unsure = { joins: true, id: macs[0]!.id, name, tell: [] }; }); this.waits(); this.settle();
+    const repos = await this.repos(); await this.store.tx(() => { if (!there()) throw new UserError(BROKE); this.begin(repos); this.circle.group = { group: w.group, me: me.id, token: me.token }; for (const p of macs) this.circle.add(p!, p === macs[0] && them.designs === 0); this.circle.unsure = { joins: true, id: macs[0]!.id, name: String(them.name), tell: [] }; }); this.waits(); this.settle();
   }
   /** A folder is opened here. If a Mac had the same repository when they were connected, it is the same project, also once they aren't any more. */
   async opens(p: Folder) {
@@ -181,6 +183,14 @@ export class Macs implements Ear {
   /** Whether what waited at the relay is here, since this Mac last came on. */
   get caughtUp(): boolean { const s = this.line?.state; return this.drained || s === "lost" && Date.now() - this.since > 1500 || s === "out" || s === "old"; }
   private drained = false; private since = 0;
+  /** Those of which this Mac doesn't know what they have: since they were connected, or for a moment while the line opens. `here`: it will say so soon. */
+  silent(asleep: number): { name: string; /** It never said it. */ never: boolean; here: boolean }[] {
+    const now = Date.now(), { silent, unsure } = this.circle; return this.circle.all().flatMap(p => { const l = this.links.get(p.id), never = silent.includes(p.id); if (!never && !(l?.line && !l.allSaid)) return []; return [{ name: p.name, never, here: never ? !!l?.talk || now - (l?.quiet ?? 0) < asleep || (!!unsure && this.circle.isUnsure(p.id) && (!unsure.joins || !!this.meeting)) : now - l!.quiet < OPENING }]; });
+  }
+  /** Those whose changes this Mac knows, as far as it can. */
+  knows(): string[] { const { silent } = this.circle; return [...new Set([...Object.keys(this.shared.had), ...this.circle.all().map(p => p.self)])].filter(self => !this.circle.all().some(p => p.self === self && silent.includes(p.id))); }
+  /** It said all it knows of these. For one that is here itself, that one's own word counts. */
+  knownOf(l: Link, macs: string[]) { this.circle.heard(this.circle.all().filter(p => p.id === l.id ? macs.includes(p.self) : macs.includes(p.self) && !this.links.get(p.id)?.line).map(p => p.id)); }
   /** The group that phones of this Mac are in already. */ common: () => { group: string; me: string; token: string } | null = () => null;
 
   /* ---- letting go ---- */
@@ -248,13 +258,13 @@ export class Macs implements Ear {
   /** Nothing more to ask it for. */
   full(l: Link) { if (this.whole) for (const x of this.links.values()) x.whole(); void l; }
   /** The designs that are on their way from it. */
-  listed(l: Link, list: Coming[], top: number) {
-    if (!Array.isArray(list) || !Number.isInteger(top)) return; const { self } = l.p; this.circle.set(l.id, { top: Math.max(l.p.top, top) });
-    for (const c of list.slice(0, 5000)) if (typeof c?.design === "string" && Number.isInteger(c.n) && typeof c.name === "string" && typeof c.project?.gid === "string") this.store.run("insert into coming(mac,design,n,val) values(?1,?2,?3,?4) on conflict do update set n=max(n,?3), val=?4", self, c.design, c.n, JSON.stringify({ ...c, name: c.name.slice(0, 200) })); this.host.changed();
+  listed(l: Link, list: Coming[], top: number, of: string[]) {
+    if (!Array.isArray(list) || !Number.isInteger(top)) return; const { self } = l.p, mac = (c: Coming) => (typeof c.mac === "string" ? c.mac : self); this.circle.set(l.id, { top: Math.max(l.p.top, top) });
+    for (const c of list.slice(0, 5000)) if (typeof c?.design === "string" && mac(c) !== this.shared.me.id && Number.isInteger(c.n) && typeof c.name === "string" && typeof c.project?.gid === "string") this.store.run("insert into coming(mac,design,n,val) values(?1,?2,?3,?4) on conflict do update set n=max(n,?3), val=?4", mac(c), c.design, c.n, JSON.stringify({ ...c, via: l.id, name: c.name.slice(0, 200) })); this.knownOf(l, of); this.host.changed();
   }
   /** What another Mac said is coming and isn't here yet, and from whom. */
   coming(): (Coming & { from: string; here: boolean; without: boolean })[] {
-    return this.store.all<{ mac: string; design: string; n: number; val: string; without: number }>("select * from coming").flatMap(c => { const p = this.circle.all().find(p => p.self === c.mac); if (!p || (this.shared.had[c.mac] ?? 0) >= c.n) { this.store.run("delete from coming where mac=? and design=?", c.mac, c.design); return []; } const x = JSON.parse(c.val) as Coming; return [{ ...x, project: { ...x.project, gid: this.shared.is(x.project.gid) }, from: p.id, here: !!this.links.get(p.id)?.talk, without: !!c.without }]; });
+    return this.store.all<{ mac: string; design: string; n: number; val: string; without: number }>("select * from coming").flatMap(c => { const x = JSON.parse(c.val) as Coming & { via?: string }, at = this.circle.all().filter(p => p.id === x.via || p.self === c.mac), p = at.find(p => this.links.get(p.id)?.talk) ?? at[0]; /* From the one that said it, or from the one whose it is. */ if (!p || (this.shared.had[c.mac] ?? 0) >= c.n) { this.store.run("delete from coming where mac=? and design=?", c.mac, c.design); return []; } return [{ ...x, project: { ...x.project, gid: this.shared.is(x.project.gid) }, from: p.id, here: !!this.links.get(p.id)?.talk, without: !!c.without }]; });
   }
   /** How much of what comes from a Mac is here. It is counted from when it said what comes until all of it is here. */
   private getting(self: string): { done: number; of: number } | null { const left = this.store.get<{ n: number }>("select count(*) n from coming where mac=? and n>?", self, this.shared.had[self] ?? 0)!.n; if (!left) { this.of.delete(self); return null; } const of = Math.max(left, this.of.get(self) ?? 0); this.of.set(self, of); return { done: of - left, of }; }
@@ -268,7 +278,7 @@ export class Macs implements Ear {
     if (typeof h.bye === "string") { await this.thrownOut(h.bye.slice(0, 60)); return true; }
     if (typeof h.gone === "string") { if (this.circle.get(h.gone)) await this.out(h.gone); return true; }
     if (h.near) { this.near.is(l.id, h.near); return true; }
-    if (h.met) { const p = peerOf({ ...(h.met as Card), lent: true }); if (p && p.id !== this.me && !this.circle.get(p.id)) { for (const o of this.circle.all()) if (o.mark === p.mark) this.circle.remove(o.id); this.circle.add(p); this.settle(); } return true; }
+    if (h.met) { const p = peerOf({ ...(h.met as Card), lent: true }); if (p && p.id !== this.me && !this.circle.get(p.id)) { for (const o of this.circle.all()) if (o.mark === p.mark) this.circle.remove(o.id); this.circle.add(p, (h.met as Card).empty === true); this.settle(); } return true; }
     return true; // A newer one says something this one doesn't know.
   }
 
@@ -279,6 +289,6 @@ export class Macs implements Ear {
   }
   seenJoined() { this.joined = null; this.wasLeft = null; this.host.changed(); }
 }
-type Card = { id: string; self: string; name: string; key: string; hash: string; mark: string; app: string; psk: string; lent?: boolean };
+type Card = { id: string; self: string; name: string; key: string; hash: string; mark: string; app: string; psk: string; lent?: boolean; /** It has no designs. */ empty?: boolean };
 type Welcomed = { group: string; macs: Card[] };
 function peerOf(c: Card) { const psk = fromText(c?.psk, 32), key = fromText(c?.key, 65); if (!psk || !key || fromText(c.id, ID) === null || fromText(c.self, 16) === null || fromText(c.hash, 32) === null) return null; return { id: c.id, self: c.self, name: String(c.name).slice(0, 60), key, hash: c.hash, mark: String(c.mark).slice(0, 80), app: String(c.app).slice(0, 20), psk, lent: !!c.lent }; }
