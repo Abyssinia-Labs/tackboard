@@ -5,7 +5,8 @@
 import { Database, type Statement } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
-import { NameTaken, PAGE, UserError } from "./config";
+import { NameTaken, UserError } from "./config";
+import { linkTo } from "./links";
 import { trailOf } from "./steps";
 import { applyEdit, descendants, index, kindOf, nameOf, seenAt, takeBack, withIds, type Doc, type Edit } from "./html";
 import { tell } from "./two";
@@ -577,7 +578,7 @@ export class Store {
   /** Nobody draws on what the person put away. The answer says what happened and what to do. */
   mustBeHere(project: number, design?: number, board?: number) {
     const a = this.archived(project, design, board); if (!a) return;
-    throw new UserError(`The person archived the ${a.kind} ${a.name} (${a.ref}), so nothing was saved. If your work belongs there, ask them to bring it back at ${PAGE}/?archive, then try again. If it is something else, give it another name.`);
+    throw new UserError(`The person archived the ${a.kind} ${a.name} (${a.ref}), so nothing was saved. If your work belongs there, ask them to bring it back at ${linkTo("/?archive")}, then try again. If it is something else, give it another name.`);
   }
   archivedBoards(design: number): number { return this.get<{ n: number }>("select count(*) n from board where design_id=? and id in (select id from tidy where kind='board' and away is not null)", design)!.n; }
 
