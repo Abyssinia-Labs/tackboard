@@ -1,5 +1,6 @@
 /** What an agent can do. MCP and the command line both run exactly these. */
-import { PAGE, UserError } from "./config";
+import { UserError } from "./config";
+import { linkTo } from "./links";
 import { type Deliver, describe, handover, letter } from "./deliver";
 import { projectOf } from "./git";
 import { KINDS, nameOf, outline, type Edit } from "./html";
@@ -79,7 +80,7 @@ export const TOOLS: Tool[] = [
       const near = fresh ? others(c, project, design.id) : [], beside = near.length ? `\nThis one is new. The project has these already. If one is the same feature, open that instead and draw there; this one goes away by itself while it is empty.\n${near.join("\n")}` : "";
       const away = c.store.archivedBoards(design.id), called = slugOf(design.name) === design.slug ? "" : ` The person sees it as “${design.name}”.`;
       const open = c.store.openVariants(design.id).length;
-      return { text: `${ref}, version ${v}. The person sees it at ${PAGE}/${ref}${called ? `.${called}` : ""}${design.done ? " It is done." : ""}${told(notes)}${onPhone(c, ref)}\n${list}${beside}${away ? `\nThe person archived ${away} other board${away > 1 ? "s" : ""} here. Don't draw ${away > 1 ? "them" : "it"} again.` : ""}${open ? `\n${open} choice${open > 1 ? "s" : ""} between two versions wait for the person.` : ""}${boards.length && !design.done ? asks(c, design.id, ref) : ""}${c.deliver.reminder(c.session.id)}\n[tackboard session s${c.session.id}]` };
+      return { text: `${ref}, version ${v}. The person sees it at ${linkTo(`/${ref}`)}${called ? `.${called}` : ""}${design.done ? " It is done." : ""}${told(notes)}${onPhone(c, ref)}\n${list}${beside}${away ? `\nThe person archived ${away} other board${away > 1 ? "s" : ""} here. Don't draw ${away > 1 ? "them" : "it"} again.` : ""}${open ? `\n${open} choice${open > 1 ? "s" : ""} between two versions wait for the person.` : ""}${boards.length && !design.done ? asks(c, design.id, ref) : ""}${c.deliver.reminder(c.session.id)}\n[tackboard session s${c.session.id}]` };
     },
   },
   {

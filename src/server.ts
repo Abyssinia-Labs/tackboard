@@ -7,6 +7,7 @@ import { Deliver } from "./deliver";
 import { boardCsp, usableCsp } from "./frames";
 import { Images } from "./images";
 import { usable } from "./inside";
+import { appHere, clicked, linksHere, openInApp, placeIn, setLinksHere } from "./links";
 import { Mcp } from "./mcp";
 import { allowed } from "./phones/allowed";
 import { Phones } from "./phones/phones";
@@ -79,6 +80,7 @@ export async function serve() {
     /** One after the other: both of them may write to the same place. */
     connect: async b => { if (!Array.isArray(b.agents) || !b.agents.every(isAgent)) throw new UserError(NOT_ONE); for (const id of b.agents) await connect(id); return { agents: agents() }; },
     disconnect: async b => { if (!isAgent(b.agent)) throw new UserError(NOT_ONE); await disconnect(b.agent); return { agents: agents() }; },
+    links: async b => { setLinksHere(b.on === true); return {}; },
     /** For the Mac app, which counts and tells while no page is open. It keeps what it told, and says it here. */
     notice: async b => { const list = store.overview().flatMap(p => p.designs.flatMap(d => d.waits)), told = Array.isArray(b.told) ? b.told.map(String) : null; return { count: list.length, notice: told && noticeOf(freshOf(list, told)), told: tell(told ?? [], list) }; },
     "go-on": b => store.tx(() => store.goOnFrom(store.resolve(b.design).design, Number(b.from))),
@@ -165,7 +167,7 @@ export async function serve() {
       return Response.json(await call(b.tool, b.args, { store, deliver, shots, images, phones, session, signal: r.signal }));
     }
     if (path === "/api/version") return Response.json({ build: ui.id, app: appHere() }, { headers: { "cache-control": "no-store" } });
-    if (path === "/api/setup") return Response.json({ agents: agents(), browser: !!browserHere(), address: ADDRESS_FOR_AGENTS, designs: store.overview().reduce((n, p) => n + p.designs.length, 0), bytes: await sizeOf(HOME), version: VERSION });
+    if (path === "/api/setup") return Response.json({ agents: agents(), browser: !!browserHere(), address: ADDRESS_FOR_AGENTS, designs: store.overview().reduce((n, p) => n + p.designs.length, 0), bytes: await sizeOf(HOME), version: VERSION, links: linksHere() });
     if (path === "/api/overview") return Response.json(store.overview());
     if (path === "/api/decided") { const { design, board } = store.resolve(url.searchParams.get("of") ?? ""); return Response.json(store.decided(board ?? { id: 0, design_id: design.id })); }
     if (path === "/api/brief") return Response.json(store.brief(store.resolve(url.searchParams.get("ref") ?? "").design));
@@ -184,7 +186,9 @@ export async function serve() {
     }
     if (path === "/api/stop" && r.method === "POST") { setTimeout(() => stop(0), 50); return Response.json({ stopping: true }); }
     if (path.startsWith("/ui/")) { const f = ui.files.get(path.slice(4)); return f ? new Response(f.body, { headers: { "content-type": f.type, "cache-control": DEV ? "no-store" : "public, max-age=31536000, immutable" } }) : text("Not found", 404); }
-    if (r.method === "GET" && /^(\/[a-z0-9-]+){0,3}\/?$/.test(path) && !path.startsWith("/api") && !path.startsWith("/hook"))
+    const place = r.method === "GET" ? placeIn(path) : null;
+    if (place !== null && !(clicked(r.headers) && await openInApp(`${place}${url.search}`))) return new Response(null, { status: 302, headers: { location: `${place || "/"}${url.search}`, "cache-control": "no-store" } });
+    if (r.method === "GET" && (place !== null || /^(\/[a-z0-9-]+){0,3}\/?$/.test(path)) && !path.startsWith("/api") && !path.startsWith("/hook"))
       return new Response(ui.page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" } });
     return text("Not found", 404);
   }
@@ -218,8 +222,6 @@ class Archived extends UserError { constructor(message: string, readonly archive
 /** What this Mac is called in its own settings, so a phone can say which one it opens. */
 const macName = (() => { let name: string | null = null; return () => (name ??= process.env.TACKBOARD_MAC || Bun.spawnSync(["/usr/sbin/scutil", "--get", "ComputerName"], { stderr: "ignore" }).stdout.toString().trim() || "This Mac"); })();
 
-/** The Mac app leaves where it is beside the designs, so a page in a browser only offers it when it's there. */
-const appHere = () => { try { const at = readFileSync(join(HOME, "app"), "utf8").trim(); return at.endsWith(".app") && existsSync(at); } catch { return false; } };
 async function sizeOf(dir: string): Promise<number> {
   const all = await readdir(dir, { recursive: true, withFileTypes: true }).catch(() => []);
   return (await Promise.all(all.filter(f => f.isFile()).map(f => stat(join(f.parentPath, f.name)).then(s => s.size, () => 0)))).reduce((a, n) => a + n, 0);
