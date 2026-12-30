@@ -49,6 +49,11 @@ test("whoever comes a moment before the relay knows of it isn't told that there 
   // Where there really is nobody, it says so at once.
   const s = new Relay(), said: string[] = [], n = new Meeting(s.at, place, "guest", 60_000, { v: TALK, app: "9.9.9", name: "MacBook Air" }, { changed() {}, lost: why => { said.push(why); }, open() {}, take() {} }); try { await until(() => said.length, 1000); expect(said[0]).toBe("nobody"); } finally { n.end(); await s.stop(); }
 }, 30_000);
+test("a call that fails once is tried again, and only then it says that the server can't be reached", async () => {
+  const r = new Relay(), place = await placeOf(random(32), "near"), lost: string[] = []; await r.stop(); const from = Date.now(), m = new Meeting(r.at, place, "guest", 60_000, { v: TALK, app: "9.9.9", name: "MacBook Air" }, { changed() {}, lost: why => { lost.push(why); }, open() {}, take() {} });
+  try { await Bun.sleep(300); r.up(); const host = await Plain.in(r.at, place.group, credentials(place.host.id, toText(place.host.token), true)); host.say({ t: "members", all: [{ id: place.guest.id, hash: await hashOf(place.guest.token), ms: 60_000 }] }); await until(() => m.ready); expect(lost).toEqual([]); } finally { m.end(); await r.stop(); }
+  const n = new Meeting(r.at, place, "guest", 60_000, { v: TALK, app: "9.9.9", name: "MacBook Air" }, { changed() {}, lost: why => { lost.push(why); }, open() {}, take() {} }); try { await until(() => lost.length, 15_000); expect(lost[0]).toBe("offline"); expect(Date.now() - from).toBeGreaterThan(4000); } finally { n.end(); }
+}, 40_000);
 test("the number comes from all that both said", async () => {
   const one = () => ({ key: random(65), salt: random(32), name: "Studio Mac" }), a = one(), b = one(), n = await numberOf(a, b); expect(n).toMatch(/^\d{6}$/); expect(await numberOf(a, b)).toBe(n);
   const all = await Promise.all([numberOf(b, a), numberOf({ ...a, name: "Studio" }, b), numberOf(a, { ...b, salt: random(32) }), numberOf({ ...a, key: random(65) }, b)]); expect(new Set([n, ...all]).size).toBe(5);

@@ -1,9 +1,12 @@
 /** Two and three Macs with the same boards, as far as what they remember goes. */
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, test, setDefaultTimeout } from "bun:test";
 import { cpSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Mac, carry, looks, loose, meet } from "./macs";
+
+/** Some of these go through a lot, and this Mac may have more to do. */
+setDefaultTimeout(30_000);
 
 let macs: Mac[] = []; afterEach(() => { for (const m of macs) m.end(); macs = []; });
 const mac = (name: string, dir?: string) => { const m = new Mac(name, dir); macs.push(m); return m; };

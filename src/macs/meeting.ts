@@ -11,6 +11,8 @@ import { toText } from "../wire/bytes";
 import type { Place } from "./code";
 import { Talk } from "./talk";
 
+/** So long the relay can't be reached before that is said. */
+const AWAY = 5000;
 export type Side = "host" | "guest";
 /** `nobody`: there is no such place, so the code is wrong or has run out. `offline`: the relay can't be reached. */
 export type Lost = "nobody" | "offline";
@@ -22,7 +24,7 @@ export class Meeting implements Ear {
   }
   /** The other one can come. For the host that is once the relay knows who may. */
   get ready() { return this.line.state === "on" && (this.side === "guest" || this.told); }
-  private told = false;
+  private told = false; private away: Timer | null = null;
   /** The line that is open now. Null: whoever was there has gone, although what they said last may still be on its way to be taken in. */
   get with(): string | null { return this.over ? null : this.to; }
   private next(f: () => unknown) { this.turn = this.turn.then(f).catch(() => {}); }
@@ -46,6 +48,9 @@ export class Meeting implements Ear {
   dropped() { this.told = false; this.to = null; this.next(() => this.close()); }
   /** There is such a place and it doesn't know this one: it may only not have heard of it yet, so a few times it is tried again. */
   private get unknown() { return this.line.state === "out" && this.line.refused < 4; }
-  changed() { if (this.over) return; const { state } = this.line, why = this.side === "host" || state === "on" || state === "calling" || this.unknown ? null : this.line.why === CLOSED.ended || this.line.why === CLOSED.out ? "nobody" : state === "lost" ? "offline" : null; if (why) this.next(() => { if (!this.over) this.on.lost(why); }); else this.on.changed(); }
-  end() { if (this.over) return; this.over = true; if (this.hail) clearTimeout(this.hail); if (this.side === "host") this.line.say({ t: "end" }); const t = this.talk; this.talk = null; t?.end(); this.line.down(true); }
+  changed() { if (this.over) return; const { state } = this.line, why = this.side === "host" || state === "on" || state === "calling" || this.unknown ? null : this.line.why === CLOSED.ended || this.line.why === CLOSED.out ? "nobody" : null;
+    // One call can fail. It is tried again by itself, so only after a few seconds it is said.
+    if (this.side === "guest" && state === "lost" && !why) this.away ??= setTimeout(() => { this.away = null; if (!this.over && this.line.state === "lost") this.on.lost("offline"); }, AWAY); else if (state === "on" && this.away) { clearTimeout(this.away); this.away = null; }
+    if (why) this.next(() => { if (!this.over) this.on.lost(why); }); else this.on.changed(); }
+  end() { if (this.over) return; this.over = true; if (this.hail) clearTimeout(this.hail); if (this.away) clearTimeout(this.away); if (this.side === "host") this.line.say({ t: "end" }); const t = this.talk; this.talk = null; t?.end(); this.line.down(true); }
 }

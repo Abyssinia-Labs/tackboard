@@ -13,8 +13,8 @@ export type Said = { same?: boolean; without?: boolean };
 export type Ask = { id: number; name: string; mac: string; /** The agent that opened the folder. */ who: string | null; /** The other one has a repository, and this one doesn't, or the other way round. */ one: boolean };
 type Row = { id: number; key: string; gid: string; name: string; mac: string; who: string | null; one: number; answer: number | null; at: number };
 const SCHEMA = "create table if not exists ask_same(id integer primary key, key text not null, gid text not null, name text not null, mac text not null, who text, one integer not null, answer integer, at integer not null, unique(key, gid))";
-/** So long an agent waits for one call. Most of them give up on a tool after a minute. `asleep`: so long the other Mac may be away before it is taken to be asleep. */
-export const PATIENCE = { ms: 45_000, asleep: 6_000, first: 4_000 };
+/** So long an agent waits for one call. Most of them give up on a tool after a minute. `asleep`: so long the other Mac may be away before it is taken to be asleep. `first`: and so long this one may take to hear what waited for it, after it started. */
+export const PATIENCE = { ms: 45_000, asleep: 6_000, first: 10_000 };
 const lower = (s: string) => s.trim().toLowerCase(), names = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 
 export class Early {

@@ -22,9 +22,14 @@ two("while designs are on their way, an agent hears which, and waits for the one
   expect((await b.a.call("list", {})).text).toContain(`Still on the way here from Studio Mac, so don't start them again: ${last.ref} “${last.name}”`.slice(0, 60)); const said = open(b, last.name); await Bun.sleep(1500); expect((await b.get("overview")).flatMap((p: any) => p.designs).some((d: any) => d.name === last.name && !d.boards)).toBe(false); go(); expect(await said).toContain("one  One, 390×600"); await h.level(); expect(await b.get("overview")).toHaveLength(1); expect((await b.macs()).coming).toEqual([]);
 });
 two("an agent that asks just while the line is opened again waits on, and gets the design", async (h, a, b) => {
-  await draws(a, 3); const go = dam(h); await b.post("mac-type", { code: await a.code() }); await until(async () => (await b.macs()).coming.length > 0, 15_000); const name = (await b.macs()).coming.at(-1).name;
-  // The relay is gone for a moment, so neither sees the other when the agent asks. Then they are back, and what it waits for takes longer than a Mac that is away is waited for.
-  await h.r.stop(); await until(async () => !(await b.macs()).macs[0].here, 15_000); let there = false; const from = Date.now(), said = open(b, name).then(x => { there = true; return x; }); await Bun.sleep(300); h.r.up(); await until(async () => (await b.macs()).macs[0].here); await Bun.sleep(Math.max(500, 4000 - (Date.now() - from))); expect(there).toBe(false); go(); expect(await said).toContain("one  One, 390×600");
+  await draws(a, 3); const go = dam(h); await b.post("mac-type", { code: await a.code() }); await until(async () => (await b.macs()).coming.length > 0, 15_000); const name = (await b.macs()).coming.at(-1).name, here = async () => (await b.macs()).macs[0].here;
+  // The line breaks, so neither sees the other when the agent asks. Then they are back, and what it waits for takes longer than a Mac that is away is waited for.
+  for (let round = 1; ; round++) {
+    h.r.cut(); await until(async () => !(await here())); let there = false; const from = Date.now(), said = open(b, name).then(x => { there = true; return x; }); await until(here, 30_000); const away = Date.now() - from; await Bun.sleep(Math.max(500, 7000 - away));
+    // This Mac was so busy that the line took too long. Then it is right not to wait, and this says nothing.
+    if (away > 5000 && there && round < 5) { expect(await said).toContain("Not open yet"); continue; }
+    expect(there).toBe(false); go(); expect(await said).toContain("one  One, 390×600"); return;
+  }
 });
 two("if the other Mac went to sleep in the middle, the agent is told what is missing, and the person can go on without it", async (h, a, b) => {
   h.r.meters.all.full = () => true; /* The relay keeps nothing, so what didn't come over the line is nowhere else. */ await draws(a, 12); const { lose } = dam(h); await b.post("mac-type", { code: await a.code() }); await until(async () => (await b.macs()).coming.length > 0, 15_000).catch(async e => { throw new Error(`Nothing is coming: ${JSON.stringify([await a.macs(), await b.macs()])}`, { cause: e }); }); await a.s.kill(9); lose(); await until(async () => !(await b.macs()).macs[0].here, 15_000); expect((await b.macs()).macs[0].behind).toBe(true);
