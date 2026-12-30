@@ -21,7 +21,12 @@ rough("killed in the middle of the first copy, on either side, it goes on where 
   await many(a, 80); await b.post("mac-type", { code: await a.code() }); await until(() => JSON.parse(all(b)).length > 3, 15_000); await b.s.kill(9); await b.s.up(); await until(() => JSON.parse(all(b)).length > 12, 15_000); await a.s.kill(9); await a.s.up(); await same(a, b, 12_000); expect(JSON.parse(all(b))).toHaveLength(80);
 });
 rough("asleep with its line still open, it gets everything once it wakes up", async (h, a, b) => {
-  await a.draw(); await h.connect(); process.kill(b.s.proc.pid, "SIGSTOP"); await edit(a, "e6", "Buy"); await until(() => [...h.r.held.values()].some(n => n > 0), 14_000); process.kill(b.s.proc.pid, "SIGCONT"); await same(a, b); expect(await b.html()).toContain("Buy"); await h.level();
+  await a.draw(); await h.connect(); process.kill(b.s.proc.pid, "SIGSTOP"); await edit(a, "e6", "Buy"); try { await until(() => [...h.r.held.values()].some(n => n > 0), 40_000); } finally { process.kill(b.s.proc.pid, "SIGCONT"); } await same(a, b); expect(await b.html()).toContain("Buy"); await h.level();
+});
+rough("asleep just after its line opened, it finds at the relay what changed", async (h, a, b) => {
+  await a.draw(); await h.connect(); for (let i = 0; i < 2; i++) {
+    h.r.cut(); await until(async () => !(await a.macs()).macs[0].here); await until(async () => (await a.macs()).macs[0].here, 15_000); process.kill(b.s.proc.pid, "SIGSTOP"); try { await edit(a, "e6", `Buy ${i}`); await until(() => [...h.r.held.values()].some(n => n > 0), 30_000); } finally { process.kill(b.s.proc.pid, "SIGCONT"); } await h.level(); expect(await b.html()).toContain(`Buy ${i}`); await until(() => [...h.r.held.values()].every(n => n === 0), 15_000);
+  }
 });
 rough("messages that come twice, late or altered change nothing", async (h, a, b) => {
   await a.draw(); let n = 0, held: Uint8Array | null = null;

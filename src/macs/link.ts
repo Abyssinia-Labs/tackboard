@@ -32,7 +32,7 @@ export class Link {
   /** How far it was sent over this line, and what of that it hasn't confirmed. */ private sent: Record<string, number> = {}; private flying: { mac: string; to: number; at: number }[] = []; private pumping = false; private more = false; private room: (() => void) | null = null;
   private asking: string[] | null = null; private fetching: string | null = null; private none = new Set<string>(); private told = ""; private offered = "";
   private parcels = new Map<string, Parcel>(); private filling = false; private fillAgain = false; private fillLater: Timer | null = null; private cleared = 0; private receipt: string | null = null; private receiptLater: Timer | null = null; private listed = 0; private blank = false;
-  /** It has said over this line what it has. */ allSaid = false; /** When it was last there, or came. */ quiet = Date.now();
+  /** It has said over this line what it has. */ allSaid = false; /** It was greeted and didn't answer in time, so it is taken to be asleep until it does. */ private mute = false; /** When it was last there, or came. */ quiet = Date.now();
   constructor(private m: Macs, readonly id: string) {}
   /** How far this Mac's changes may be known there. */ private reach = 0;
   get reached() { return Math.max(this.reach, this.p.had[this.m.shared.me.id] ?? 0, this.p.boxed); }
@@ -43,7 +43,7 @@ export class Link {
 
   /* ---- the locked line ---- */
 
-  came(line: string) { this.close(); this.quiet = Date.now(); this.line = line; if (this.m.me! < this.id) void this.hail(); else this.hailed = Date.now(); }
+  came(line: string) { this.close(); this.quiet = Date.now(); this.mute = false; this.line = line; if (this.m.me! < this.id) void this.hail(); else this.hailed = Date.now(); }
   went(line: string) { if (line !== this.line) return; this.line = null; this.close(); }
   close() { this.answered = this.confirm = null; this.hailed = 0; this.allSaid = false; const t = this.talk; this.talk = null; if (t) this.quiet = Date.now(); t?.end(); this.free(); this.fill(); }
   /** Whatever waited for room looks again. */
@@ -68,7 +68,7 @@ export class Link {
   }
   private start(line: string, locks: ConstructorParameters<typeof Pipe>[0]) {
     const talk: Talk = new Talk(new Pipe(locks, x => this.m.send(line, x), (h, body) => talk.hear(h, body), () => talk.end()), () => this.m.calm(), async (h, body) => void (await this.take(h, body)), () => { this.free(); if (this.talk === talk) { this.talk = null; this.quiet = Date.now(); this.m.host.changed(); this.fill(); if (this.line !== line) return; if (this.m.me! > this.id) this.again(); else setTimeout(() => { if (this.line === line && !this.talk) void this.hail(); }, 500); } });
-    return (h: Head) => { if (!this.there) return talk.end(); this.sent = {}; this.flying = []; this.free(); this.allSaid = false; this.asking = this.fetching = null; this.none.clear(); this.m.pictures.let(this); this.talk = talk; this.listed = 0; this.pinged = 0; this.opened(h); };
+    return (h: Head) => { if (!this.there) return talk.end(); this.sent = {}; this.flying = []; this.free(); this.allSaid = this.mute = false; this.asking = this.fetching = null; this.none.clear(); this.m.pictures.let(this); this.talk = talk; this.listed = 0; this.pinged = 0; this.opened(h); };
   }
   private opened(h: Head) {
     const { circle, shared } = this.m, knew = this.p.had[this.m.shared.me.id] ?? 0, had = numbers(h.had), self = String(h.self); this.going = []; this.newer = Number(h.v) > TALK; for (const [mac, name] of Object.entries((h.names ?? {}) as Record<string, string>).slice(0, 50)) if (typeof name === "string" && mac !== shared.me.id) circle.name(mac, name.slice(0, 60));
@@ -82,7 +82,7 @@ export class Link {
 
   /** Looks now and then whether it is still there. */
   beat(now: number) {
-    if (this.line && !this.talk && now - this.hailed > WAIT.answer && this.hailed) { if (this.m.me! < this.id) void this.hail(); this.fill(); }
+    if (this.line && !this.talk && now - this.hailed > WAIT.answer && this.hailed) { this.mute = true; if (this.m.me! < this.id) void this.hail(); this.fill(); }
     const gap = now - this.beaten > 5000, t = this.talk; this.beaten = now; if (!t) return; const old = Math.min(...this.flying.map(f => f.at), Infinity), waits = this.pinged > t.heard;
     if (waits && now - this.pinged > WAIT.answer / 2) { if (!gap) return t.end(); this.pinged = now; return t.ping(); } // This one slept too, or the answer would be here.
     if (!waits && (gap || now - t.heard > (this.allSaid ? 25_000 : 2000) || (now - old > WAIT.answer / 2 && now - t.heard > WAIT.answer / 2))) { this.pinged = now; t.ping(); }
@@ -159,7 +159,7 @@ export class Link {
   /** Leaves what it doesn't have yet with the relay, a moment after the last change. */
   fill(soon = true) {
     if (this.fillLater || !this.there) return; if (this.filling) { this.fillAgain = true; return; }
-    this.fillLater = setTimeout(() => { this.fillLater = null; if (this.talk || (this.line && this.hailed && Date.now() - this.hailed < WAIT.answer)) return; this.filling = true; void this.fills().catch(e => console.error(e)).finally(() => { this.filling = false; this.m.settled(); if (this.fillAgain && !this.talk) { this.fillAgain = false; this.fill(); } }); }, soon ? WAIT.rest : 0);
+    this.fillLater = setTimeout(() => { this.fillLater = null; if (this.talk || (this.line && this.hailed && !this.mute && Date.now() - this.hailed < WAIT.answer)) return; this.filling = true; void this.fills().catch(e => console.error(e)).finally(() => { this.filling = false; this.m.settled(); if (this.fillAgain && !this.talk) { this.fillAgain = false; this.fill(); } }); }, soon ? WAIT.rest : 0);
   }
   private async fills() {
     const { shared, cargo, circle } = this.m, me = shared.me.id; let sent = 0;
