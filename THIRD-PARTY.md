@@ -295,6 +295,7 @@ SOFTWARE.
 ```
 
 - **The logos of Cursor, Gemini and Windsurf** are drawings from [Simple Icons](https://simpleicons.org), which gives them away under CC0 1.0.
+- **The logo of T3 Code** is from [T3 Code's own repository](https://github.com/pingdotgg/t3code), under the MIT licence, Copyright (c) 2026 T3 Tools Inc. The licence's text is the one above, in [LICENSE](LICENSE).
 
 Those names and logos are trademarks of their owners. Tackboard shows them only to say which agent you are looking at. None of these companies made it or stands behind it.
 
