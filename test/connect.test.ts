@@ -19,7 +19,7 @@ test("a code works once, and a wrong one says so", async () => {
 }, 20_000);
 test("what one changes while the other is away is there when it is back, even if the first is gone by then", async () => {
   h = await Homes.up("Studio Mac", "MacBook Air"); const [a, b] = h.all as [any, any]; await a.draw(); await h.connect(); await b.s.kill(15);
-  await until(async () => !(await a.macs()).macs[0].here); await a.a.call("edit", { board: "loaf/order-page/basket", base: 1, edits: [{ el: "e6", text: "Buy" }] }); await a.draw("Order page", "pay", BOARD.replace("Rye", "Spelt")); await until(() => [...h.r.held.values()].some(n => n > 0)); await Bun.sleep(1200); await a.s.kill(15);
+  await until(async () => !(await a.macs()).macs[0].here); await a.a.call("edit", { board: "loaf/order-page/basket", base: 1, edits: [{ el: "e6", text: "Buy" }] }); await a.draw("Order page", "pay", BOARD.replace("Rye", "Spelt")); await a.left(); await a.s.kill(15);
   await b.s.up(); await until(async () => (await b.html())?.includes("Buy") && (await b.html("loaf/order-page/pay"))?.includes("Spelt"), 5000); await until(() => [...h.r.held.values()].every(n => n < 2000));
   expect((await b.macs()).macs[0]).toMatchObject({ here: false, behind: false }); await a.s.up(); await h.level();
 }, 20_000);

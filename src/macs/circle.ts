@@ -11,6 +11,12 @@ export type Peer = {
   /** A third Mac made the key, so these two still make one of their own. */ lent: boolean; /** The one before, until the other Mac has used the new one. */ old: Bytes | null };
 type Row = Omit<Peer, "had" | "whole" | "lent" | "old"> & { old: Uint8Array | null; had: string; whole: number; lent: number };
 
+/**
+ * A connection that this Mac has saved and doesn't know yet whether the other one has, too. It isn't shown and nothing is left for it
+ * at the relay. `joins`: this Mac was let in, so all of them are new to it, and it goes by what `id` decides, the one that let it in.
+ * Otherwise `id` is the new one, and `tell` is for the others here once it is sure.
+ */
+export type Unsure = { joins: boolean; id: string; name: string; tell: { to: string; met: object }[] };
 const SCHEMA = `create table if not exists mac(id text primary key, self text not null, name text not null, psk blob not null, key blob not null, hash text not null, mark text not null, app text not null, added integer not null, seen integer not null, had text not null default '{}', top integer not null default 0, boxed integer not null default 0, whole integer not null default 0, lent integer not null default 0, old blob) without rowid;
 create table if not exists mac_name(self text primary key, name text not null) without rowid;`;
 
@@ -20,6 +26,10 @@ export class Circle {
   all(): Peer[] { return (this.kept ??= this.store.all<Row>("select * from mac order by added, id").map(r => ({ ...r, psk: new Uint8Array(r.psk), key: new Uint8Array(r.key), had: JSON.parse(r.had), whole: !!r.whole, lent: !!r.lent, old: r.old && (new Uint8Array(r.old) as Bytes) }))); }
   get(id: string): Peer | null { return this.all().find(p => p.id === id) ?? null; }
   get any() { return this.all().length > 0; }
+  get unsure(): Unsure | null { return this.shared.read<Unsure>("unsure"); } set unsure(u: Unsure | null) { this.shared.write("unsure", u); }
+  isUnsure(id: string): boolean { const u = this.unsure; return !!u && (u.joins || u.id === id); }
+  /** Those that both sides know to be connected. */
+  sure(): Peer[] { const u = this.unsure; return u ? this.all().filter(p => !u.joins && p.id !== u.id) : this.all(); }
   /** Something was undone, so what it remembers may not be so. */
   forget() { this.kept = null; }
   add(p: Omit<Peer, "added" | "seen" | "had" | "top" | "boxed" | "whole" | "old">) { const now = Date.now(); this.store.run("insert or replace into mac(id,self,name,psk,key,hash,mark,app,added,seen,lent) values(?,?,?,?,?,?,?,?,?,?,?)", p.id, p.self, p.name, p.psk, p.key, p.hash, p.mark, p.app, now, now, p.lent ? 1 : 0); this.name(p.self, p.name); this.kept = null; }
@@ -33,5 +43,5 @@ export class Circle {
 
   get group(): Group | null { return this.shared.read<Group>("group"); } set group(g: Group | null) { this.shared.write("group", g); }
   /** Whether this Mac makes the group again if the relay has lost it. Only one of them may. */
-  get first(): boolean { const g = this.group; return !!g && this.all().every(p => p.id > g.me); }
+  get first(): boolean { const g = this.group; return !!g && !this.unsure?.joins && this.all().every(p => p.id > g.me); }
 }

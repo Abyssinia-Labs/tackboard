@@ -9,7 +9,7 @@ type Socket = Bun.ServerWebSocket<Data>;
 export type Tamper = (d: Uint8Array, to: Line) => Uint8Array[];
 export class Relay {
   groups = new Map<string, { group: Group; db: Database; sockets: Set<Socket>; wake: number }>(); server!: ReturnType<typeof Bun.serve<Data>>;
-  /** Added to the clock. */ ahead = 0; /** Everything a device was sent, and everything that came in: what somebody who has the server sees. */ seen: (string | Uint8Array)[] = []; /** What becomes of bytes on their way to a device. */ tamper: Tamper | null = null; calls = 0; down = false;
+  /** Added to the clock. */ ahead = 0; /** Everything a device was sent, and everything that came in: what somebody who has the server sees. */ seen: (string | Uint8Array)[] = []; /** What becomes of bytes on their way to a device. */ tamper: Tamper | null = null; /** Sees everything that goes to a device. True: it takes care of that itself, now, later or not at all. */ gate: ((x: string | Uint8Array, to: Line, group: string, go: () => void) => boolean) | null = null; calls = 0; down = false;
   /** Those that count: the address all of these tests have, and the relay as a whole. */ meters = { day: this.meter(), all: this.meter() }; held = new Map<string, number>();
   private meter() { const db = new Database(":memory:"); return new Meter({ sql: <T>(q: string, ...a: any[]) => db.query(q).all(...a) as T[], now: () => this.now(), wake: async () => {}, wipe: async () => {} }); }
   now = () => Date.now() + this.ahead;
@@ -25,7 +25,7 @@ export class Relay {
       },
       websocket: {
         maxPayloadLength: 32 * 1024 * 1024,
-        open(ws) { const d = ws.data; if (d.refused) { ws.close(d.refused.code, d.refused.message); return; } const line: Line = { get tag() { return d.tag; }, set tag(t) { d.tag = t; }, close: (c, w) => ws.close(c, w), heard: () => d.heard, send: x => { if (typeof x !== "string" && me.tamper) { for (const y of me.tamper(x, line)) { me.seen.push(y); ws.send(y); } } else { me.seen.push(x); ws.send(x); } } }; d.line = line; const g = me.of(d.group); g.sockets.add(ws); g.group.came(line); },
+        open(ws) { const d = ws.data; if (d.refused) { ws.close(d.refused.code, d.refused.message); return; } const line: Line = { get tag() { return d.tag; }, set tag(t) { d.tag = t; }, close: (c, w) => ws.close(c, w), heard: () => d.heard, send: x => { const go = () => { if (typeof x !== "string" && me.tamper) { for (const y of me.tamper(x, line)) { me.seen.push(y); ws.send(y); } } else { me.seen.push(x); ws.send(x); } }; if (!me.gate?.(x, line, d.group, go)) go(); } }; d.line = line; const g = me.of(d.group); g.sockets.add(ws); g.group.came(line); },
         message(ws, m) { const d = ws.data; if (d.refused) return; d.heard = me.now(); if (m === PING) { ws.send(PONG); return; } const x = typeof m === "string" ? m : new Uint8Array(m); me.seen.push(x); const g = me.of(d.group); if (typeof x === "string") void g.group.text(d.line, x); else g.group.bytes(d.line, x); },
         close(ws) { const d = ws.data; if (d.refused || !d.line) return; const g = me.groups.get(d.group); g?.sockets.delete(ws); g?.group.went(d.line); },
       },
@@ -53,5 +53,6 @@ export class Plain {
   static async in(at: string, group: string, protocols: string[]) { const p = new Plain(); p.ws = new WebSocket(`${at.replace(/^http/, "ws")}/g/${group}`, protocols); p.ws.binaryType = "arraybuffer"; p.ws.onmessage = e => { if (typeof e.data === "string") { if (e.data === PONG) return; const m = JSON.parse(e.data); if (m.t === "welcome") p.line = m.line; p.said.push(m); } else p.got.push(new Uint8Array(e.data as ArrayBuffer)); }; p.ws.onclose = e => { p.closed = e.code; }; await until(() => p.closed !== null || !!p.line); return p; }
   say(m: object) { this.ws.send(JSON.stringify(m)); } heard = (t: string) => this.said.filter(m => m.t === t); async end() { this.ws.close(); await until(() => this.closed !== null); }
 }
-export async function until(f: () => unknown, ms = 1500): Promise<void> { const end = Date.now() + ms; while (!(await f())) { if (Date.now() > end) throw new Error(`It never happened: ${f}`); await Bun.sleep(5); } }
+/** Waits for something. `ms` is only when it counts as never happening: this Mac may have a lot to do besides. */
+export async function until(f: () => unknown, ms = 10_000): Promise<void> { const end = Date.now() + ms; while (!(await f())) { if (Date.now() > end) throw new Error(`It never happened: ${f}`); await Bun.sleep(5); } }
 export { CLOSED };

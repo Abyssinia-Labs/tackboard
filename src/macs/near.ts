@@ -56,6 +56,8 @@ export class Near {
   }
   no() { const s = this.step; if (!s) return; if (s.number && !s.wrong) { this.wrongs.push(Date.now()); s.meeting?.say({ no: 1 }); } this.later(s); this.step = null; this.anew(s); this.m.host.changed(); }
   over() { const s = this.step; if (!s) return; if (!s.wrong) s.meeting?.say({ off: 1 }); this.later(s); this.step = null; this.anew(s); this.m.host.changed(); }
+  /** It said that it didn't work, and then it did after all. */
+  connected() { if (this.step?.wrong && this.step.me) this.step = null; }
   stop() { if (this.old) clearTimeout(this.old); this.end(); }
 
   view() {
@@ -104,7 +106,7 @@ export class Near {
           else if (h.key && s.side === "host" && !them) { them = theirs(h); s.meeting?.say(say()); await both(); }
           else if (h.key && s.side === "guest" && commit && !them) { const t = theirs(h); if (!same(commit, await sha256(join(t.key, t.salt)))) return this.fail(s, "That didn’t work. Try it again, or use a code.", true); them = t; await both(); }
           else if (h.ok && s.number && s.side === "host") { s.they = true; this.m.host.changed(); }
-          else if (h.ok && s.number && s.me) { s.they = true; await this.together(s, () => {}); }
+          else if (h.ok && s.number && s.me) { s.they = true; void this.together(s, () => {}); }
         } catch (e) { console.error(e); this.fail(s, "That didn’t work. Try it again, or use a code."); }
       },
     });

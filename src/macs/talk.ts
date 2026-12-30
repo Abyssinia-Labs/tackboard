@@ -10,6 +10,8 @@ export class Talk {
   constructor(readonly pipe: Pipe, private calm: () => Promise<void>, private take: (h: Head, body: Bytes) => Promise<void> | void, private gone: () => void) {}
   /** Resolves once it is on its way, or the line is over. */
   say(head: Head, body: Uint8Array = new Uint8Array(0), bulk = false): Promise<void> { if (this.over) return Promise.resolve(); return new Promise(done => { (bulk ? this.bulk : this.urgent).push({ n: ++this.n, head, body, at: 0, done }); void this.go(); }); }
+  /** Resolves once everything that came in so far is taken in. */
+  get taken(): Promise<unknown> { return this.turn; }
   /** Everything that was given to it is on its way. */
   get idle() { return !this.urgent.length && !this.bulk.length; }
   private async go() {

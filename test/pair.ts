@@ -1,4 +1,5 @@
 /** Two or more Macs for tests: real services, each with its own data, and one relay between them. */
+import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { Agent, Service } from "./helper";
 import { Relay, until } from "./relay";
@@ -13,6 +14,8 @@ export class Home {
   post = async (p: string, b: object = {}): Promise<any> => { const x = await fetch(`${this.s.at}/api/${p}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }), j: any = await x.json(); if (!x.ok) throw new Error(j.error); return j; };
   macs = () => this.get("macs"); design = (ref = "loaf/order-page") => this.get(`design?ref=${encodeURIComponent(ref)}`);
   async code(): Promise<string> { await this.post("mac-code"); let c = ""; await until(async () => (c = (await this.macs()).code?.text ?? "")); return c; }
+  /** Until everything that this Mac has waits at the relay for the others. */
+  left = () => until(() => { const db = new Database(`${this.s.home}/boards.db`, { readonly: true }); try { const n = db.query<{ n: number }, []>("select max(n) n from part where mac=(select json_extract(value,'$') from shared where key='me')").get()!.n, all = db.query<{ boxed: number }, []>("select boxed from mac").all(); return n > 0 && all.length > 0 && all.every(x => x.boxed >= n); } finally { db.close(); } }, 15_000);
   /** What is on a board, or null. */
   html = async (ref = "loaf/order-page/basket"): Promise<string | null> => { const r = await new Agent(this.s.at).join().then(a => a.call("read", { board: ref })); return r.error ? null : r.text; };
   draw = async (design = "Order page", board = "basket", html = BOARD) => { await this.a.call("open", { dir: this.dir, design, about: "Order bread" }); const slug = design.toLowerCase().replaceAll(" ", "-"), r = await this.a.call("write", { design: `loaf/${slug}`, board, name: board[0]!.toUpperCase() + board.slice(1), width: 390, height: 600, html }); if (r.error) throw new Error(r.text); };

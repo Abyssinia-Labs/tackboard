@@ -65,7 +65,7 @@ export class Link {
   }
   private start(line: string, locks: ConstructorParameters<typeof Pipe>[0]) {
     const talk: Talk = new Talk(new Pipe(locks, x => this.m.send(line, x), (h, body) => talk.hear(h, body), () => talk.end()), () => this.m.calm(), async (h, body) => void (await this.take(h, body)), () => { if (this.talk === talk) { this.talk = null; this.m.host.changed(); this.fill(); if (this.line !== line) return; if (this.m.me! > this.id) this.again(); else setTimeout(() => { if (this.line === line && !this.talk) void this.hail(); }, 500); } });
-    return (h: Head) => { this.sent = {}; this.flying = []; this.asking = this.fetching = null; this.none.clear(); this.m.pictures.let(this); this.talk = talk; this.listed = 0; this.pinged = 0; this.opened(h); };
+    return (h: Head) => { if (!this.there) return talk.end(); this.sent = {}; this.flying = []; this.asking = this.fetching = null; this.none.clear(); this.m.pictures.let(this); this.talk = talk; this.listed = 0; this.pinged = 0; this.opened(h); };
   }
   private opened(h: Head) {
     const { circle, shared } = this.m, knew = this.p.had[this.m.shared.me.id] ?? 0, had = numbers(h.had), self = String(h.self); this.going = []; this.newer = Number(h.v) > TALK; for (const [mac, name] of Object.entries((h.names ?? {}) as Record<string, string>).slice(0, 50)) if (typeof name === "string" && mac !== shared.me.id) circle.name(mac, name.slice(0, 60));
@@ -109,7 +109,7 @@ export class Link {
 
   /** False: it can't be taken yet, so it stays at the relay. */
   async take(h: Head, body: Bytes): Promise<boolean> {
-    const { shared, cargo, circle, store } = this.m; if (!this.there) return true;
+    const { shared, cargo, circle, store } = this.m; if (!this.there) return true; this.m.spoke();
     if (h.b) {
       const { b, bodies } = cargo.open(body); let took = false; await store.tx(() => { if (!shared.on) return; cargo.bring(bodies); took = shared.take(b); if (!took) return; for (const p of b.parts) this.m.pictures.scan(p.val); this.m.early.merge(); }); if (!took && this.talk) return true;
       if (took) { this.m.took(this, b.parts as Part[]); this.said(); this.want(); } return took || b.to <= (shared.had[b.mac] ?? 0);
@@ -173,7 +173,7 @@ export class Link {
   }
   /** Leaves one parcel. Returns the numbers the relay knows it by, or why it can't be left. Null: the line broke. */
   async box(head: Head, body: Uint8Array, sort: number = SORT.change): Promise<string[] | Why | null> {
-    const line = this.m.line; if (!line || !this.m.ready || !this.there || !this.m.circle.get(this.id)) return null; const k = toText(random(8)), of = Math.max(1, Math.ceil(body.length / CHUNK)), ids: string[] = [], all: Bytes[] = [];
+    const line = this.m.line; if (!line || !this.m.ready || !this.there || !this.m.circle.get(this.id) || this.m.circle.isUnsure(this.id)) return null; const k = toText(random(8)), of = Math.max(1, Math.ceil(body.length / CHUNK)), ids: string[] = [], all: Bytes[] = [];
     for (let i = 0; i < of; i++) { const id = random(ID); ids.push(toText(id)); all.push(await sealMail(this.p.key, this.ends(), this.p.psk, id, pack({ k, i, of, ...(i === 0 && { h: head }) }, body.subarray(i * CHUNK, (i + 1) * CHUNK)))); }
     const no = await this.m.may(this.id, sort, all.reduce((n, b) => n + b.length, 0), of); if (no) return no === "lost" ? null : no;
     const kept = await Promise.all(all.map(async (b, i) => { await line.calm(); return this.m.keep(ids[i]!, frame(KIND.box, fromText(this.id)!, join(fromText(ids[i]!)!, Uint8Array.of(sort), b))); })); return kept.every(x => x) ? ids : kept.some(x => x === false) ? "box" : null;

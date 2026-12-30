@@ -13,8 +13,8 @@ export type Said = { same?: boolean; without?: boolean };
 export type Ask = { id: number; name: string; mac: string; /** The agent that opened the folder. */ who: string | null; /** The other one has a repository, and this one doesn't, or the other way round. */ one: boolean };
 type Row = { id: number; key: string; gid: string; name: string; mac: string; who: string | null; one: number; answer: number | null; at: number };
 const SCHEMA = "create table if not exists ask_same(id integer primary key, key text not null, gid text not null, name text not null, mac text not null, who text, one integer not null, answer integer, at integer not null, unique(key, gid))";
-/** So long an agent waits for one call. Most of them give up on a tool after a minute. */
-export const PATIENCE = { ms: 45_000, asleep: 3_000, first: 4_000 };
+/** So long an agent waits for one call. Most of them give up on a tool after a minute. `asleep`: so long the other Mac may be away before it is taken to be asleep. */
+export const PATIENCE = { ms: 45_000, asleep: 6_000, first: 4_000 };
 const lower = (s: string) => s.trim().toLowerCase(), names = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 
 export class Early {
@@ -64,9 +64,9 @@ export class Early {
     // Designs of this project that aren't all here yet: the one that was asked for, or any of them if it isn't known.
     const slug = slugOf(design.split("/").at(-1)!), left = () => { const mine = m.coming().filter(c => !c.without && ((at.far !== null && c.project.gid === m.shared.is(at.far)) || (at.own !== null && c.project.gid === m.shared.g("project", at.own)))), it = mine.filter(c => c.slug === slug || slugOf(c.name) === slug); if (it.length) return it; const id = store.get<{ id: number }>("select id from project where key=?", p.key)?.id; return id !== undefined && store.get("select 1 from design where project_id=? and slug=?", id, slug) ? [] : mine; };
     if (said.without) { await m.without(left().map(c => c.design)); return null; }
-    let now = left(); if (!now.length) return null; const awake = () => left().some(c => c.here); await until(() => !left().length, awake() ? PATIENCE.ms : PATIENCE.asleep); if (!(now = left()).length) { if (at.far) await m.adopt(p, at.far); return null; }
+    let now = left(); if (!now.length) return null; let seen = Date.now(); const asleep = () => { if (left().some(c => c.here)) seen = Date.now(); return Date.now() - seen >= PATIENCE.asleep; }; /* The line may just be opened again. */ await until(() => !left().length || asleep(), PATIENCE.ms); if (!(now = left()).length) { if (at.far) await m.adopt(p, at.far); return null; }
     const from = m.circle.get(now[0]!.from)?.name ?? "The other Mac", what = names(now.slice(0, 8).map(c => `“${c.name}” (${c.project.slug}/${c.slug}, ${c.boards} ${c.boards === 1 ? "board" : "boards"})`)), it = now.length === 1 ? "it" : "them";
-    return awake() ? `Not open yet. ${what} ${now.length === 1 ? "is" : "are"} still on the way here from ${from}. Don't start ${it} again: call canvas_open once more, which waits for up to ${PATIENCE.ms / 1000} seconds. If the person doesn't want to wait, call it with without: true.`
+    return !asleep() ? `Not open yet. ${what} ${now.length === 1 ? "is" : "are"} still on the way here from ${from}. Don't start ${it} again: call canvas_open once more, which waits for up to ${PATIENCE.ms / 1000} seconds. If the person doesn't want to wait, call it with without: true.`
       : `Not open yet. ${from} went to sleep before it had sent everything, so its last changes to ${what} are missing here. They come when it is awake again. Don't start ${it} again. Ask the person: they can wake ${from} up, or go on without those changes. If they want to go on, call canvas_open again with without: true.`;
   }
   /** What is still on its way, for one project or for all of them, as a line for an agent. */

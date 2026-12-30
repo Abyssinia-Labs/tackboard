@@ -11,7 +11,7 @@ import type { Store } from "../store";
 import { type Bytes, fromText, random, toText } from "../wire/bytes";
 import type { Pair } from "../wire/hpke";
 import { CODE_MS, hashOf } from "../wire/keys";
-import { type FromRelay, type Here, ID, LIMITS, MACS, type ToRelayFromMac, type Why } from "../wire/relay";
+import { CLOSED, type FromRelay, type Here, ID, LIMITS, MACS, type ToRelayFromMac, type Why } from "../wire/relay";
 import { type Head, TALK, isHello } from "../wire/session";
 import { Cargo, type Coming } from "./cargo";
 import { Claims } from "./claims";
@@ -30,12 +30,16 @@ export type Host = { /** The same phones on each. */ phones?: Both; store: Store
 type Unasked = ToRelayFromMac extends infer M ? (M extends { q: number } ? Omit<M, "q"> : never) : never;
 type Answer = Extract<FromRelay, { q: number }>;
 const AWAY = "The server that brings your Macs together can’t be reached. Check that this Mac is online.";
+const BROKE = "The line to your other Mac broke. Try it again.";
+/** How long a Mac that let another in waits to hear that it has saved it, and how long the person at that other one waits for the answer. The first decides, so it gives up first. */
+export const SURE = { lets: 15_000, joins: 20_000 };
 const textId = () => toText(random(16));
 
 export class Macs implements Ear {
   readonly circle: Circle; readonly cargo: Cargo; readonly pictures: Pictures; readonly claims: Claims; readonly reach = new Reach(this); readonly early: Early; /** Those on the same network. */ readonly near: Near; readonly links = new Map<string, Link>(); line: Caller | null = null; key: Pair | null = null; readonly shared: Shared; readonly store: Store;
   private awake = new Awake("-i"); private stopped = false; private timer: Timer | null = null; private q = 0; private asked = new Map<number, (a: Answer | null) => void>(); private kept = new Map<string, (ok: boolean | null) => void>(); private boxes: Promise<unknown> = Promise.resolve(); private lines = new Map<string, string>(); private isWhole: boolean | null = null; private spread = false; private looked = 0;
   private code: { text: string; until: number; meeting: Meeting | null; used: boolean; timer: Timer } | null = null; private meeting: Meeting | null = null;
+  /** Whoever waits to hear whether a connection is sure. */ private settling: ((ok: boolean) => void) | null = null; private unsure: Timer | null = null; private dropping: Promise<void> | null = null;
   /** The last Mac that was connected here, for the screen that says so. */ joined: string | null = null; /** Somebody on another Mac disconnected this one. */ private wasLeft: string | null = null;
   constructor(readonly host: Host, private hub: Hub) {
     this.shared = host.shared; this.store = host.store; this.circle = new Circle(host.store, host.shared); this.pictures = new Pictures(host.store, host.images); this.pictures.onCame = host.came; this.cargo = new Cargo(host.store, host.shared, this.pictures); hub.ears.push(this); this.claims = new Claims(this); this.early = new Early(this); this.near = new Near(this, hub.go); this.shared.others = () => this.circle.all().map(p => p.self);
@@ -51,16 +55,16 @@ export class Macs implements Ear {
 
   async start() {
     this.since = Date.now(); this.key = await this.host.key(); if (this.shared.on && this.shared.read("mark") !== this.host.mark) await this.copied();
-    if (this.circle.any) await this.store.tx(() => this.shared.learn()); /* What an older version wrote meanwhile gets its stamps. */ this.settle();
+    if (this.circle.any) await this.store.tx(() => this.shared.learn()); /* What an older version wrote meanwhile gets its stamps. */ if (this.circle.unsure) this.waits(); this.settle();
   }
-  stop() { this.stopped = true; this.near.stop(); this.claims.stop(); if (this.timer) clearInterval(this.timer); for (const l of this.links.values()) l.stop(); this.cancel(); this.awake.set(false); }
+  stop() { this.stopped = true; if (this.unsure) clearTimeout(this.unsure); this.near.stop(); this.claims.stop(); if (this.timer) clearInterval(this.timer); for (const l of this.links.values()) l.stop(); this.cancel(); this.awake.set(false); }
   /** This is another computer than the one that was connected: its data was copied here. That one goes on, and this one has to connect anew. */
-  private copied() { return this.store.tx(() => { for (const p of this.circle.all()) this.circle.remove(p.id); this.shared.end(); }); }
+  private copied() { return this.store.tx(() => { for (const p of this.circle.all()) this.circle.remove(p.id); this.circle.unsure = null; this.shared.end(); }); }
 
   /** Holds a line while there is another Mac, or while one is being connected. */
   private settle() {
     if (this.stopped) return; const g = this.circle.group, any = this.circle.any;
-    for (const [id, l] of this.links) if (!this.circle.get(id)) { l.stop(); this.links.delete(id); } for (const p of this.circle.all()) if (!this.links.has(p.id)) { const l = new Link(this, p.id); this.links.set(p.id, l); const at = [...this.lines].find(([, d]) => d === p.id); if (at) { l.came(at[0]); const b = this.greeted.get(at[0]); this.greeted.delete(at[0]); if (b) l.live(at[0], b); } for (const again of this.strange.get(p.id) ?? []) again(); this.strange.delete(p.id); }
+    for (const [id, l] of this.links) if (!this.circle.get(id)) { l.stop(); this.links.delete(id); } for (const p of this.circle.all()) if (!this.links.has(p.id) && !(this.dropping && this.circle.isUnsure(p.id))) { const l = new Link(this, p.id); this.links.set(p.id, l); const at = [...this.lines].find(([, d]) => d === p.id); if (at) { l.came(at[0]); const b = this.greeted.get(at[0]); this.greeted.delete(at[0]); if (b) l.live(at[0], b); } for (const again of this.strange.get(p.id) ?? []) again(); this.strange.delete(p.id); }
     if (g && (any || this.connecting)) { if (this.line?.g.group !== g.group) this.hang(); this.line = this.hub.open("macs", g, this.circle.first); this.timer ??= setInterval(() => this.beat(), 1000); } else this.hang(); this.settled(); this.host.changed();
   }
   private hang() { const l = this.line; this.line = null; if (l) this.hub.close("macs", l.g.group); if (this.timer) clearInterval(this.timer); this.timer = null; }
@@ -72,14 +76,14 @@ export class Macs implements Ear {
   /* ---- connecting ---- */
 
   /** What each says first. Neither has shown anything else by then. */
-  private about = (): Head => ({ v: TALK, app: VERSION, name: this.name, mark: this.host.mark, macs: this.circle.all().length, designs: this.store.overview().reduce((n, p) => n + p.designs.length, 0) });
+  private about = (): Head => ({ v: TALK, app: VERSION, name: this.name, mark: this.host.mark, macs: this.circle.sure().length, designs: this.store.overview().reduce((n, p) => n + p.designs.length, 0) });
   /** Shows a code. The one before it is no good from then on. */
   async invite() {
     this.room(); this.cancel(); const text = newMacCode(), until = Date.now() + CODE_MS, place = await placeOf(secretOf(text)), code: NonNullable<Macs["code"]> = { text, until, meeting: null, used: false, timer: setTimeout(() => { if (this.code === code) this.cancel(); }, CODE_MS) }; this.code = code;
     code.meeting = this.meet(place, "host", CODE_MS, () => { if (this.code === code) this.cancel(); }, () => {}); this.host.changed();
   }
-  room() { if (this.circle.all().length >= LIMITS.leads - 1) throw new UserError(`${LIMITS.leads} Macs belong together already. Disconnect one first.`); }
-  cancel() { const c = this.code; this.code = null; if (c) { clearTimeout(c.timer); c.meeting?.end(); } this.host.changed(); if (!this.circle.any) this.settle(); }
+  room() { if (this.circle.sure().length >= LIMITS.leads - 1) throw new UserError(`${LIMITS.leads} Macs belong together already. Disconnect one first.`); }
+  cancel() { const c = this.code, u = this.circle.unsure; this.code = null; if (c && !this.stopped && u && !u.joins) void this.drop(); if (c) { clearTimeout(c.timer); c.meeting?.end(); } this.host.changed(); if (!this.circle.any) this.settle(); }
   /** Connects to the Mac that shows this code. Returns once it is connected. */
   async type(typed: string): Promise<string> {
     const text = codeOf(typed); if (!text) throw new UserError("A code has 16 letters and digits. Look again on your other Mac."); if (text === this.code?.text) throw new UserError("That is the code on this Mac. Type it on your other Mac."); this.room(); return this.joinAt(await placeOf(secretOf(text)), "guest", () => {});
@@ -87,32 +91,58 @@ export class Macs implements Ear {
   /** `ready`: the other one may come now. Returns once they are connected. */
   async joinAt(place: Awaited<ReturnType<typeof placeOf>>, side: Side, ready: () => void): Promise<string> {
     this.meeting?.end();
-    try { return await new Promise<string>((ok, no) => { const late = setTimeout(() => no(new UserError("Your other Mac doesn’t answer. Is Tackboard still open there?")), 20_000), m = (this.meeting = this.meet(place, side, CODE_MS, name => { clearTimeout(late); ok(name); }, why => { clearTimeout(late); no(why instanceof Error ? why : new UserError(why === "nobody" ? "No Mac shows this code. Look again, or show a new one there." : why === "offline" ? AWAY : "The line to your other Mac broke. Try it again.")); })); void (async () => { while (!m.ready && !m.over) await Bun.sleep(20); if (!m.over) ready(); })(); }); }
+    try { return await new Promise<string>((ok, no) => { let late: Timer | undefined; const wait = (ms: number, why: string) => { clearTimeout(late); late = setTimeout(() => no(new UserError(why)), ms); }; wait(20_000, "Your other Mac doesn’t answer. Is Tackboard still open there?"); const m = (this.meeting = this.meet(place, side, CODE_MS, name => { clearTimeout(late); ok(name); }, why => { clearTimeout(late); no(why instanceof Error ? why : new UserError(why === "nobody" ? "No Mac shows this code. Look again, or show a new one there." : why === "offline" ? AWAY : BROKE)); }, name => wait(SURE.joins, `${name} doesn’t answer. If it’s back soon, the two connect by themselves.`))); void (async () => { while (!m.ready && !m.over) await Bun.sleep(20); if (!m.over) ready(); })(); }); }
     finally { const m = this.meeting; this.meeting = null; m?.end(); this.settle(); }
   }
   /**
    * Both are at the same place, and each has proven to the other that it knows the secret. One of them takes the other in: the one
-   * that belongs to more Macs already, or the one that showed the code.
+   * that belongs to more Macs already, or the one that showed the code. The line can break at any point, and then neither knows what
+   * the other one still heard. So both save it as not sure yet. The one that lets the other in is sure once it hears that the other
+   * has saved it: here, or because it comes to the group with the key it was given. The one that joins is sure once it hears from the
+   * first, which only speaks when it is sure. If the first hears nothing it takes it back, and the relay lets the other one in no more.
+   * `half`: this one has saved it, and waits.
    */
-  private meet(place: Awaited<ReturnType<typeof placeOf>>, side: Side, ms: number, done: (name: string) => void, lost: (why: Lost | "gone" | Error) => void): Meeting {
-    let them: Head | null = null, joining: { id: string; token: string } | null = null, given: Peer["id"] | null = null, finished = false;
+  private meet(place: Awaited<ReturnType<typeof placeOf>>, side: Side, ms: number, done: (name: string) => void, lost: (why: Lost | "gone" | Error) => void, half: (name: string) => void = () => {}): Meeting {
+    let them: Head | null = null, joining: { id: string; token: string } | null = null, given: Peer["id"] | null = null, finished: Peer["id"] | null = null;
     const fail = (e: unknown) => { const why = e instanceof UserError ? e.message : (console.error(e), "That didn’t work. Try it again."); m.say({ no: why }); setTimeout(() => lost(new UserError(why)), 100); };
-    const over = async (name: string) => { if (finished) return; finished = true; this.joined = name; this.wasLeft = null; this.settle(); await Bun.sleep(300); done(name); };
+    /** Waits until it is sure, however that turns out. `joins`: this one was let in. */
+    const waits = (id: string, name: string, joins: boolean) => { given = id; this.settling = ok => {
+      if (given !== id) return; given = null; if (!ok) return lost(new UserError(BROKE)); finished = id; m.met = true; if (this.code && this.code.meeting === m) this.code.used = true; if (joins) return done(name);
+      // The other one leaves once it has heard this.
+      const { with: line } = m; m.say({ done: 1 }); void (async () => { for (const end = Date.now() + 2000; line && m.with === line && Date.now() < end; ) await Bun.sleep(20); done(name); })();
+    }; half(name); };
     const m: Meeting = new Meeting(this.hub.go, place, side, ms, this.about(), {
-      changed: () => this.host.changed(), lost: async why => { if (finished) return; if (given) { const id = given; given = null; await this.out(id); } if (side === "guest" || why !== "gone") lost(why); },
-      open: h => { them = h; void (async () => {
+      changed: () => this.host.changed(), lost: why => { if (finished || given) return; if (side === "guest" || why !== "gone") lost(why); },
+      open: h => { if (finished) return; if (given && joining) return m.say({ saved: given }); /* Back again, and it still waits for the answer. */ them = h; void (async () => {
         if (h.v !== TALK) throw new UserError(`Tackboard ${String(h.app)} is on your other Mac, and ${VERSION} is here. Update the older one first.`); if (h.mark === this.host.mark) throw new UserError("That code is from this Mac. Type it on your other Mac.");
-        const theirs = Number(h.macs) || 0, mine = this.circle.all().filter(p => p.mark !== h.mark).length; if (theirs && mine && !this.circle.all().some(p => p.mark === h.mark)) throw new UserError("Both Macs are connected to others already. Disconnect one of them first.");
+        const theirs = Number(h.macs) || 0, mine = this.circle.sure().filter(p => p.mark !== h.mark).length; if (theirs && mine && !this.circle.sure().some(p => p.mark === h.mark)) throw new UserError("Both Macs are connected to others already. Disconnect one of them first.");
         if (side === "host" ? theirs > 0 && !mine : !mine || theirs > 0) { joining = { id: textId(), token: toText(random(32)) }; m.say({ join: { id: joining.id, hash: await hashOf(fromText(joining.token)!), self: this.self(), key: toText(this.key!.pub) } }); }
       })().catch(fail); },
       take: async h => { try {
-        if (typeof h.no === "string") return lost(new UserError(h.no));
-        if (h.join && them) { const j = h.join as Record<string, string>; given = j.id!; const welcome = await this.takeIn(j, them); m.say({ in: welcome }); setTimeout(() => { if (!finished && given) { const id = given; given = null; void this.out(id); } }, 15_000); }
-        else if (h.in && joining && them) { await this.goIn(h.in as Welcomed, joining); m.say({ saved: 1 }); await over(String(them.name)); }
-        else if (h.saved && given && them) { if (this.code && this.code.meeting === m) this.code.used = true; await over(String(them.name)); }
+        if (typeof h.no === "string") { if (given && joining) return void (await this.drop()); return lost(new UserError(h.no)); }
+        if (h.saved) { if (h.saved === given) this.sure(); else m.say(h.saved === finished ? { done: 1 } : { no: BROKE }); return; } if (h.done) { if (given && joining) this.sure(); return; } if (finished) return;
+        if (h.join && them) { const j = h.join as Record<string, string>, { with: line } = m, welcome = await this.takeIn(j, them, () => line !== null && m.with === line); waits(j.id!, String(them.name), false); m.say({ in: welcome }); }
+        else if (h.in && joining && them && !given) { await this.drop(); /* One from before that it still waited for. */ waits(joining.id, String(them.name), true); try { await this.goIn(h.in as Welcomed, joining, String(them.name), () => !m.over); } catch (e) { given = null; throw e; } m.say({ saved: joining.id }); }
       } catch (e) { fail(e); } },
     });
     return m;
+  }
+  /** Both have saved it. From here on it counts, and is shown. */
+  private sure() {
+    const u = this.circle.unsure; if (!u || this.dropping) return; this.circle.unsure = null; if (this.unsure) clearTimeout(this.unsure); this.unsure = null; this.joined = u.name; this.wasLeft = null; const f = this.settling; this.settling = null; f?.(true);
+    for (const x of u.tell) void this.links.get(x.to)?.tell({ met: x.met }); for (const l of this.links.values()) l.news(); this.near.connected(); this.settle();
+  }
+  /** Only a Mac that is sure itself says anything, so whoever hears it is, too. */
+  spoke() { if (this.circle.unsure?.joins) this.sure(); }
+  /** The one that lets the other in doesn't wait for long. */
+  private waits() { if (this.unsure) clearTimeout(this.unsure); this.unsure = null; if (!this.circle.unsure?.joins) this.unsure = setTimeout(() => void this.drop(), SURE.lets); }
+  /** It came to nothing. Nobody was told that they are connected, so nobody hears that they aren't any more. */
+  private drop(): Promise<void> {
+    const u = this.circle.unsure; if (this.dropping || !u) return this.dropping ?? Promise.resolve(); if (this.unsure) clearTimeout(this.unsure); this.unsure = null;
+    return (this.dropping = (async () => {
+      const all = this.circle.all().filter(p => this.circle.isUnsure(p.id)); for (const p of all) { this.links.get(p.id)?.stop(); this.links.delete(p.id); this.host.phones?.left(p.id); }
+      await this.store.tx(() => { for (const p of all) { this.forgetComing(p.id); this.pictures.forget(p.id); this.circle.remove(p.id); } this.circle.unsure = null; if (!this.circle.any) this.alone(); }); if (!u.joins) this.line?.say({ t: "remove", q: ++this.q, id: u.id });
+    })().finally(async () => { this.dropping = null; const f = this.settling; this.settling = null; f?.(false); if (!this.circle.any) await Bun.sleep(20); this.settle(); }));
   }
   /** What this Mac's changes will be stamped with. */
   private self(): string { return this.shared.on ? this.shared.me.id : (this.shared.read("next") ?? (() => { const id = textId(); this.shared.write("next", id); return id; })()); }
@@ -120,20 +150,20 @@ export class Macs implements Ear {
   private setRepo(id: number, r: Repo) { const had = this.store.get<Repo>("select origin, first from repo where project_id=?", id); if (!had || had.origin !== r.origin || (r.first && had.first !== r.first)) this.store.run("insert into repo values(?1,?2,?3) on conflict do update set origin=?2, first=coalesce(?3,first)", id, r.origin, r.first); }
   /** What the projects here are known by, so the same ones find each other. */
   private async repos(): Promise<Map<number, Repo>> { const out = new Map<number, Repo>(); if (this.shared.on) return out; const all = this.store.all<{ id: number; key: string }>("select id, key from project"); for (let i = 0; i < all.length; i += 8) await Promise.all(all.slice(i, i + 8).map(async p => { const r = await repoOf(p.key); if (r) out.set(p.id, r); })); return out; }
-  private async takeIn(j: Record<string, string>, them: Head): Promise<Welcomed> {
+  private async takeIn(j: Record<string, string>, them: Head, there: () => boolean): Promise<Welcomed> {
     const { id, hash, self, key } = j; if (fromText(id, ID) === null || fromText(hash, 32) === null || fromText(self, 16) === null || fromText(key, 65) === null) throw new Error("Not understood");
-    for (const p of this.circle.all()) if (p.mark === them.mark) await this.out(p.id); this.room(); // The same computer again, so it isn't there twice.
+    await this.drop(); for (const p of this.circle.all()) if (p.mark === them.mark) await this.out(p.id); this.room(); // The same computer again, so it isn't there twice.
     if (!this.circle.group) this.circle.group = this.common() ?? { group: textId(), me: textId(), token: toText(random(32)) }; const g = this.circle.group!; this.line = this.hub.open("macs", g, true);
     for (let i = 0; i < 100 && this.line.state !== "on"; i++) await Bun.sleep(100); if (this.line.state !== "on") throw new UserError(AWAY); if (!this.line.can.includes(MACS)) throw new UserError("Our server isn’t ready for this yet. Try it again later.");
     if (!(await this.ask({ t: "add", id: id!, hash: hash!, lead: true }) as { ok?: boolean } | null)?.ok) throw new UserError("Your other Mac couldn’t be added. Try it again.");
     const psk = random(32), name = String(them.name).slice(0, 60), mark = String(them.mark), app = String(them.app).slice(0, 20), others = this.circle.all().map(p => ({ id: p.id, self: p.self, name: p.name, key: toText(p.key), hash: p.hash, mark: p.mark, app: p.app, psk: toText(random(32)) }));
-    const repos = await this.repos(); await this.store.tx(() => { this.begin(repos); this.circle.add({ id: id!, self: self!, name, psk, key: fromText(key)!, hash: hash!, mark, app, lent: false }); });
-    for (const o of others) void this.links.get(o.id)?.tell({ met: { id, self, name, key, hash, mark, app, psk: o.psk } });
+    const repos = await this.repos(); const still = await this.store.tx(() => { if (!there()) { if (!this.circle.any) this.alone(); return false; } this.begin(repos); this.circle.add({ id: id!, self: self!, name, psk, key: fromText(key)!, hash: hash!, mark, app, lent: false }); this.circle.unsure = { joins: false, id: id!, name, tell: others.map(o => ({ to: o.id, met: { id, self, name, key, hash, mark, app, psk: o.psk } })) }; return true; });
+    if (!still) { this.line?.say({ t: "remove", q: ++this.q, id: id! }); throw new UserError(BROKE); } this.waits(); this.settle(); // It has left already, so it can't hear that it was let in.
     return { group: g.group, macs: [{ id: g.me, self: this.shared.me.id, name: this.name, key: toText(this.key!.pub), hash: await hashOf(fromText(g.token)!), mark: this.host.mark, app: VERSION, psk: toText(psk) }, ...others.map(o => ({ ...o, lent: true }))] };
   }
-  private async goIn(w: Welcomed, me: { id: string; token: string }) {
+  private async goIn(w: Welcomed, me: { id: string; token: string }, name: string, there: () => boolean) {
     const macs = w.macs.map(peerOf); if (fromText(w.group, ID) === null || !macs.length || macs.some(m => !m)) throw new Error("Not understood"); for (const p of this.circle.all()) await this.out(p.id);
-    const repos = await this.repos(); await this.store.tx(() => { this.begin(repos); this.circle.group = { group: w.group, me: me.id, token: me.token }; for (const p of macs) this.circle.add(p!); }); this.settle();
+    const repos = await this.repos(); await this.store.tx(() => { if (!there()) throw new UserError(BROKE); this.begin(repos); this.circle.group = { group: w.group, me: me.id, token: me.token }; for (const p of macs) this.circle.add(p!); this.circle.unsure = { joins: true, id: macs[0]!.id, name, tell: [] }; }); this.waits(); this.settle();
   }
   /** A folder is opened here. If a Mac had the same repository when they were connected, it is the same project, also once they aren't any more. */
   async opens(p: Folder) {
@@ -159,6 +189,7 @@ export class Macs implements Ear {
   async disconnect(id: string) { const l = this.links.get(id); if (!this.circle.get(id)) return; if (l?.talk) { void l.talk.say({ bye: this.name }); await Bun.sleep(150); } for (const o of this.links.values()) if (o.id !== id) void o.tell({ gone: id }); await this.out(id); }
   /** Its key is gone here first, so it doesn't matter whether the relay hears of it. */
   private async out(id: string) {
+    if (this.circle.unsure?.id === id) return this.drop();
     this.host.phones?.left(id);
     await this.store.tx(() => { this.forgetComing(id); this.pictures.forget(id); this.circle.remove(id); if (!this.circle.any) this.alone(); }); this.line?.say({ t: "remove", q: ++this.q, id }); if (!this.circle.any) await Bun.sleep(20); this.settle();
   }
@@ -166,14 +197,14 @@ export class Macs implements Ear {
   private alone() { const g = this.circle.group; this.shared.end(); this.isWhole = null; if (g) queueMicrotask(() => setTimeout(() => this.host.leave(g), 50)); }
   /** Another Mac put this one out. */
   private async thrownOut(by: string | null) {
-    if (!this.circle.any) return; this.wasLeft = by ?? this.circle.all()[0]!.name; await this.store.tx(() => { for (const p of this.circle.all()) { this.forgetComing(p.id); this.pictures.forget(p.id); this.circle.remove(p.id); } this.shared.end(); }); this.isWhole = null; this.host.phones?.alone(); this.settle();
+    if (!this.circle.any) return; const was = this.circle.sure()[0]; if (was) this.wasLeft = by ?? was.name; const unsure = !!this.circle.unsure; await this.store.tx(() => { this.circle.unsure = null; for (const p of this.circle.all()) { this.forgetComing(p.id); this.pictures.forget(p.id); this.circle.remove(p.id); } this.shared.end(); }); this.isWhole = null; if (unsure) { const f = this.settling; this.settling = null; f?.(false); } this.host.phones?.alone(); this.settle();
   }
 
   /* ---- the line to the relay ---- */
 
   welcome(c: Caller, m: Welcome) {
     if (c !== this.line) return; this.drained = false; this.since = Date.now(); this.lines.clear(); this.shared.off = Math.abs(c.off) > 5000 ? c.off : 0; this.kept.clear(); this.greeted.clear(); if (!c.can.includes(MACS)) return;
-    c.say({ t: "more" }); for (const p of this.circle.all()) if (Array.isArray(m.leads) && !m.leads.includes(p.id)) void this.ask({ t: "add", id: p.id, hash: p.hash, lead: true }).then(a => { if (a && "ok" in a && !a.ok && this.circle.get(p.id)) { this.wasLeft = p.name; void this.out(p.id); } }); // Lost by the relay, or it has left meanwhile.
+    c.say({ t: "more" }); for (const p of this.circle.all()) if (Array.isArray(m.leads) && !m.leads.includes(p.id)) void this.ask({ t: "add", id: p.id, hash: p.hash, lead: true }).then(a => { if (a && "ok" in a && !a.ok && this.circle.get(p.id)) { if (!this.circle.isUnsure(p.id)) this.wasLeft = p.name; void this.out(p.id); } }); // Lost by the relay, or it has left meanwhile.
     for (const l of this.links.values()) l.fill(); this.host.again([...new Set(this.claims.unsure.values())]);
   }
   came(c: Caller, l: Here) { if (c !== this.line) return; this.lines.set(l.line, l.device); this.links.get(l.device)?.came(l.line); }
@@ -189,7 +220,11 @@ export class Macs implements Ear {
   box(c: Caller, from: string, b: Bytes) { if (c !== this.line || b.length <= 8 + ID + 1) return; const n = new DataView(b.buffer, b.byteOffset).getFloat64(0), id = b.slice(8, 8 + ID), body = b.slice(8 + ID + 1); this.boxes = this.boxes.then(async () => { const l = this.links.get(from); if (l) return l.boxed(n, id, body); const late = setTimeout(() => this.had([n]), 60_000); this.strange.set(from, [...(this.strange.get(from) ?? []), () => { clearTimeout(late); this.box(c, from, b); }]); }).catch(e => console.error(e)); }
   dropped(c: Caller) { if (c !== this.line) return; for (const f of this.asked.values()) f(null); this.asked.clear(); for (const f of this.kept.values()) f(null); this.kept.clear(); this.lines.clear(); for (const l of this.links.values()) l.dropped(); }
   /** Put out of an open line, or refused several times. Once is no proof: a relay that forgot everything has to be told by the first Mac who the others are. */
-  changed() { if (this.line?.state === "out" && this.line.refused > 4 && this.circle.any) void this.thrownOut(null); this.host.changed(); }
+  changed() {
+    // Whoever let this one in was asked before it was, so here once is enough: it has been taken back.
+    if (this.circle.unsure?.joins && this.line && this.line.state !== "on" && (this.line.why === CLOSED.ended || this.line.why === CLOSED.out)) void this.drop();
+    if (this.line?.state === "out" && this.line.refused > 4 && this.circle.any) void this.thrownOut(null); this.host.changed();
+  }
   send(line: string, b: Bytes) { this.line?.send(line, b); }
   calm = (): Promise<void> => this.line?.calm() ?? Promise.resolve();
   /** Asks the relay for something. Null: it can't be reached. */
@@ -207,7 +242,7 @@ export class Macs implements Ear {
   /** An agent that works on another Mac. */
   afar(session: number | null): boolean { return session !== null && !!this.store.get("select 1 from afar where session_id=?", session); }
   news() { for (const l of this.links.values()) l.news(); this.settled(); }
-  opened(l: Link) { this.reach.tell(l.id); this.near.tell(l.id); this.host.phones?.opened(l.id); }
+  opened(l: Link) { const u = this.circle.unsure; if (u && !u.joins && u.id === l.id) this.sure(); void l.talk?.say({ sure: 1 }); this.reach.tell(l.id); this.near.tell(l.id); this.host.phones?.opened(l.id); }
   /** Something came in. The other Macs may not have it yet. */
   took(from: Link, _: Part[]) { this.isWhole = null; if (this.links.size > 1 && !this.spread) { this.spread = true; setTimeout(() => { this.spread = false; for (const l of this.links.values()) if (l !== from) l.news(); }, 50); } this.host.changed(); }
   /** Nothing more to ask it for. */
@@ -239,7 +274,7 @@ export class Macs implements Ear {
 
   /** For the screens. */
   view() {
-    const c = this.code; return { state: (this.line?.state ?? "off") as State, name: this.name, joined: this.joined, left: this.wasLeft, macs: this.circle.all().map(p => { const l = this.links.get(p.id); return { id: p.id, name: p.name, here: !!l?.talk, added: p.added, seen: p.seen, behind: (this.shared.had[p.self] ?? 0) < p.top, full: l?.full ?? null, level: l?.level ?? false, sending: l?.sending ?? null, getting: this.getting(p.self) }; }), /** It has something that only a newer version shows. */ old: this.circle.any && (this.shared.newer || [...this.links.values()].some(l => l.newer)), most: LIMITS.leads - 1,
+    const c = this.code; return { state: (this.line?.state ?? "off") as State, name: this.name, joined: this.joined, left: this.wasLeft, macs: this.circle.sure().map(p => { const l = this.links.get(p.id); return { id: p.id, name: p.name, here: !!l?.talk, added: p.added, seen: p.seen, behind: (this.shared.had[p.self] ?? 0) < p.top, full: l?.full ?? null, level: l?.level ?? false, sending: l?.sending ?? null, getting: this.getting(p.self) }; }), /** It has something that only a newer version shows. */ old: this.circle.any && (this.shared.newer || [...this.links.values()].some(l => l.newer)), most: LIMITS.leads - 1,
       near: this.near.view(), asks: this.early.asks(), coming: this.coming().map(c => ({ design: c.design, /** Its number here. Null: nothing of it is here yet. */ id: this.shared.numberOf("design", c.design), ref: `${c.project.slug}/${c.slug}`, name: c.name, project: c.project.name, boards: c.boards, from: this.circle.get(c.from)?.name ?? "", here: c.here, without: c.without })), /** Only once the relay knows the place, or whoever is quick finds nobody. */ code: c && !c.used ? { text: c.meeting?.ready ? shown(c.text) : null, until: c.until } : null };
   }
   seenJoined() { this.joined = null; this.wasLeft = null; this.host.changed(); }
