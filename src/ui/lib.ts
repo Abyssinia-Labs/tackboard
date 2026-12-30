@@ -27,9 +27,9 @@ export function urlOf(r: Route): string {
   return `/${r.ref ?? ""}${r.ref && r.board ? `/${r.board}` : ""}${q}`;
 }
 
-const NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", terminal: "the terminal", gemini: "Gemini", windsurf: "Windsurf" };
+const NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", terminal: "the terminal", gemini: "Gemini", windsurf: "Windsurf", "t3-code": "T3 Code" };
 /** Whose agent it is. Some say more than their name when they connect, such as "cursor-vscode" or "gemini-cli-mcp-client". */
-export const makerOf = (h: string) => /(?:^|-)(claude|codex|cursor|gemini|windsurf)(?:-|$)/.exec(h)?.[1] ?? h;
+export const makerOf = (h: string) => /(?:^|-)(claude|codex|cursor|gemini|windsurf|t3-code)(?:-|$)/.exec(h)?.[1] ?? h;
 export const agentName = (h: string) => NAMES[makerOf(h)] ?? h.replace(/-/g, " ").replace(/^./, c => c.toUpperCase());
 export type Sessions = Pick<View, "sessions">;
 /**
