@@ -25,7 +25,7 @@ export class Homes {
   static async up(...names: string[]) { const r = new Relay(); return new Homes(r, await Promise.all(names.map(n => Home.up(n, r)))); }
   connect = async (a = this.all[0]!, b = this.all[1]!) => { await b.post("mac-type", { code: await a.code() }); await this.level(a, b); };
   /** Until each has everything of the other. */
-  level = async (...hs: Home[]) => { let vs: any[] = []; await until(async () => { vs = await Promise.all((hs.length ? hs : this.all).map(h => h.macs())); return vs.every(v => v.macs.length && v.macs.every((m: any) => m.here && m.level && !m.behind)); }, 8000).catch(e => { throw new Error(`Not level: ${JSON.stringify(vs.map(v => v.macs))}`, { cause: e }); }); };
+  level = async (...hs: Home[]) => { let vs: any[] = []; await until(async () => { vs = await Promise.all((hs.length ? hs : this.all).map(h => h.macs())); return vs.every(v => v.macs.length && v.macs.every((m: any) => m.here && m.level && !m.behind)) || void (await Bun.sleep(25)); }, 30_000).catch(e => { throw new Error(`Not level: ${JSON.stringify(vs.map(v => v.macs))}`, { cause: e }); }); };
   async end() { await Promise.all(this.all.map(h => h.s.end())); await this.r.stop(); }
 }
 

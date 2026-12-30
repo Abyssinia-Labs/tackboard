@@ -54,5 +54,5 @@ export class Plain {
   say(m: object) { this.ws.send(JSON.stringify(m)); } heard = (t: string) => this.said.filter(m => m.t === t); async end() { this.ws.close(); await until(() => this.closed !== null); }
 }
 /** Waits for something. `ms` is only when it counts as never happening: this Mac may have a lot to do besides. */
-export async function until(f: () => unknown, ms = 10_000): Promise<void> { const end = Date.now() + ms; while (!(await f())) { if (Date.now() > end) throw new Error(`It never happened: ${f}`); await Bun.sleep(5); } }
+export async function until(f: () => unknown, ms = 10_000): Promise<void> { const end = Date.now() + ms; while (!(await f())) { if (Date.now() > end) throw new Error(`It never happened: ${f}`); await Bun.sleep(10); } }
 export { CLOSED };

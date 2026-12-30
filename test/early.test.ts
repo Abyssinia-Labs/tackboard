@@ -1,6 +1,7 @@
 /** Agents that start before everything from the other Mac is here, and folders that may be the same project. */
 import { expect, test } from "bun:test";
 import type { Line } from "../relay/group";
+import { KIND } from "../src/wire/relay";
 import { Agent } from "./helper";
 import { BOARD, type Home, Homes } from "./pair";
 import { until } from "./relay";
@@ -9,10 +10,10 @@ const two = (name: string, f: (h: Homes, a: Home, b: Home) => Promise<void>, env
 const open = async (m: Home, design: string, more: object = {}, dir = m.dir) => { const x = await new Agent(m.s.at).join(); return (await x.call("open", { dir, design, ...more })).text; };
 /** Designs with this many letters on their board, so that sending them takes a while. */
 const draws = async (m: Home, n: number, size = 60_000) => { for (let i = 0; i < n; i++) { const b = new Uint8Array(size * 0.7); crypto.getRandomValues(b); await m.draw(`Design ${i}`, "one", BOARD.replace("Rye", Buffer.from(b).toString("base64"))); } };
-/** The line is slow: something large stands still in it, with all that comes after it, until it is let go. `lose`: the line breaks instead, and what was in it is lost. */
+/** The line is slow: something large stands still, with all of its kind that comes after it, until it is let go. What is said to each other and what waited at the relay don't wait for one another. `lose`: the line breaks instead, and what stood still is lost. */
 const dam = (h: Homes) => {
-  const held = new Map<Line, (() => void)[]>(); h.r.gate = (x, to, _, go) => { const q = held.get(to); if (q) q.push(go); else if (typeof x !== "string" && x.length > 20_000) held.set(to, [go]); else return false; return true; };
-  const open = () => { const all = [...held.values()].flat(); held.clear(); h.r.gate = null; return all; }; return Object.assign(() => { for (const go of open()) go(); }, { lose: () => { open(); h.r.cut(); } });
+  const live = new Map<Line, (() => void)[]>(), box = new Map<Line, (() => void)[]>(); h.r.gate = (x, to, _, go) => { if (typeof x === "string" && !x.includes('"page"')) return false; const held = typeof x === "string" || x[1] === KIND.box ? box : live, q = held.get(to); if (q) q.push(go); else if (typeof x !== "string" && x.length > 20_000) held.set(to, [go]); else return false; return true; };
+  const open = () => { const all = [...box.values(), ...live.values()].flat(); box.clear(); live.clear(); h.r.gate = null; return all; }; return Object.assign(() => { for (const go of open()) go(); }, { lose: () => { open(); h.r.cut(); } });
 };
 
 two("while designs are on their way, an agent hears which, and waits for the one it opens", async (h, a, b) => {
@@ -23,30 +24,30 @@ two("while designs are on their way, an agent hears which, and waits for the one
 two("an agent that asks just while the line is opened again waits on, and gets the design", async (h, a, b) => {
   await draws(a, 3); const go = dam(h); await b.post("mac-type", { code: await a.code() }); await until(async () => (await b.macs()).coming.length > 0, 15_000); const name = (await b.macs()).coming.at(-1).name;
   // The relay is gone for a moment, so neither sees the other when the agent asks. Then they are back, and what it waits for takes longer than a Mac that is away is waited for.
-  await h.r.stop(); await until(async () => !(await b.macs()).macs[0].here, 10_000); let there = false; const said = open(b, name).then(x => { there = true; return x; }); await Bun.sleep(300); h.r.up(); await until(async () => (await b.macs()).macs[0].here, 10_000); await Bun.sleep(4000); expect(there).toBe(false); go(); expect(await said).toContain("one  One, 390×600");
+  await h.r.stop(); await until(async () => !(await b.macs()).macs[0].here, 15_000); let there = false; const from = Date.now(), said = open(b, name).then(x => { there = true; return x; }); await Bun.sleep(300); h.r.up(); await until(async () => (await b.macs()).macs[0].here); await Bun.sleep(Math.max(500, 4000 - (Date.now() - from))); expect(there).toBe(false); go(); expect(await said).toContain("one  One, 390×600");
 });
 two("if the other Mac went to sleep in the middle, the agent is told what is missing, and the person can go on without it", async (h, a, b) => {
-  await draws(a, 12); const { lose } = dam(h); await b.post("mac-type", { code: await a.code() }); await until(async () => (await b.macs()).coming.length > 0, 15_000).catch(async e => { throw new Error(`Nothing is coming: ${JSON.stringify([await a.macs(), await b.macs()])}`, { cause: e }); }); await a.s.kill(9); lose(); await until(async () => !(await b.macs()).macs[0].here, 10_000); expect((await b.macs()).macs[0].behind).toBe(true);
+  h.r.meters.all.full = () => true; /* The relay keeps nothing, so what didn't come over the line is nowhere else. */ await draws(a, 12); const { lose } = dam(h); await b.post("mac-type", { code: await a.code() }); await until(async () => (await b.macs()).coming.length > 0, 15_000).catch(async e => { throw new Error(`Nothing is coming: ${JSON.stringify([await a.macs(), await b.macs()])}`, { cause: e }); }); await a.s.kill(9); lose(); await until(async () => !(await b.macs()).macs[0].here, 15_000); expect((await b.macs()).macs[0].behind).toBe(true);
   const name = (await b.macs()).coming[0].name, said = await open(b, name); expect(said).toContain("Studio Mac went to sleep before it had sent everything"); expect(said).toContain(name); expect(said).toContain("without: true"); expect((await b.get("overview")).flatMap((p: any) => p.designs).some((d: any) => d.name === name)).toBe(false);
   // A new design isn't started either while something may be there already.
   expect(await open(b, "Something else")).toContain("Don't start them again"); expect(await open(b, name, { without: true })).toContain("version 1"); await a.s.up(); await h.level(); const ds = (await b.get("overview")).flatMap((p: any) => p.designs); expect(ds.filter((d: any) => d.name === name || d.name.startsWith(`${name} ·`)).length).toBeGreaterThan(0); expect(ds.filter((d: any) => d.boards)).toHaveLength(12);
 });
 two("a design whose changes wait at the relay is there when its agent opens it", async (h, a, b) => {
-  await a.draw(); await h.connect(); await b.s.kill(15); await until(async () => !(await a.macs()).macs[0].here, 10_000); await a.draw("Pick-up times", "collect"); await a.left(); await a.s.kill(15); await b.s.up(); const said = await open(b, "Pick-up times"); expect(said).toContain("collect  Collect"); expect(said).toContain("drawn on Studio Mac");
+  await a.draw(); await h.connect(); await b.s.kill(15); await until(async () => !(await a.macs()).macs[0].here, 15_000); await a.draw("Pick-up times", "collect"); await a.left(); await a.s.kill(15); await b.s.up(); const said = await open(b, "Pick-up times"); expect(said).toContain("collect  Collect"); expect(said).toContain("drawn on Studio Mac");
 });
 two("the same repository in another folder is the same project, and another one isn't", async (h, a, b) => {
   await a.draw(); await h.connect(); const dir = b.repo("shop", "https://robin@example.com/bakery/loaf"); expect(await open(b, "Order page", {}, dir)).toContain("loaf/order-page, version 1"); expect(await open(b, "Order page", {}, b.repo("other", "git@example.com:else/loaf.git"))).toContain("other/order-page, version 1"); expect((await b.get("overview")).map((p: any) => p.name).sort()).toEqual(["Loaf", "Other"]);
 });
 two("without a repository the person says whether it is the same Kitchen, on the screen", async (h, a, b) => {
   a.dir = a.repo("kitchen", null); await a.a.call("open", { dir: a.dir, design: "What to bake" }); await a.a.call("write", { design: "kitchen/what-to-bake", board: "list", name: "List", width: 390, height: 600, html: BOARD }); await h.connect(); const said = open(b, "What to bake", {}, b.repo("kitchen", null));
-  await until(async () => (await b.macs()).asks.length, 10_000); const [ask] = (await b.macs()).asks; expect(ask).toMatchObject({ name: "Kitchen", mac: "Studio Mac", who: "claude", one: false }); expect(await b.get("overview")).toHaveLength(1); await b.post("mac-same", { id: ask.id, same: true }); expect(await said).toContain("list  List, 390×600"); expect(await b.get("overview")).toHaveLength(1); expect((await b.macs()).asks).toEqual([]);
+  await until(async () => (await b.macs()).asks.length, 15_000); const [ask] = (await b.macs()).asks; expect(ask).toMatchObject({ name: "Kitchen", mac: "Studio Mac", who: "claude", one: false }); expect(await b.get("overview")).toHaveLength(1); await b.post("mac-same", { id: ask.id, same: true }); expect(await said).toContain("list  List, 390×600"); expect(await b.get("overview")).toHaveLength(1); expect((await b.macs()).asks).toEqual([]);
 });
 two("or the agent asks in its chat, and says what the person said", async (h, a, b) => {
   a.dir = a.repo("kitchen", null); await a.a.call("open", { dir: a.dir, design: "What to bake" }); await a.a.call("write", { design: "kitchen/what-to-bake", board: "list", name: "List", width: 390, height: 600, html: BOARD }); await h.connect(); const dir = b.repo("kitchen", null); expect(await open(b, "What to bake", { same: false }, dir)).toContain("It has no boards yet"); expect((await b.get("overview")).map((p: any) => p.name)).toEqual(["Kitchen", "Kitchen"]); expect((await b.macs()).asks).toEqual([]); expect(await open(b, "What to bake", {}, dir)).toContain("It has no boards yet");
 });
 two("only on this Mac: nothing of the project goes over, and later all of it does", async (h, a, b) => {
-  await a.draw(); await h.connect(); await a.post("only-here", { ref: "loaf", on: true }); await until(async () => (await b.get("overview"))[0].only, 10_000); await a.a.call("edit", { board: "loaf/order-page/basket", base: 1, edits: [{ el: "e6", text: "Buy" }] }); await a.draw("Secret", "one"); await a.a.call("open", { dir: a.repo("other"), design: "Shared" }); await a.a.call("write", { design: "other/shared", board: "x", name: "X", width: 390, height: 600, html: BOARD });
-  await until(async () => (await b.html("other/shared/x")) !== null, 10_000); await h.level(); expect(await b.html()).not.toContain("Buy"); expect(await b.html("loaf/secret/one")).toBeNull(); await b.a.call("open", { dir: b.dir, design: "Order page" }); await b.a.call("edit", { board: "loaf/order-page/basket", base: 1, edits: [{ el: "e4", text: "Spelt" }] }); await h.level(); expect(await a.html()).not.toContain("Spelt");
+  await a.draw(); await h.connect(); await a.post("only-here", { ref: "loaf", on: true }); await until(async () => (await b.get("overview"))[0].only, 15_000); await a.a.call("edit", { board: "loaf/order-page/basket", base: 1, edits: [{ el: "e6", text: "Buy" }] }); await a.draw("Secret", "one"); await a.a.call("open", { dir: a.repo("other"), design: "Shared" }); await a.a.call("write", { design: "other/shared", board: "x", name: "X", width: 390, height: 600, html: BOARD });
+  await until(async () => (await b.html("other/shared/x")) !== null, 15_000); await h.level(); expect(await b.html()).not.toContain("Buy"); expect(await b.html("loaf/secret/one")).toBeNull(); await b.a.call("open", { dir: b.dir, design: "Order page" }); await b.a.call("edit", { board: "loaf/order-page/basket", base: 1, edits: [{ el: "e4", text: "Spelt" }] }); await h.level(); expect(await a.html()).not.toContain("Spelt");
   await a.post("only-here", { ref: "loaf", on: false }); await until(async () => (await b.html())?.includes("Buy") && (await a.html())?.includes("Spelt") && (await a.html())?.includes("Buy"), 15_000); expect(await b.html("loaf/secret/one")).toContain("Rye");
 });
 

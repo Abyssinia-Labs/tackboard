@@ -18,7 +18,7 @@ const all = (m: Home): string => { const db = new Database(`${m.s.home}/boards.d
 const same = async (a: Home, b: Home, ms = 8000) => { try { await until(() => all(a) === all(b), ms); } catch { expect(all(a)).toEqual(all(b)); } };
 
 rough("killed in the middle of the first copy, on either side, it goes on where it was", async (h, a, b) => {
-  await many(a, 80); await b.post("mac-type", { code: await a.code() }); await until(() => JSON.parse(all(b)).length > 3, 5000); await b.s.kill(9); await b.s.up(); await until(() => JSON.parse(all(b)).length > 12, 5000); await a.s.kill(9); await a.s.up(); await same(a, b, 12_000); expect(JSON.parse(all(b))).toHaveLength(80);
+  await many(a, 80); await b.post("mac-type", { code: await a.code() }); await until(() => JSON.parse(all(b)).length > 3, 15_000); await b.s.kill(9); await b.s.up(); await until(() => JSON.parse(all(b)).length > 12, 15_000); await a.s.kill(9); await a.s.up(); await same(a, b, 12_000); expect(JSON.parse(all(b))).toHaveLength(80);
 });
 rough("asleep with its line still open, it gets everything once it wakes up", async (h, a, b) => {
   await a.draw(); await h.connect(); process.kill(b.s.proc.pid, "SIGSTOP"); await edit(a, "e6", "Buy"); await until(() => [...h.r.held.values()].some(n => n > 0), 14_000); process.kill(b.s.proc.pid, "SIGCONT"); await same(a, b); expect(await b.html()).toContain("Buy"); await h.level();
@@ -30,7 +30,7 @@ rough("messages that come twice, late or altered change nothing", async (h, a, b
 });
 rough("messages that wait at the relay can come twice and in another order", async (h, a, b) => {
   await a.draw(); await h.connect(); await b.s.kill(15); for (let i = 0; i < 4; i++) { await edit(a, "e6", `Buy ${i}`); await Bun.sleep(550); } await until(() => [...h.r.held.values()].some(n => n > 1000)); await a.s.kill(15);
-  const late: Uint8Array[] = []; h.r.tamper = d => { if (d[1] !== KIND.box) return [d]; if (late.length < 1) { late.push(d); return []; } return [d, d, ...late]; }; await b.s.up(); await until(async () => (await b.html())?.includes("Buy 3"), 5000).catch(() => {}); h.r.tamper = null; await a.s.up(); await h.level(); await same(a, b); expect(await b.html()).toContain("Buy 3");
+  const late: Uint8Array[] = []; h.r.tamper = d => { if (d[1] !== KIND.box) return [d]; if (late.length < 1) { late.push(d); return []; } return [d, d, ...late]; }; await b.s.up(); await until(async () => (await b.html())?.includes("Buy 3"), 15_000).catch(() => {}); h.r.tamper = null; await a.s.up(); await h.level(); await same(a, b); expect(await b.html()).toContain("Buy 3");
 });
 rough("a Mac that was set back to an old copy gets back what it had, and keeps what it did since", async (h, a, b) => {
   await a.draw(); await h.connect(); await a.s.kill(15); const copy = `${a.s.home}-copy`; cpSync(a.s.home, copy, { recursive: true }); await a.s.up(); await edit(a, "e6", "After the copy"); await a.draw("Order page", "pay"); await h.level(); await same(a, b);

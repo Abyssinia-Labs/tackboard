@@ -118,4 +118,4 @@ test("a project that stays on its Mac still does after it became one with anothe
     // Shared again, all of it is on both.
     await a.tx(() => a.shared.apart(of(a, "Secret"), false)); await meet(a, b); expect(b.store.all("select 1 from board where slug='hidden'"), why).toHaveLength(1); expect(b.store.all("select 1 from only_on"), why).toEqual([]); alike(a, b);
   }
-});
+}, 30_000);

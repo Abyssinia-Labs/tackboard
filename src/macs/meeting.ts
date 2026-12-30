@@ -20,15 +20,17 @@ export class Meeting implements Ear {
   constructor(go: string, private place: Place, readonly side: Side, private ms: number, private me: Head, private on: { open(them: Head): void; take(h: Head): Promise<void> | void; lost(why: Lost | "gone"): void; changed(): void }) {
     const { id, token } = place[side]; this.line = new Caller({ group: place.group, me: id, token: toText(token) }, go, [this]); this.line.makes = side === "host"; this.line.up();
   }
-  get ready() { return this.line.state === "on"; }
+  /** The other one can come. For the host that is once the relay knows who may. */
+  get ready() { return this.line.state === "on" && (this.side === "guest" || this.told); }
+  private told = false;
   /** The line that is open now. Null: whoever was there has gone, although what they said last may still be on its way to be taken in. */
   get with(): string | null { return this.over ? null : this.to; }
   private next(f: () => unknown) { this.turn = this.turn.then(f).catch(() => {}); }
   private ends = (): Ends => ({ group: this.place.group, host: this.place.host.id, guest: this.place.guest.id });
-  welcome(_: Caller, __: Welcome) { if (this.side === "host") void hashOf(this.place.guest.token).then(hash => this.line.say({ t: "members", all: [{ id: this.place.guest.id, hash, ms: this.ms }] })); }
+  welcome(_: Caller, __: Welcome) { if (this.side === "host") void hashOf(this.place.guest.token).then(hash => { if (this.over) return; this.line.say({ t: "members", all: [{ id: this.place.guest.id, hash, ms: this.ms }] }); this.told = true; this.on.changed(); }); }
   came(_: Caller, l: Here) { this.to = l.line; this.next(async () => { await this.close(); if (this.over || this.to !== l.line) return; this.answered = this.confirm = null; if (this.side === "guest") this.greet(); }); }
   private greet() { const { to } = this; if (this.hail) clearTimeout(this.hail); this.hail = setTimeout(() => { if (!this.talk && this.to === to && !this.over) this.greet(); }, 4000); void call(this.ends(), this.place.psk).then(c => { if (this.to !== to || this.talk || !to) return; this.answered = c.answered; this.line.send(to, c.hello); }); }
-  went(_: Caller, l: Here) { if (l.line === this.to) this.dropped(); }
+  went(_: Caller, l: Here) { if (l.line === this.to) { this.to = null; this.next(() => this.close()); } }
   /** The line is over, and all that came over it is taken in. */
   private async close() { const t = this.talk; if (!t) return; await t.taken; if (this.talk !== t) return; this.talk = null; t.end(); if (!this.over) this.on.lost("gone"); }
   live(_: Caller, line: string, b: Bytes) { if (line === this.to) this.next(() => this.hear(line, b)); }
@@ -41,7 +43,9 @@ export class Meeting implements Ear {
   }
   private start(line: string, locks: ConstructorParameters<typeof Pipe>[0]) { const talk: Talk = new Talk(new Pipe(locks, x => this.line.send(line, x), (h, body) => talk.hear(h, body), () => talk.end()), async () => {}, h => this.on.take(h), () => { if (this.talk === talk) { this.talk = null; if (!this.over) this.on.lost("gone"); } }); this.talk = talk; }
   say(h: Head) { void this.talk?.say(h); }
-  dropped() { this.to = null; this.next(() => this.close()); }
-  changed() { if (this.over) return; const why = this.side === "host" ? null : this.line.why === CLOSED.ended || this.line.why === CLOSED.out ? "nobody" : this.line.state === "lost" ? "offline" : null; if (why) this.next(() => { if (!this.over) this.on.lost(why); }); else this.on.changed(); }
+  dropped() { this.told = false; this.to = null; this.next(() => this.close()); }
+  /** There is such a place and it doesn't know this one: it may only not have heard of it yet, so a few times it is tried again. */
+  private get unknown() { return this.line.state === "out" && this.line.refused < 4; }
+  changed() { if (this.over) return; const { state } = this.line, why = this.side === "host" || state === "on" || state === "calling" || this.unknown ? null : this.line.why === CLOSED.ended || this.line.why === CLOSED.out ? "nobody" : state === "lost" ? "offline" : null; if (why) this.next(() => { if (!this.over) this.on.lost(why); }); else this.on.changed(); }
   end() { if (this.over) return; this.over = true; if (this.hail) clearTimeout(this.hail); if (this.side === "host") this.line.say({ t: "end" }); const t = this.talk; this.talk = null; t?.end(); this.line.down(true); }
 }

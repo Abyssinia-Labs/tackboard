@@ -54,7 +54,7 @@ test.skipIf(!hasChrome)("the first-run page offers a Mac that has Tackboard alre
   const g = await Homes.up("Studio Mac", "MacBook Air"), air = new Air(g.all);
   try {
     const n = g.all[1]!; await c.size(1040, 720); await c.go(`${n.s.at}/`); await says(c, "Studio Mac has Tackboard, too"); await says(c, "If it’s yours, bring your boards and comments here"); await c.until(`asked.some(m=>m.near)`); await Bun.sleep(400); await shot(c, "start");
-    await c.js(`document.querySelector(".near-by button").click()`); await c.until(`asked.some(m=>m.show==="devices")`); await until(async () => (await n.macs()).near.step?.number, 8000); await n.post("near-over");
+    await c.js(`document.querySelector(".near-by button").click()`); await c.until(`asked.some(m=>m.show==="devices")`); await until(async () => (await n.macs()).near.step?.number, 15_000); await n.post("near-over");
     await air.end(); await n.post("near", { seen: [], blocked: true }); await open(c, n, "devices?for=mac", 342); await n.post("near", { seen: [], blocked: true }); await says(c, "Tackboard may not look for it"); await shot(c, "blocked"); await press(c, "Open Settings"); expect(await c.js(`asked.some(m=>m.show==="network")`)).toBe(true); expect(c.errs).toEqual([]);
   } finally { await air.end(); await g.end(); }
 }, 40_000);

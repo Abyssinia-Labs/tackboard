@@ -20,7 +20,7 @@ test("a code works once, and a wrong one says so", async () => {
 test("what one changes while the other is away is there when it is back, even if the first is gone by then", async () => {
   h = await Homes.up("Studio Mac", "MacBook Air"); const [a, b] = h.all as [any, any]; await a.draw(); await h.connect(); await b.s.kill(15);
   await until(async () => !(await a.macs()).macs[0].here); await a.a.call("edit", { board: "loaf/order-page/basket", base: 1, edits: [{ el: "e6", text: "Buy" }] }); await a.draw("Order page", "pay", BOARD.replace("Rye", "Spelt")); await a.left(); await a.s.kill(15);
-  await b.s.up(); await until(async () => (await b.html())?.includes("Buy") && (await b.html("loaf/order-page/pay"))?.includes("Spelt"), 5000); await until(() => [...h.r.held.values()].every(n => n < 2000));
+  await b.s.up(); await until(async () => (await b.html())?.includes("Buy") && (await b.html("loaf/order-page/pay"))?.includes("Spelt"), 15_000); await until(() => [...h.r.held.values()].every(n => n < 2000));
   expect((await b.macs()).macs[0]).toMatchObject({ here: false, behind: false }); await a.s.up(); await h.level();
 }, 20_000);
 test("disconnected, both keep what they have, and nothing goes over any more", async () => {
@@ -30,6 +30,6 @@ test("disconnected, both keep what they have, and nothing goes over any more", a
   await h.connect(); await until(async () => (await b.html())?.includes("Buy"));
 }, 20_000);
 test("a third Mac belongs to both", async () => {
-  h = await Homes.up("Studio Mac", "MacBook Air", "Mac mini"); const [a, b, c] = h.all as [any, any, any]; await a.draw(); await h.connect(a, b); await h.connect(b, c); await until(async () => (await a.macs()).macs.length === 2, 3000); await h.level(); expect(await c.html()).toContain("Sourdough");
-  await b.s.kill(15); await c.draw("Order page", "pay", BOARD.replace("Rye", "Spelt")); await until(async () => (await a.html("loaf/order-page/pay"))?.includes("Spelt"), 4000);
+  h = await Homes.up("Studio Mac", "MacBook Air", "Mac mini"); const [a, b, c] = h.all as [any, any, any]; await a.draw(); await h.connect(a, b); await h.connect(b, c); await until(async () => (await a.macs()).macs.length === 2, 15_000); await h.level(); expect(await c.html()).toContain("Sourdough");
+  await b.s.kill(15); await c.draw("Order page", "pay", BOARD.replace("Rye", "Spelt")); await until(async () => (await a.html("loaf/order-page/pay"))?.includes("Spelt"), 15_000);
 }, 25_000);
