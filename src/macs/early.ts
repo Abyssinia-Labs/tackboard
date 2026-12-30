@@ -25,8 +25,18 @@ export class Early {
   asks(): Ask[] { return this.m.circle.any ? this.m.store.all<Row>("select * from ask_same where answer is null order by at").map(r => ({ id: r.id, name: r.name, mac: r.mac, who: r.who, one: !!r.one })) : []; }
   /** The person says it. Kept, so nobody is asked twice. */
   async answer(id: number, same: boolean) {
-    const r = this.row(id); if (!r) return; const { store: s } = this.m; await s.tx(() => { s.run("update ask_same set answer=? where id=?", same ? 1 : 0, id); if (!same) return; const own = s.get<{ id: number }>("select id from project where key=?", r.key); if (own) { const mine = this.m.shared.g("project", own.id); if (mine) this.m.shared.isSame(mine, r.gid); } }); this.m.host.changed();
+    const r = this.row(id); if (!r) return; const { store: s } = this.m; await s.tx(() => { s.run("update ask_same set answer=? where id=?", same ? 1 : 0, id); this.merge(); }); this.m.host.changed();
   }
+  /** What the person called the same is put together once both are here, so every Mac does it the same way round. Until then the answer is kept. Runs inside a change. */
+  merge() {
+    const { store: s, shared } = this.m; if (!shared.on) return;
+    for (const r of s.all<Row>("select * from ask_same where answer is not 0 order by id")) {
+      const own = s.get<{ id: number }>("select id from project where key=?", r.key)?.id, far = shared.numberOf("project", r.gid); if (own === undefined || far === null) continue;
+      if (own !== far) { if (r.answer === 1) shared.isSame(own, far); } else if (r.answer === null) s.run("update ask_same set answer=1 where id=?", r.id); // Said on the other Mac meanwhile.
+    }
+  }
+  /** What the person said about this folder and that project. Undefined: nobody asked yet. */
+  private said(key: string, gid: string): number | null | undefined { const { store, shared } = this.m, is = shared.is(gid); return store.all<Row>("select * from ask_same where key=? order by answer is null", key).find(r => shared.is(r.gid) === is)?.answer; }
   /** The project another Mac has, that is this folder: it is here already, or on its way. */
   private async find(p: Folder): Promise<{ own: number | null; far: string | null; ask: Omit<Row, "id" | "answer" | "at" | "who"> | null }> {
     const { store, shared } = this.m, own = store.get<{ id: number }>("select id from project where key=? or key=?", p.key, p.was ?? p.key)?.id ?? null, r = await repoOf(p.key), macOf = (gid: string) => this.m.circle.nameOf(store.get<{ mac: string }>("select mac from part where gid=? order by n limit 1", gid)?.mac ?? "");
@@ -34,7 +44,7 @@ export class Early {
     const coming = this.m.coming().map(c => ({ gid: c.project.gid, name: c.project.name, origin: c.project.repo?.origin ?? null, mac: this.m.circle.get(c.from)?.name ?? "your other Mac" })), all = [...here, ...coming];
     const same = r?.origin ? all.find(x => x.origin === r.origin) : undefined; if (same) return { own, far: same.gid, ask: null }; if (own !== null && !shared.on) return { own, far: null, ask: null };
     // The same name, and at least one of them has no repository to compare.
-    for (const x of all) if ((lower(x.name) === lower(p.name) || slugOf(x.name) === slugOf(p.name)) && (!x.origin || !r?.origin)) { const said = store.get<{ answer: number | null }>("select answer from ask_same where key=? and gid=?", p.key, x.gid); if (said?.answer === 1) return { own, far: x.gid, ask: null }; if (said?.answer === 0) continue; return { own, far: null, ask: { key: p.key, gid: x.gid, name: x.name, mac: x.mac, one: x.origin || r?.origin ? 1 : 0 } }; }
+    for (const x of all) if ((lower(x.name) === lower(p.name) || slugOf(x.name) === slugOf(p.name)) && (!x.origin || !r?.origin)) { const said = this.said(p.key, x.gid); if (said === 1) return { own, far: x.gid, ask: null }; if (said === 0) continue; return { own, far: null, ask: { key: p.key, gid: x.gid, name: x.name, mac: x.mac, one: x.origin || r?.origin ? 1 : 0 } }; }
     return { own, far: null, ask: null };
   }
 
@@ -52,7 +62,7 @@ export class Early {
     }
     if (at.far) await m.adopt(p, at.far);
     // Designs of this project that aren't all here yet: the one that was asked for, or any of them if it isn't known.
-    const slug = slugOf(design.split("/").at(-1)!), left = () => { const mine = m.coming().filter(c => !c.without && (c.project.gid === at.far || (at.own !== null && c.project.gid === m.shared.g("project", at.own)))), it = mine.filter(c => c.slug === slug || slugOf(c.name) === slug); if (it.length) return it; const id = store.get<{ id: number }>("select id from project where key=?", p.key)?.id; return id !== undefined && store.get("select 1 from design where project_id=? and slug=?", id, slug) ? [] : mine; };
+    const slug = slugOf(design.split("/").at(-1)!), left = () => { const mine = m.coming().filter(c => !c.without && ((at.far !== null && c.project.gid === m.shared.is(at.far)) || (at.own !== null && c.project.gid === m.shared.g("project", at.own)))), it = mine.filter(c => c.slug === slug || slugOf(c.name) === slug); if (it.length) return it; const id = store.get<{ id: number }>("select id from project where key=?", p.key)?.id; return id !== undefined && store.get("select 1 from design where project_id=? and slug=?", id, slug) ? [] : mine; };
     if (said.without) { await m.without(left().map(c => c.design)); return null; }
     let now = left(); if (!now.length) return null; const awake = () => left().some(c => c.here); await until(() => !left().length, awake() ? PATIENCE.ms : PATIENCE.asleep); if (!(now = left()).length) { if (at.far) await m.adopt(p, at.far); return null; }
     const from = m.circle.get(now[0]!.from)?.name ?? "The other Mac", what = names(now.slice(0, 8).map(c => `“${c.name}” (${c.project.slug}/${c.slug}, ${c.boards} ${c.boards === 1 ? "board" : "boards"})`)), it = now.length === 1 ? "it" : "them";
@@ -61,7 +71,7 @@ export class Early {
   }
   /** What is still on its way, for one project or for all of them, as a line for an agent. */
   line(project?: number): string {
-    const gid = this.m.shared.on && project !== undefined ? this.m.shared.g("project", project) : null, left = this.m.shared.on ? this.m.coming().filter(c => (project === undefined || c.project.gid === gid) && !c.without) : []; if (!left.length) return ""; const from = this.m.circle.get(left[0]!.from)?.name ?? "the other Mac";
+    const { shared, store } = this.m, gid = shared.on && project !== undefined ? shared.g("project", project) : null, key = project === undefined ? "" : store.get<{ key: string }>("select key from project where id=?", project)?.key ?? "", left = shared.on ? this.m.coming().filter(c => (project === undefined || c.project.gid === gid || this.said(key, c.project.gid) === 1) && !c.without) : []; if (!left.length) return ""; const from = this.m.circle.get(left[0]!.from)?.name ?? "the other Mac";
     return `\nStill on the way here from ${from}, so don't start ${left.length === 1 ? "it" : "them"} again: ${left.slice(0, 20).map(c => `${c.project.slug}/${c.slug} “${c.name}”`).join(", ")}.`;
   }
 }

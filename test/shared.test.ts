@@ -102,3 +102,20 @@ test("when it isn't shared any more, everything stays, and nothing is noted", as
   // Connected again, it is as if both had been apart.
   await a.tx(() => a.shared.end()); await a.begin(); await b.begin(); await meet(a, b); alike(a, b); expect(looks(a)).toHaveLength(1); expect(looks(a)[0]!.designs[0]!.boards[0]!.html).toContain("Mine");
 });
+test("two are only said to be the same when both are there", async () => {
+  const { a } = await pair(), id = a.at("loaf/order-page").design.project_id, said = () => [a.store.all("select * from part where kind='same'"), a.store.all("select * from same"), a.shared.had], had = said(); await a.tx(() => { a.shared.isSame(id, 999); a.shared.isSame(998, 999); a.shared.isSame(id, id); });
+  expect(said()).toEqual(had); expect(looks(a)[0]!.name).toBe("Loaf");
+});
+test("a project that stays on its Mac still does after it became one with another, whichever is older and whoever says it", async () => {
+  for (const older of [true, false]) for (const by of ["the person", "the repository", "the person elsewhere"]) {
+    const a = mac(`A${macs.length}`), b = mac(`B${macs.length}`), make = async (m: Mac, name: string) => { await m.repo("Kitchen", null); await m.write(await m.design(name, "Kitchen"), "List", BOARD); await Bun.sleep(3); }; if (older) { await make(a, "Secret"); await make(b, "Buns"); } else { await make(b, "Buns"); await make(a, "Secret"); }
+    await a.begin(); await b.begin(); await meet(a, b); const of = (m: Mac, name: string) => m.store.get<{ p: number }>("select project_id p from design where name=?", name)!.p, ids = (m: Mac) => [of(m, "Secret"), of(m, "Buns")] as const; expect(new Set(ids(b)).size).toBe(2);
+    // The other Mac may say that they are one before it hears that this one is private.
+    if (by === "the person elsewhere") { await b.tx(() => b.shared.isSame(...ids(b))); await a.tx(() => a.shared.apart(of(a, "Secret"), true)); }
+    else { await a.tx(() => a.shared.apart(of(a, "Secret"), true)); if (by === "the person") await a.tx(() => a.shared.isSame(...ids(a))); else { for (const n of ["Secret", "Buns"]) await a.tx(s => s.run("insert into repo values(?1,'loaf',null) on conflict do update set origin='loaf'", of(a, n))); /* It is looked for when something comes. */ await b.write(await b.design("Rolls", "Else"), "List", BOARD); } }
+    await meet(a, b); const why = `${by}, ${older ? "older" : "newer"}`; for (const m of [a, b]) { expect(ids(m)[0], why).toBe(ids(m)[1]); expect(m.store.all<any>("select project_id p from only_on").map(x => x.p), why).toEqual([of(m, "Secret")]); }
+    const d = a.store.get<any>("select * from design where name='Secret'"); await a.write(d, "Hidden", "<main><h1>Private</h1></main>"); await a.write(await a.design("Open", "Other"), "List", BOARD); await meet(a, b); expect(b.store.all("select 1 from board where slug='hidden'"), why).toEqual([]); expect(b.store.all("select 1 from design where name='Open'"), why).toHaveLength(1);
+    // Shared again, all of it is on both.
+    await a.tx(() => a.shared.apart(of(a, "Secret"), false)); await meet(a, b); expect(b.store.all("select 1 from board where slug='hidden'"), why).toHaveLength(1); expect(b.store.all("select 1 from only_on"), why).toEqual([]); alike(a, b);
+  }
+});

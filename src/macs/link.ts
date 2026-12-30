@@ -111,7 +111,7 @@ export class Link {
   async take(h: Head, body: Bytes): Promise<boolean> {
     const { shared, cargo, circle, store } = this.m; if (!this.there) return true;
     if (h.b) {
-      const { b, bodies } = cargo.open(body); let took = false; await store.tx(() => { if (!shared.on) return; cargo.bring(bodies); took = shared.take(b); if (took) for (const p of b.parts) this.m.pictures.scan(p.val); }); if (!took && this.talk) return true;
+      const { b, bodies } = cargo.open(body); let took = false; await store.tx(() => { if (!shared.on) return; cargo.bring(bodies); took = shared.take(b); if (!took) return; for (const p of b.parts) this.m.pictures.scan(p.val); this.m.early.merge(); }); if (!took && this.talk) return true;
       if (took) { this.m.took(this, b.parts as Part[]); this.said(); this.want(); } return took || b.to <= (shared.had[b.mac] ?? 0);
     }
     if (h.had) {

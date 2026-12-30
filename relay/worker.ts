@@ -6,7 +6,7 @@
 import { fromText } from "../src/wire/bytes";
 import { CLOSED, ID, PING, PONG, PROTOCOL } from "../src/wire/relay";
 import { Group, type Line, Refused, type Tag } from "./group";
-import { Meter, standsFor } from "./meter";
+import { Meter, counted, standsFor } from "./meter";
 
 /** Only what is used here of Cloudflare's types, so that nothing has to be installed for them. */
 type Socket = { send(d: string | ArrayBuffer | Uint8Array): void; close(code: number, why: string): void; accept(): void; serializeAttachment(v: unknown): void; deserializeAttachment(): unknown };
@@ -19,6 +19,8 @@ type Env = { GROUPS: Objects; METERS: Objects; CALLS: Limit; MAKES: Limit };
 const meter = async <T>(env: Env, name: string, say: Said): Promise<T> => (await env.METERS.get(env.METERS.idFromName(name)).fetch(new Request("https://meter/", { method: "POST", body: JSON.stringify(say) }))).json() as T;
 type Said = { t: "salt" } | { t: "spend"; bytes: number; n: number } | { t: "full"; more: number } | { t: "holds"; group: string; bytes: number };
 const WHOLE = "all";
+/** Where a call comes from, as Cloudflare says it. It is only ever counted: see `counted`. */
+const addressOf = (r: Request) => r.headers.get("cf-connecting-ip") ?? "local";
 declare const WebSocketPair: new () => { 0: Socket; 1: Socket };
 declare const WebSocketRequestResponsePair: new (ask: string, answer: string) => unknown;
 
@@ -33,7 +35,7 @@ export default {
     if (r.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("This is for Tackboard.", { status: 426 });
     // Other websites have nothing to do here. What isn't a browser doesn't say where it is from.
     if (origin !== null && origin !== url.origin && origin.replace(/^https?:\/\//, "") !== r.headers.get("host")) return new Response("Other websites can't use this.", { status: 403 });
-    const key = r.headers.get("cf-connecting-ip") ?? "local";
+    const key = counted(addressOf(r));
     if (!(await env.CALLS.limit({ key })).success || (/\bnew\./.test(said) && !(await env.MAKES.limit({ key })).success)) return refuse(CLOSED.much, "Too many calls");
     return env.GROUPS.get(env.GROUPS.idFromName(group)).fetch(r);
   },
@@ -60,7 +62,7 @@ export class GroupObject {
   }
   async fetch(r: Request): Promise<Response> {
     let tag: Tag; try { tag = await this.group.admit(r.headers.get("sec-websocket-protocol")); } catch (e) { if (e instanceof Refused) return refuse(e.code, e.message); throw e; }
-    if (tag.lead) try { const { salt } = await meter<{ salt: string }>(this.env, WHOLE, { t: "salt" }); tag.from = await standsFor(salt, r.headers.get("cf-connecting-ip") ?? "local"); } catch {} // Without it nothing can be left in a box, and the rest works.
+    if (tag.lead) try { const { salt } = await meter<{ salt: string }>(this.env, WHOLE, { t: "salt" }); tag.from = await standsFor(salt, addressOf(r)); } catch {} // Without it nothing can be left in a box, and the rest works.
     const p = new WebSocketPair(); this.ctx.acceptWebSocket(p[1]); const l = this.line(p[1]); l.tag = tag; this.group.came(l); return upgraded(p[0]);
   }
   async webSocketMessage(s: Socket, d: string | ArrayBuffer) { this.last.set(s, Date.now()); const l = this.line(s); if (typeof d === "string") await this.group.text(l, d); else this.group.bytes(l, new Uint8Array(d)); }

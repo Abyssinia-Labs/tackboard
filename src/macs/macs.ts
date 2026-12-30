@@ -219,7 +219,7 @@ export class Macs implements Ear {
   }
   /** What another Mac said is coming and isn't here yet, and from whom. */
   coming(): (Coming & { from: string; here: boolean; without: boolean })[] {
-    return this.store.all<{ mac: string; design: string; n: number; val: string; without: number }>("select * from coming").flatMap(c => { const p = this.circle.all().find(p => p.self === c.mac); if (!p || (this.shared.had[c.mac] ?? 0) >= c.n) { this.store.run("delete from coming where mac=? and design=?", c.mac, c.design); return []; } return [{ ...(JSON.parse(c.val) as Coming), from: p.id, here: !!this.links.get(p.id)?.talk, without: !!c.without }]; });
+    return this.store.all<{ mac: string; design: string; n: number; val: string; without: number }>("select * from coming").flatMap(c => { const p = this.circle.all().find(p => p.self === c.mac); if (!p || (this.shared.had[c.mac] ?? 0) >= c.n) { this.store.run("delete from coming where mac=? and design=?", c.mac, c.design); return []; } const x = JSON.parse(c.val) as Coming; return [{ ...x, project: { ...x.project, gid: this.shared.is(x.project.gid) }, from: p.id, here: !!this.links.get(p.id)?.talk, without: !!c.without }]; });
   }
   /** How much of what comes from a Mac is here. It is counted from when it said what comes until all of it is here. */
   private getting(self: string): { done: number; of: number } | null { const left = this.store.get<{ n: number }>("select count(*) n from coming where mac=? and n>?", self, this.shared.had[self] ?? 0)!.n; if (!left) { this.of.delete(self); return null; } const of = Math.max(left, this.of.get(self) ?? 0); this.of.set(self, of); return { done: of - left, of }; }

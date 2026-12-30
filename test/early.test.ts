@@ -40,3 +40,40 @@ two("only on this Mac: nothing of the project goes over, and later all of it doe
   await until(async () => (await b.html("other/shared/x")) !== null); await h.level(); expect(await b.html()).not.toContain("Buy"); expect(await b.html("loaf/secret/one")).toBeNull(); await b.a.call("open", { dir: b.dir, design: "Order page" }); await b.a.call("edit", { board: "loaf/order-page/basket", base: 1, edits: [{ el: "e4", text: "Spelt" }] }); await h.level(); expect(await a.html()).not.toContain("Spelt");
   await a.post("only-here", { ref: "loaf", on: false }); await until(async () => (await b.html())?.includes("Buy") && (await a.html())?.includes("Spelt") && (await a.html())?.includes("Buy"), 5000); expect(await b.html("loaf/secret/one")).toContain("Rye");
 });
+
+/** Each Mac has a folder "kitchen" without a repository, and one design of its own in it. */
+const kitchens = async (a: Home, b: Home, html = BOARD) => { for (const [m, design] of [[a, "What to bake"], [b, "Shopping"]] as const) { m.dir = m.repo("kitchen", null); await m.a.call("open", { dir: m.dir, design }); await m.a.call("write", { design: `kitchen/${design.toLowerCase().replaceAll(" ", "-")}`, board: "list", name: "List", width: 390, height: 600, html }); await Bun.sleep(5); } };
+const asked = async (m: Home) => { let ask: any; await until(async () => (ask = (await m.macs()).asks[0]), 5000); return ask; }, seen = async (m: Home) => (await m.get("overview")).map((p: any) => [p.name, p.designs.map((d: any) => d.name).sort()]);
+/** One Kitchen on both, with all of it. Each folder leads to it, and what one does with it shows on the other. */
+const one = async (h: Homes, a: Home, b: Home) => {
+  const want = [["Kitchen", ["Shopping", "What to bake"]]]; await until(async () => JSON.stringify([await seen(a), await seen(b)]) === JSON.stringify([want, want]), 8000).catch(async e => { throw new Error(`Not one: ${JSON.stringify([await seen(a), await seen(b)])}`, { cause: e }); }); await h.level();
+  for (const m of [a, b]) { for (const [design, slug] of [["What to bake", "what-to-bake"], ["Shopping", "shopping"]] as const) { const r = await open(m, design); expect(r).toContain(`kitchen/${slug}, version 1`); expect(r).toContain("list  List, 390×600"); } expect((await m.macs()).asks).toEqual([]); }
+  await a.post("rename", { ref: "kitchen", name: "Bakery" }); await until(async () => (await seen(b))[0][0] === "Bakery", 5000); await b.post("rename", { ref: "kitchen", name: "Kitchen" }); await until(async () => (await seen(a))[0][0] === "Kitchen", 5000); await h.level(); expect([await seen(a), await seen(b)]).toEqual([want, want]);
+};
+two("both had a Kitchen: once the person says it is the same, there is one with everything, on both", async (h, a, b) => {
+  await kitchens(a, b); await h.connect(); expect(await open(b, "Shopping")).toContain("list  List"); const ask = await asked(b); expect(ask).toMatchObject({ name: "Kitchen", mac: "Studio Mac" }); expect(await seen(b)).toHaveLength(2); await b.post("mac-same", { id: ask.id, same: true }); await one(h, a, b);
+});
+two("the same when the agent passes it on, on the Mac that made its Kitchen first", async (h, a, b) => {
+  await kitchens(a, b); await h.connect(); expect(await open(a, "What to bake", { same: true })).toContain("list  List"); await one(h, a, b);
+});
+two("said on both at the same moment, it comes to the same", async (h, a, b) => {
+  await kitchens(a, b); await h.connect(); await Promise.all([open(a, "What to bake"), open(b, "Shopping")]); const [x, y] = await Promise.all([asked(a), asked(b)]); await Promise.all([a.post("mac-same", { id: x.id, same: true }), b.post("mac-same", { id: y.id, same: true })]); await one(h, a, b);
+});
+/** Enough on a board that the other Mac hears of it before it comes. */
+const LARGE = () => BOARD.replace("Rye", Buffer.from(crypto.getRandomValues(new Uint8Array(90_000))).toString("base64")), coming = (b: Home) => until(async () => (await b.macs()).coming.length > 0, 8000);
+two("said before the other Kitchen is here, it is put together when it comes", async (h, a, b) => {
+  await kitchens(a, b, LARGE()); const go = dam(h); await b.post("mac-type", { code: await a.code() }); await coming(b); expect(await open(b, "Shopping")).toContain("list  List"); const ask = await asked(b); await b.post("mac-same", { id: ask.id, same: true }); expect(await seen(b)).toEqual([["Kitchen", ["Shopping"]]]);
+  // The agent hears that the rest is on its way, although it isn't one project yet.
+  expect(await open(b, "Shopping")).toContain("so don't start it again: kitchen/what-to-bake"); go(); await one(h, a, b);
+});
+two("the same when the agent doesn't wait and draws there first", async (h, a, b) => {
+  await kitchens(a, a, LARGE()); a.dir = `${a.s.home}/kitchen`; const go = dam(h); await b.post("mac-type", { code: await a.code() }); await coming(b); b.dir = b.repo("kitchen", null); expect(await open(b, "Buns", { same: true, without: true })).toContain("kitchen/buns, version 1"); expect(await seen(b)).toHaveLength(1); go();
+  const want = JSON.stringify([["Kitchen", ["Buns", "Shopping", "What to bake"]]]); await until(async () => JSON.stringify(await seen(a)) === want && JSON.stringify(await seen(b)) === want, 8000).catch(async e => { throw new Error(`Not one: ${JSON.stringify([await seen(a), await seen(b)])}`, { cause: e }); });
+});
+two("a Kitchen that stays on its Mac still does after it was put together with the other one", async (h, a, b) => {
+  await kitchens(b, a); await h.connect(); const mine = (await a.get("overview")).find((p: any) => p.designs[0].name === "Shopping").slug; await a.post("only-here", { ref: mine, on: true }); await until(async () => (await b.get("overview")).some((p: any) => p.only), 5000);
+  expect(await open(b, "What to bake", { same: true })).toContain("list  List"); await until(async () => (await seen(a)).length === 1 && (await seen(b)).length === 1, 8000); for (const m of [a, b]) expect((await m.get("overview"))[0].only).toBe(true);
+  expect((await a.a.call("write", { design: "kitchen/shopping", board: "secret", name: "Secret", width: 390, height: 600, html: BOARD })).error).toBeFalsy(); await a.a.call("open", { dir: a.repo("other"), design: "Shared" }); await a.a.call("write", { design: "other/shared", board: "x", name: "X", width: 390, height: 600, html: BOARD });
+  // What was drawn after it is there, so this would be, too.
+  await until(async () => (await b.html("other/shared/x")) !== null, 5000); expect(await b.html("kitchen/shopping/secret")).toBeNull(); expect(await a.html("kitchen/shopping/secret")).toContain("Sourdough");
+});

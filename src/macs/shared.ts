@@ -101,7 +101,8 @@ export class Shared implements Refs {
   private row(kind: Kind, key: string): Row | null { const { table, key: ks } = THINGS[kind], v = key.split("/"); return this.store.get<Row>(`select * from ${table} where ${ks.map(k => `${k}=?`).join(" and ")}`, ...v.map(x => (/^-?\d+$/.test(x) ? Number(x) : x))); }
   /** The number something has here, or null. */
   numberOf(kind: Kind, gid: string): number | null { const id = this.store.get<{ id: string }>("select id from gid where kind=? and gid=?", kind, this.is(gid))?.id; return id === undefined ? null : Number(id); }
-  private is(gid: string): string { for (let s; (s = this.store.get<{ other: string }>("select other from same where gid=?", gid)); ) gid = s.other; return gid; }
+  /** What something goes by since it was put together with another. */
+  is(gid: string): string { for (let s; (s = this.store.get<{ other: string }>("select other from same where gid=?", gid)); ) gid = s.other; return gid; }
   private known(kind: string, id: unknown): string | null { return this.store.get<{ gid: string }>("select gid from gid where kind=? and id=?", kind, String(id))?.gid ?? null; }
   private know(kind: string, id: string, gid: string) { this.store.run("insert into gid values(?1,?2,?3) on conflict do update set gid=?3", kind, id, gid); }
   g(kind: Kind, id: unknown): string | null { if (id === null || id === undefined) return null; const had = this.known(kind, id); if (had) return had; const r = this.row(kind, String(id)); return r && this.name(kind, String(id), r); }
@@ -337,15 +338,15 @@ export class Shared implements Refs {
 
   /** Everything of one goes to the other. Returns what has to be put in place again. */
   private fold(kind: Kind, of: string, to: string): Map<string, string> {
-    const out = new Map<string, string>(), { store } = this, L = this.is(of), W = this.is(to); if (L === W) return out; store.run("insert or replace into same values(?,?)", L, W);
+    const out = new Map<string, string>(), { store } = this; if (!of || !to) return out; const L = this.is(of), W = this.is(to); if (L === W) return out; store.run("insert or replace into same values(?,?)", L, W);
     const l = store.get<{ id: string }>("select id from gid where gid=? and kind=?", L, kind)?.id, w = store.get<{ id: string }>("select id from gid where gid=? and kind=?", W, kind)?.id; if (l === undefined) return out;
-    if (w === undefined) { store.run("update gid set gid=? where gid=?", W, L); out.set(W, kind); return out; } // The other one isn't here yet, and takes this one's place.
+    if (w === undefined) { store.run("update gid set gid=? where gid=?", W, L); if (kind === "project") this.stays(Number(l), Number(l), W); out.set(W, kind); return out; } // The other one isn't here yet, and takes this one's place.
     if (kind === "design" || kind === "project") store.run(`update part set ${kind}=?1 where ${kind}=?2`, W, L);
     const again = (q: string, ...a: any[]) => { for (const p of store.all<{ gid: string; kind: string }>(`select distinct gid, kind from part where ${q}`, ...a)) if (p.kind in THINGS && this.is(p.gid) === p.gid) out.set(p.gid, p.kind); };
     if (kind === "project") {
       const from = store.get<Row>("select key from project where id=?", Number(l))!, into = store.get<Row>("select key from project where id=?", Number(w))!, repo = store.get<Row>("select * from repo where project_id=?", Number(l)); again("kind='design' and part='in' and val=?", JSON.stringify(of)); again("kind='design' and part='in' and val=?", JSON.stringify(L));
       store.run("delete from repo where project_id=?", Number(l)); store.run("update project set key=?, slug=? where id=?", `gone:${l}`, `~gone-${l}`, Number(l)); if (!String(from.key).startsWith("mac:") && String(into.key).startsWith("mac:")) store.run("update project set key=? where id=?", from.key, Number(w));
-      if (repo && !store.get("select 1 from repo where project_id=?", Number(w))) store.run("insert into repo values(?,?,?)", Number(w), repo.origin, repo.first); store.run("update design set project_id=?, slug='~' || id || '-' || slug where project_id=?", Number(w), Number(l)); store.run("delete from tidy where kind='project' and id=?", Number(l)); store.run("delete from project where id=?", Number(l));
+      if (repo && !store.get("select 1 from repo where project_id=?", Number(w))) store.run("insert into repo values(?,?,?)", Number(w), repo.origin, repo.first); store.run("update design set project_id=?, slug='~' || id || '-' || slug where project_id=?", Number(w), Number(l)); this.stays(Number(l), Number(w), W); store.run("delete from tidy where kind='project' and id=?", Number(l)); store.run("delete from project where id=?", Number(l));
     } else {
       const d = kind === "board" ? store.get<{ d: number }>("select design_id d from board where id=?", Number(l))!.d : Number(l); again("design=?", kind === "design" ? W : this.g("design", d)); if (kind === "board") again("design=?", this.g("design", store.get<{ d: number }>("select design_id d from board where id=?", Number(w))!.d));
       for (const b of kind === "board" ? [Number(l)] : store.all<{ id: number }>("select id from board where design_id=?", d).map(b => b.id)) if (kind === "board") {
@@ -355,8 +356,13 @@ export class Shared implements Refs {
     }
     store.run("delete from gid where kind=? and id=?", kind, l); out.set(W, kind); return out;
   }
+  /** If one of the two was only for its own Mac, what became of them is, too. */
+  private stays(of: number, to: number, gid: string) {
+    const on = this.store.get<{ seen: string }>("select seen from only_on where project_id=?", of); this.cut = null; if (!on) return;
+    if (of !== to) { this.store.run("insert or ignore into only_on values(?,?)", to, on.seen); this.store.run("delete from only_on where project_id=?", of); } if (this.val(gid, "only") !== true) this.stamp(gid, "project", "only", "true");
+  }
   /** Says to all Macs that these two are one. */
-  private same(kind: Kind, of: string, to: string, out: Map<string, string>) { const gid = hash("same", of); this.stamp(gid, "same", "is", JSON.stringify({ kind, of, to })); const noted = this.store.all<{ kind: string; id: string }>("select kind, id from dirty"); for (const [g, k] of this.fold(kind, of, to)) out.set(g, k); this.store.run("delete from dirty"); for (const x of noted) this.store.run("insert into dirty values(?,?)", x.kind, x.id); }
+  private same(kind: Kind, of: string, to: string, out: Map<string, string>) { if (!of || !to || of === to) throw new Error(`These can't be one: ${kind} ${of} and ${to}.`); const gid = hash("same", of); this.stamp(gid, "same", "is", JSON.stringify({ kind, of, to })); const noted = this.store.all<{ kind: string; id: string }>("select kind, id from dirty"); for (const [g, k] of this.fold(kind, of, to)) out.set(g, k); this.store.run("delete from dirty"); for (const x of noted) this.store.run("insert into dirty values(?,?)", x.kind, x.id); }
   private repair(): Map<string, string> {
     const { store } = this, out = new Map<string, string>(), about = (kind: Kind, id: number) => { const gid = this.g(kind, id)!, made = this.val(gid, "made") ?? {}; return { id, gid, at: Number(made.at) || 0, mac: String(made.mac ?? "") }; };
     // The same repository is the same project.
@@ -390,6 +396,6 @@ export class Shared implements Refs {
     }
     return out;
   }
-  /** The person says that two projects are the same one. Runs inside a change. */
-  isSame(a: number, b: number) { this.stamps(); const [first, second] = [a, b].map(id => { const gid = this.g("project", id)!; return { gid, at: Number(this.val(gid, "made")?.at) || 0 }; }).sort(byAge); const out = new Map<string, string>(); this.same("project", second!.gid, first!.gid, out); this.settle(out); }
+  /** The person says that two projects are the same one. Both are here, by their numbers. Runs inside a change. */
+  isSame(a: number, b: number) { this.stamps(); const two = [a, b].flatMap(id => { const gid = this.g("project", id); return gid ? [{ gid, at: Number(this.val(gid, "made")?.at) || 0 }] : []; }).sort(byAge); if (two.length < 2 || two[0]!.gid === two[1]!.gid) return; const [first, second] = two, out = new Map<string, string>(); this.same("project", second!.gid, first!.gid, out); this.settle(out); }
 }
