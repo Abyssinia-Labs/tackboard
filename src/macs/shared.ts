@@ -68,7 +68,7 @@ export class Shared implements Refs {
   /** Added to this Mac's clock, when the relay says that it is off. */ off = 0;
   private soften = false; private own: [string, string][] = []; private both: Part[] = []; /** What didn't win over what somebody else said meanwhile, in this batch. */ private lost: Part[] = []; private again: string[] = []; private changed = new Set<number>(); private mixed = new Set<number>(); /** Things that became another, by the numbers they had here. */ private went = new Map<string, number>();
   /** Something here was stamped, and is there for the others. */ onNew: () => void = () => {}; onUndone: () => void = () => {};
-  constructor(readonly store: Store, name: string) { store.db.exec(SCHEMA); this.me.name = name; if (this.read("me")) this.resume(); }
+  constructor(readonly store: Store, name: string) { store.db.exec(SCHEMA); this.me.name = name; store.became = (of, to) => this.isAgent(of, to); if (this.read("me")) this.resume(); }
 
   read<T = string>(key: string): T | null { const r = this.store.get<{ value: string }>("select value from shared where key=?", key); return r && JSON.parse(r.value) as T; }
   write(key: string, value: unknown) { if (value === null) this.store.run("delete from shared where key=?", key); else this.store.run("insert into shared values(?1,?2) on conflict do update set value=?2", key, JSON.stringify(value)); }
@@ -86,13 +86,14 @@ export class Shared implements Refs {
     if (was) { this.skip = new Map(store.all<{ gid: string; part: string; val: string }>("select * from read_as").map(x => [`${x.gid} ${x.part}`, x.val])); for (const g of store.all<{ kind: Kind; id: string }>("select kind, id from gid")) if (g.kind in THINGS && !this.row(g.kind, g.id)) all.push({ kind: g.kind, key: g.id, design: null, at: 0 }); }
     all.sort((a, b) => when(b.design) - when(a.design) || (a.design ?? 0) - (b.design ?? 0) || turn(a.kind, a.half) - turn(b.kind, b.half) || (a.kind === "version" ? Number(a.key.split("/")[1]) - Number(b.key.split("/")[1]) : 0)); for (const x of all) this.one(x.kind, x.key, was ? undefined : x.at, x.half);
     for (const s of store.all<{ board_id: number }>("select board_id from seen")) this.one("seen", String(s.board_id), was ? undefined : 0); this.skip = null; store.run("delete from read_as"); if (was) this.ours();
+    for (const [gid, to] of this.read<[string, number][]>("turned") ?? []) if (store.get("select 1 from session where id=?", to)) this.agentIs(gid, to); this.write("turned", null);
     // Two designs with the same address are one if they were the same when their Macs met, also in the versions that were closed.
     const look = (d: number, n?: number) => store.boards(d, n).map(b => `${b.slug} ${b.hash}`).sort(); for (const d of store.all<{ id: number }>("select id from design")) { const g = this.g("design", d.id)!; if (!was || this.val(g, "like") === null) this.stamp(g, "design", "like", JSON.stringify(hash(...look(d.id), ...store.versions(d.id).filter(v => v.closed_at !== null).map(v => JSON.stringify([v.n, v.name, look(d.id, v.n)])))), was ? undefined : 0); }
     store.run("delete from dirty"); this.write("n", this.n); this.cut = null;
   }
   /** What is different only by the way it is read, such as what points at something that is gone. */ private skip: Map<string, string> | null = null;
   private resume() {
-    this.look(); this.stopped = false; this.watch(); this.store.last = () => this.flush(); this.store.back = (...x) => this.isBack(...x); this.store.became = (of, to) => this.isAgent(of, to); this.store.undone = () => { this.cut = null; this.own = []; this.both = []; this.went.clear(); this.again = []; this.changed.clear(); this.mixed.clear(); this.onUndone(); if (this.read("me")) this.look(); else { this.stopped = true; this.store.last = this.store.back = this.store.became = null; this.store.tail = ""; } };
+    this.look(); this.stopped = false; this.watch(); this.store.last = () => this.flush(); this.store.back = (...x) => this.isBack(...x); this.store.undone = () => { this.cut = null; this.own = []; this.both = []; this.went.clear(); this.again = []; this.changed.clear(); this.mixed.clear(); this.onUndone(); if (this.read("me")) this.look(); else { this.stopped = true; this.store.last = this.store.back = null; this.store.tail = ""; } };
   }
   private look() {
     const { store } = this; this.me.id = this.read("me")!; this.n = this.read<number>("n") ?? 0; this.announced = Math.min(this.announced, this.n); store.tail = this.read("tail") ?? ""; this.clock = store.get<{ c: number | null }>("select max(clock) c from part")!.c ?? 0;
@@ -114,7 +115,7 @@ export class Shared implements Refs {
       store.run("insert or replace into had values(?,?)", this.me.id, this.n);
     }
     for (const { table, kind } of WATCHED) for (const when of ["insert", "update", "delete"]) store.db.exec(`drop trigger if exists shared_${table}_${kind}_${when}`);
-    const was = this.read("me") ? { me: this.me.id, n: this.n } : this.read("was"); for (const t of ["shared", "dirty"]) store.run(`delete from ${t}`); this.write("was", was); this.stopped = true; store.last = store.back = store.became = null; store.tail = ""; this.me.id = ""; this.n = this.clock = this.announced = 0; this.seen = {}; this.cut = null;
+    const was = this.read("me") ? { me: this.me.id, n: this.n } : this.read("was"), turned = this.read("turned"); for (const t of ["shared", "dirty"]) store.run(`delete from ${t}`); this.write("was", was); this.write("turned", turned); this.stopped = true; store.last = store.back = null; store.tail = ""; this.me.id = ""; this.n = this.clock = this.announced = 0; this.seen = {}; this.cut = null;
   }
 
   /**
@@ -180,7 +181,12 @@ export class Shared implements Refs {
     msgs.forEach((m, i) => { const r = this.store.get<Row>("select at, text from msg where id=?", m)!, j = had.findIndex(h => h.p.made.at === r.at && h.p.text === r.text), was = j < 0 ? hash("back", gid, i) : had.splice(j, 1)[0]!.gid; this.store.run("delete from gid where kind='msg' and gid=?", was); this.know("msg", String(m), was); });
   }
   /** An agent here turned out to be another one. What names the first anywhere, also what comes later, means the second. */
-  private isAgent(of: number, to: number) { const gid = this.known("session", of), is = this.g("session", to); if (!gid || !is || gid === is) return; this.stamp(gid, "session", "now", JSON.stringify(is)); this.store.run("insert or replace into same values(?,?)", gid, is); }
+  private isAgent(of: number, to: number) {
+    // While these Macs are apart it is only remembered, and said when they meet again.
+    if (this.stopped) { const gid = this.known("session", of), was = this.read<[string, number][]>("turned") ?? []; if (gid || was.length) this.write("turned", [...was.map(([g, n]) => [g, n === of ? to : n]), ...(gid ? [[gid, to]] : [])]); return; }
+    this.agentIs(this.known("session", of), to);
+  }
+  private agentIs(gid: string | null, to: number) { const is = this.g("session", to); if (!gid || !is || gid === is) return; this.stamp(gid, "session", "now", JSON.stringify(is)); this.store.run("insert or replace into same values(?,?)", gid, is); }
   private firstOf(board: number) { const r = this.store.get<Row>("select at, hash from rev where board_id=? order by rev limit 1", board); return `${r?.at} ${r?.hash}`; }
   l(kind: Kind, gid: unknown): number { const is = this.is(String(gid)), r = this.store.get<{ id: string }>("select id from gid where gid=? and kind=?", is, kind); if (!r) throw new Missing(is); return Number(r.id); }
   soft(kind: Kind, gid: unknown): number | null { if (!gid) return null; try { return this.l(kind, gid); } catch { if (this.val(this.is(String(gid)), "gone") !== true) this.soften = true; /* What was thrown away isn't waited for. */ return null; } }

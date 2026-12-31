@@ -133,6 +133,16 @@ test("a comment that one Mac threw away and the other went on with is still ther
 test("an agent that turns out to be one from before is that one on the other Mac too, for whatever was said of it there meanwhile", async () => {
   const { a, b, one } = await pair(), early = await a.tx(s => s.session("claude", null, "/work", "Early")); await a.tx(s => s.visit(a.at("loaf/order-page").design.id, early.id)); await meet(a, b); await say(b, "For it", session(b, "Early")); await a.tx(s => s.bindSession(early.id, one.ext_id!)); await meet(a, b); alike(a, b); expect(row(a, "For it").to_session).toBe(one.id);
 });
+test("and also when that turns out while the Macs aren't connected", async () => {
+  const { a, b } = await pair(), known = await a.tx(s => s.session("claude", "lasting", "/work", "Known")), first = await a.tx(s => s.session("claude", null, "/work", "First")); await meet(a, b);
+  await end(a, b); await a.tx(s => s.bindSession(first.id, "lasting")); await say(b, "Which one?", session(b, "First")); await begin(a, b); await meet(a, b); alike(a, b); expect(row(a, "Which one?").to_session).toBe(known.id);
+});
+test("a finished design that is handed over goes on, on both Macs, and then waits for nobody on either", async () => {
+  const { a, b, d, e, one } = await pair(); await a.tx(s => s.finish(d, true)); await meet(a, b); expect(b.store.yours()).toEqual([]);
+  await b.tx(s => s.handOver(e, { boards: ["basket"], to: s.get<{ id: number }>("select id from session order by id desc")!.id })); await meet(a, b); alike(a, b); expect(looks(a)[0]!.designs[0]!.done).toBe(false);
+  const built = a.store.toBuild(one.id); expect(built).toHaveLength(1); await a.tx(s => s.gotPages(built, true)); await a.tx(s => s.built(d, s.boards(d.id)[0]!, one.id, { state: "built", text: "Here.", picture: { image: `${"a".repeat(40)}.png`, w: 400, h: 300 } })); await meet(a, b); alike(a, b); expect(b.store.yours()).toHaveLength(1);
+  await b.tx(s => s.finish(e, true)); await meet(a, b); alike(a, b); for (const m of [a, b]) expect(m.store.yours()).toEqual([]);
+});
 test("a comment isn't kept from its agent for changes that no Mac has any more", async () => {
   const { a, b } = await pair(), c = claims([a, b]), on = await b.agent("on"); await meet(a, b); await say(a, "Rounder", session(a, "Task on")); await meet(a, b); b.store.db.run(`update part set seen=json_set(seen, '$."a Mac before it was set back"', 99) where kind='comment'`); expect(await given(b, c.of(b), on.id)).toEqual(["Rounder"]);
 });
