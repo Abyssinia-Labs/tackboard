@@ -42,6 +42,7 @@ bun src/cli.ts start
 - **Agents can draw while it is closed.** The app writes `~/Library/LaunchAgents/dev.abyssinia.tackboard.plist`, so macOS starts the service when you log in and again after a crash. Turn off **Stay ready for my agents** and the file goes away, and quitting stops everything. Turn it off before you delete the app.
 - **If Tackboard runs already**, from its source for example, the app opens that one, starts nothing of its own and leaves it on when you quit. When that one has been gone for 15 seconds, the app starts its own.
 - The number on the Dock icon is how many boards wait for you. A notification comes only while you look at something else.
+- **A link from an agent opens in the app.** It is still a web address, `http://tackboard.localhost:4519/-/open/<project>/<design>`, because many programs open nothing else. Your browser opens it, the service passes it on to the app, and the tab offers to stay in the browser. Turn off **Open links in this app** in Settings to keep such links in the browser. Only a link you click in another program does this: a website can't bring the app to the front, and the same address without `/-/open` stays in the browser.
 - In a browser, a button in the list of designs opens the same place in the app. It uses `tackboard://open/<project>/<design>/<board>`.
 - **New versions.** The downloaded app asks GitHub once a day whether there is one, and you decide when to install it. **Check for Updates…** in the menu asks at once, and Settings turns the daily look off. It takes only what was signed with Tackboard's own key. The app starts again, and its service with it; your designs stay as they are. Version 0.2.0 can't do this yet, so replace that one by hand. An app you made yourself never looks, or it would be replaced by one you didn't make.
 
@@ -52,11 +53,13 @@ To try things without touching your designs or your agents' settings: `TACKBOARD
 ### Making a release
 
 1. Raise `version` in `package.json`, commit, and write what is new in a Markdown file. The app shows that text to people before they install.
-2. `sh mac/release.sh <notes.md>` signs the app, has Apple check it, and leaves `Tackboard.zip` and `appcast.xml` in `out/release`. It publishes nothing. The secrets come from Kist, a vault on this Mac; the script names them.
-3. Publish both files with the command it prints. Installed apps read `appcast.xml` from the newest release, so a release without it stops updates until the next one.
+2. `sh mac/release.sh <notes.md>` signs the app, has Apple check it, and leaves `Tackboard.dmg`, `Tackboard.zip` and `appcast.xml` in `out/release`. It publishes nothing. It needs Python 3.10 or later, for the disk image. The secrets come from Kist, a vault on this Mac; the script names them.
+3. Publish all three files with the command it prints. `Tackboard.dmg` is what people download. Installed apps read `appcast.xml` from the newest release and update from the zip, so a release without them stops updates until the next one.
 4. Put the version and the checksum it prints into the Homebrew entry.
 
 The private half of the update key signs every version, and `mac/update-key.pub` is the public half that goes into the app. Lose the private one, and installed apps can't be updated any more.
+
+`sh mac/dmg.sh <Tackboard.app> <Tackboard.dmg>` makes only the disk image, from any build. `mac/window.swift` draws the window behind the icons, and `mac/window.py` says where they are.
 
 To try an update, set `TACKBOARD_FEED` to an address on your Mac and `TACKBOARD_UPDATE_KEY` to the public half of a key from `swift mac/key.swift new`, make a practice app, and write its list with `mac/feed.sh`.
 

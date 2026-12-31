@@ -4,7 +4,7 @@ import AppKit
   private let service = Service()
   private lazy var watch = Watch(service, looking: { [unowned self] in NSApp.isActive && page.window.isVisible && !page.window.isMiniaturized }, show: { [unowned self] in show($0) }, gone: { [unowned self] in await again(after: service.at) })
   private lazy var page = Page(path: "/", title: "Tackboard", size: NSSize(width: 1280, height: 800), least: NSSize(width: 480, height: 420), name: "Main") { [unowned self] in await answer($0) }
-  private lazy var prefs = Page(path: "/-/settings", title: "Settings", size: NSSize(width: 640, height: updates?.on == nil ? 875 : 939), least: nil, name: "Settings") { [unowned self] in await answer($0) }
+  private lazy var prefs = Page(path: "/-/settings", title: "Settings", size: NSSize(width: 640, height: updates?.on == nil ? 938 : 1002), least: nil, name: "Settings") { [unowned self] in await answer($0) }
   private lazy var devices = Page(path: "/-/devices", title: "Your other devices", size: NSSize(width: 640, height: 480), least: nil, name: "Devices") { [unowned self] in await answer($0) }
   private lazy var near = Near(service) { [unowned self] in connect("") }
   private var ready = false, updates: Updates?

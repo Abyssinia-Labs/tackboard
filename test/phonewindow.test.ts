@@ -19,14 +19,14 @@ const asked = (what: string) => b.js(`asked.filter(m=>${JSON.stringify(what)} in
 /** The page asks for a height each time it changes, so the first ones are from before it was all there. This waits for the last. */
 const tall = (from: number, to: number) => b.until(`(t=>t>=${from}&&t<${to})(asked.filter(m=>"tall" in m).pop()?.tall)`);
 test.skipIf(!hasChrome)("Settings offers to connect a phone, and asks the app for the window", async () => {
-  await open("settings", 939); await says("Open your designs on your phone"); await says("Stay ready"); await shot("settings"); await tall(820, 940); await says("Use Tackboard on another Mac"); await press("Connect a phone"); expect(await asked("for")).toEqual(["phone"]); expect((await phones()).state).toBe("off");
+  await open("settings", 1002); await says("Open your designs on your phone"); await says("Stay ready"); await shot("settings"); await tall(883, 1003); await says("Use Tackboard on another Mac"); await press("Connect a phone"); expect(await asked("for")).toEqual(["phone"]); expect((await phones()).state).toBe("off");
 });
 test.skipIf(!hasChrome)("from Settings it shows a code at once, and a phone that uses it takes its place", async () => {
   await open("devices?for=phone", 480); await b.until(codeOn); await says("Point your phone’s camera here"); await shot("scan"); await tall(470, 490); const url = (await phones()).code.url; x.phones.push(await Phone.with(x.r.at, url));
   await says("Connected just now. Not yours? Disconnect it."); expect(await b.js(codeOn)).toBeUndefined(); await b.size(640, 344); await shot("connected-mac"); await tall(330, 360); expect(b.errs).toEqual([]);
 });
 test.skipIf(!hasChrome)("the switch keeps this Mac awake, and Settings says who is connected", async () => {
-  await one(); await open("devices", 480); await says("Another device"); await b.js(`document.querySelector(".tog").click()`); await until(async () => (await phones()).awake); await b.until(`document.querySelector(".tog").ariaChecked==="true"`); await b.js(`document.querySelector(".tog").click()`); await until(async () => !(await phones()).awake); await open("settings", 939); await says("Can open your designs. Here now"); await says("Show…"); await shot("settings-later");
+  await one(); await open("devices", 480); await says("Another device"); await b.js(`document.querySelector(".tog").click()`); await until(async () => (await phones()).awake); await b.until(`document.querySelector(".tog").ariaChecked==="true"`); await b.js(`document.querySelector(".tog").click()`); await until(async () => !(await phones()).awake); await open("settings", 1002); await says("Can open your designs. Here now"); await says("Show…"); await shot("settings-later");
 });
 test.skipIf(!hasChrome)("another code is only made when asked for, and Cancel or closing the window ends it", async () => {
   await one(); await open("devices", 480); await says("Another device"); expect((await phones()).code).toBeNull(); await press("Connect…"); await press("Connect a phone"); await b.until(codeOn); const first = (await phones()).code.url; await press("Cancel"); await says("Another device"); expect((await phones()).code).toBeNull();

@@ -96,7 +96,7 @@ describe("which agents are on a design", () => {
 });
 
 test("an agent is known by its own name, however it says it, and one nobody knows keeps the name it gave", () => {
-  expect(["claude", "codex", "cursor-vscode", "gemini-cli-mcp-client", "windsurf-client", "terminal", "my-agent", "precursor"].map(h => [makerOf(h), agentName(h)])).toEqual([["claude", "Claude Code"], ["codex", "Codex"], ["cursor", "Cursor"], ["gemini", "Gemini"], ["windsurf", "Windsurf"], ["terminal", "the terminal"], ["my-agent", "My agent"], ["precursor", "Precursor"]]);
+  expect(["claude", "codex", "cursor-vscode", "gemini-cli-mcp-client", "windsurf-client", "t3-code", "terminal", "my-agent", "precursor"].map(h => [makerOf(h), agentName(h)])).toEqual([["claude", "Claude Code"], ["codex", "Codex"], ["cursor", "Cursor"], ["gemini", "Gemini"], ["windsurf", "Windsurf"], ["t3-code", "T3 Code"], ["terminal", "the terminal"], ["my-agent", "My agent"], ["precursor", "Precursor"]]);
 });
 
 describe("the comments beside a closed sidebar", () => {

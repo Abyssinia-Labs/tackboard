@@ -8,7 +8,7 @@ import { api, count } from "./lib";
 import { MacsCtx } from "./macs";
 import { Icon, Key, Maker } from "./parts";
 
-type Setup = { agents: Known[]; browser: boolean; address: string; designs: number; bytes: number; version: string };
+type Setup = { agents: Known[]; browser: boolean; address: string; designs: number; bytes: number; version: string; /** A link from an agent opens in the app. */ links: boolean };
 const GET: Record<Known["id"], string> = { claude: "https://claude.com/claude-code", codex: "https://developers.openai.com/codex" }, FROM: Record<Known["id"], string> = { claude: "From Anthropic", codex: "From OpenAI" };
 export const sizeOf = (bytes: number) => (bytes < 1e6 ? "less than 1 MB" : bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(1)} GB`);
 
@@ -19,7 +19,7 @@ function useSetup() {
   useEffect(() => { void look(); addEventListener("focus", look); return () => removeEventListener("focus", look); }, []);
   /** Whatever happened, what is shown next is how it is. */
   const change = async (what: string, does: () => Promise<unknown>) => { setBusy(what); setWrong(null); try { await does(); } catch (e) { setWrong(saysWrong(e)); } await look(); setBusy(null); };
-  return { s, look, busy, wrong, connect: (ids: Known["id"][]) => change(ids.join(), async () => { await api("connect", { agents: ids }); await ask({ connected: true }); }), leave: (id: Known["id"]) => change(id, () => api("disconnect", { agent: id })) };
+  return { s, look, busy, wrong, connect: (ids: Known["id"][]) => change(ids.join(), async () => { await api("connect", { agents: ids }); await ask({ connected: true }); }), leave: (id: Known["id"]) => change(id, () => api("disconnect", { agent: id })), links: (on: boolean) => change("links", () => api("links", { on })) };
 }
 export const saysWrong = (e: unknown) => (e instanceof TypeError ? "Tackboard isn’t answering. Try again in a moment." : (e as Error).message);
 
@@ -67,7 +67,7 @@ export function Start() {
 export const useTall = (when: unknown[]) => useLayoutEffect(() => { const e = document.querySelector<HTMLElement>(".own.set"); if (!inApp || !e) return; const o = new ResizeObserver(() => void ask({ tall: Math.ceil(e.getBoundingClientRect().bottom + scrollY) })); o.observe(e); return () => o.disconnect(); }, when);
 export const Tog = ({ on, name, set }: { on: boolean; name: string; set: (on: boolean) => void }) => <button type="button" class="tog" role="switch" aria-checked={on} aria-label={name} onClick={() => set(!on)} />;
 export function Settings() {
-  const { s, busy, wrong, connect, leave } = useSetup(), [p, set] = useState<Prefs | null>(null), d = useDevices(), others = d.m?.macs ?? [];
+  const { s, busy, wrong, connect, leave, links } = useSetup(), [p, set] = useState<Prefs | null>(null), d = useDevices(), others = d.m?.macs ?? [];
   const prefs = async (x: Partial<Prefs> = {}) => set(await ask<Prefs>({ prefs: x }));
   useEffect(() => { void prefs(); const f = () => void prefs(); addEventListener("focus", f); return () => removeEventListener("focus", f); }, []);
   useTall([!!s && !!p]); if (!s || !p) return null;
@@ -80,7 +80,7 @@ export function Settings() {
       {p.others ? <Line name="Stay ready for my agents" says="Something else on this Mac already runs Tackboard, and decides when." />
         : <Line name="Stay ready for my agents" says={p.blocked ? "macOS blocks this. Allow Tackboard under Login Items." : "They can keep drawing after you quit. It also starts when you log in."}>{p.blocked ? <button type="button" class="btn" onClick={() => void ask({ show: "login" })}>Open Login Items</button> : <Tog name="Stay ready for my agents" on={p.stay} set={stay => void prefs({ stay })} />}</Line>}
       <Line name="Tell me when an agent needs me" says={p.muted ? "macOS blocks this. Allow notifications from Tackboard." : "With a notification, and a number on the Dock icon"}>{p.muted ? <button type="button" class="btn" onClick={() => void ask({ show: "notifications" })}>Open Notifications</button> : <Tog name="Tell me when an agent needs me" on={p.notify} set={notify => void prefs({ notify })} />}</Line></div>
-    <h2>This app</h2><div class="sheet"><Line name="Your designs" says={`${!others.length ? "Only on this Mac" : others.length > 1 ? "On all your Macs" : `On this Mac and ${others[0]!.name}`}. ${count(s.designs, "design")}, ${sizeOf(s.bytes)}`}><button type="button" class="btn" onClick={() => void ask({ show: "folder" })}>Show in Finder</button></Line>{p.updates == null ? <Line name={`Version ${s.version}`} says="This copy doesn’t look for new versions." />
+    <h2>This app</h2><div class="sheet"><Line name="Open links in this app" says="When you click a link from an agent. Otherwise it opens in your browser."><Tog name="Open links in this app" on={s.links} set={on => void links(on)} /></Line><Line name="Your designs" says={`${!others.length ? "Only on this Mac" : others.length > 1 ? "On all your Macs" : `On this Mac and ${others[0]!.name}`}. ${count(s.designs, "design")}, ${sizeOf(s.bytes)}`}><button type="button" class="btn" onClick={() => void ask({ show: "folder" })}>Show in Finder</button></Line>{p.updates == null ? <Line name={`Version ${s.version}`} says="This copy doesn’t look for new versions." />
         : <><Line name={`Version ${s.version}`} says="You are asked before a new one is installed."><button type="button" class="btn" onClick={() => void ask({ show: "update" })}>Check now</button></Line>
           <Line name="Look for new versions" says="Once a day, on GitHub"><Tog name="Look for new versions" on={p.updates} set={updates => void prefs({ updates })} /></Line></>}</div></main>;
 }
