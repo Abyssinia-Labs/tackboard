@@ -151,7 +151,7 @@ export const TOOLS: Tool[] = [
     description: "Say what you did about a comment, or ask about it. The person reads this next to the change, so keep it to a sentence or two in plain words.",
     schema: obj(["comment", "state"], { comment: str("The comment, as project/design#c7."), state: { type: "string", enum: ["working", "done", "question"] }, text: str('For done, what changed: "Import is blue now. The other three stay grey."'), options: { type: "array", maxItems: 4, items: { type: "string" }, description: "For a question: short answers the person can pick." }, picture: str("For done, when the comment was on a built page: the full path of a new picture of the page in the running app."), differs: { ...DIFFERS, description: "With a new picture: everything that still differs from the design, as in canvas_built. Give it if your list from before isn't right any more." } }),
     run: async (a, c) => {
-      let at; try { at = c.store.resolve(a.comment, c.session.id); } catch (e) { if (e instanceof TwoOf) await c.store.tx(() => c.store.heardOf(c.session.id)); throw e; } const { comment, project, design } = at; if (!comment) throw new UserError(`"${a.comment}" has no comment number. They look like project/design#c7.`);
+      const { comment, project, design } = c.store.resolve(a.comment, c.session.id); if (!comment) throw new UserError(`"${a.comment}" has no comment number. They look like project/design#c7.`);
       if (a.state === "done" && !a.text?.trim()) throw new UserError("Say what changed, in a sentence.");
       if (a.picture && a.state !== "done") throw new UserError("A picture goes with state done.");
       if (a.differs && !a.picture) throw new UserError("differs goes with a new picture of the built page.");
@@ -242,6 +242,7 @@ export function check(schema: any, v: unknown, at = ""): void {
 
 export async function call(name: string, args: unknown, c: Ctx): Promise<Out> {
   const t = TOOLS.find(t => t.name === name); if (!t) throw new UserError(`There is no tool ${name}.`);
-  check(t.schema, args ?? {}); return t.run(args ?? {}, c);
+  check(t.schema, args ?? {});
+  try { return await t.run(args ?? {}, c); } catch (e) { if (e instanceof TwoOf) await c.store.tx(() => c.store.heard(e)); throw e; }
 }
 export type { Design };

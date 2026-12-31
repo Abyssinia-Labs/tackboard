@@ -8,7 +8,8 @@ import { type Design, Store } from "../src/store";
 export class Mac {
   store: Store; shared: Shared; /** Added to its clock. */
   constructor(readonly name: string, readonly dir = mkdtempSync(join(tmpdir(), "tackboard-mac-"))) { this.store = new Store(dir); this.shared = new Shared(this.store, name); }
-  begin = (tail = `-${this.name.slice(0, 2).toLowerCase()}`) => this.store.tx(() => this.shared.begin(`id-${this.name}`, tail));
+  /** Each time by a new ID, as it is there. */ private begun = 0;
+  begin = (tail = `-${this.name.slice(0, 2).toLowerCase()}`) => this.store.tx(() => this.shared.begin(`id-${this.name}${this.begun++ || ""}`, tail));
   tx = <T>(f: (s: Store) => T) => this.store.tx(() => f(this.store));
   design = (name: string, project = "Loaf") => this.tx(s => s.design(s.project(`/${this.name}/${project}`, project).id, name));
   /** Same repository on every Mac, unless it is said otherwise. */

@@ -23,6 +23,7 @@ export type Refs = {
   /** Throws `Missing`. */ l(kind: Kind, gid: unknown): number;
   /** Null when it isn't here yet. It is looked for again later. */ soft(kind: Kind, gid: unknown): number | null;
   /** A revision's number on its board. */ rev(gid: unknown): number | null;
+  /** What is known of one part of something. */ val(gid: string, part: string): any;
   /** The Mac a session is on, when it isn't this one. */ afar(session: number): string | null;
 };
 export type Thing = {
@@ -33,6 +34,7 @@ export type Thing = {
   /** The design it belongs to, by its number. */ design(r: Row, x: Refs): number | null;
 };
 
+const went = (x: Refs, design: number, from: number | null | undefined) => (from ? x.g("version", `${design}/${from}`) : null);
 const nul = <T>(x: T | undefined | null): T | null => x ?? null, json = (s: unknown) => (typeof s === "string" ? JSON.parse(s) : null);
 const revAt = (x: Refs, board: unknown, rev: unknown) => (board && typeof rev === "number" && rev > 0 ? x.g("rev", `${board}/${rev}`) : null);
 const who = (x: Refs, s: string) => { const n = /^s(\d+)$/.exec(s)?.[1]; return n ? { s: x.g("session", Number(n)) } : s; };
@@ -82,7 +84,7 @@ function unpackData(kind: string, d: Row, x: Refs): Row {
 /** Writes some columns of a row, or makes it. Returns its number. */
 function set(x: Refs, table: string, id: string | null, cols: Row): string {
   const ks = Object.keys(cols); if (id !== null) { x.store.run(`update ${table} set ${ks.map(k => `${k}=?`).join(",")} where id=?`, ...ks.map(k => cols[k]), Number(id)); return id; }
-  return String(x.store.run(`insert into ${table}(${ks.join(",")}) values(${ks.map(() => "?").join(",")})`, ...ks.map(k => cols[k])));
+  return String(x.store.run(`insert into ${table}(id,${ks.join(",")}) values(?,${ks.map(() => "?").join(",")})`, x.store.fresh(table as Parameters<Store["fresh"]>[0]), ...ks.map(k => cols[k])));
 }
 const tidied = (x: Refs, kind: string, id: unknown) => { const t = x.store.get<{ named: number | null; away: number | null }>("select named, away from tidy where kind=? and id=?", kind, id); return { named: t?.named ?? null, away: t?.away ?? null }; };
 const tidy = (x: Refs, kind: string, id: string, p: Parts) => { const { named = null, away = null } = p; if (named !== null || away !== null || x.store.get("select 1 from tidy where kind=? and id=?", kind, Number(id))) x.store.run("insert into tidy(kind,id,named,away) values(?1,?2,?3,?4) on conflict do update set named=?3, away=?4", kind, Number(id), named, away); return id; };
@@ -109,7 +111,7 @@ export const THINGS: Record<Kind, Thing> = {
   },
   design: {
     table: "design", key: ["id"], needs: ["made", "in", "name", "slug"], mark: r => `${r.at} ${r.slug}`, design: r => r.id,
-    read: (r, x) => ({ made: { at: r.at, mac: x.me.name }, in: x.g("project", r.project_id), name: r.name, slug: r.slug, about: r.about, done: { done: r.done, reopened: r.reopened }, ...tidied(x, "design", r.id) }),
+    read: (r, x) => ({ made: { at: r.at, mac: x.me.name }, in: x.g("project", r.project_id), name: r.name, slug: r.slug, about: r.about, done: { done: r.done, reopened: r.reopened }, /** The version that the open one started from. */ from: went(x, r.id, x.store.get<{ f: number | null }>("select from_n f from version where design_id=? and closed_at is null", r.id)?.f), ...tidied(x, "design", r.id) }),
     put: (p, id, x, gid) => {
       const project = x.l("project", p.in), at = set(x, "design", id, { ...(id === null && { at: p.made.at }), project_id: project, slug: free(x, "design", "project_id=? and", [project], id, p.slug, gid), name: p.name, about: nul(p.about), done: nul(p.done?.done), reopened: nul(p.done?.reopened) });
       if (id === null) x.store.run("insert or ignore into version(design_id,n,at) values(?,1,?)", Number(at), p.made.at); return tidy(x, "design", at, p);
@@ -117,13 +119,19 @@ export const THINGS: Record<Kind, Thing> = {
   },
   board: {
     table: "board", key: ["id"], needs: ["made", "in", "name", "slug", "size"], mark: r => `${r.id}`, design: r => r.design_id,
-    read: (r, x) => ({ made: { at: x.store.get<{ at: number }>("select at from rev where board_id=? order by rev limit 1", r.id)?.at ?? 0 }, in: x.g("design", r.design_id), slug: r.slug, name: r.name, size: { w: r.w, h: r.h }, sort: r.sort, look: { look: r.look, yours: r.look_yours, why: r.why }, ...tidied(x, "board", r.id) }),
+    read: (r, x) => ({ made: { at: x.store.get<{ at: number }>("select at from rev where board_id=? order by rev limit 1", r.id)?.at ?? 0, /** Where it was drawn. It only is the same as another one with its address if it was never moved there. */ in: x.g("design", r.design_id), ...(x.store.get("select 1 from moved where board_id=?", r.id) ? { moved: true } : {}) }, in: x.g("design", r.design_id), slug: r.slug, name: r.name, size: { w: r.w, h: r.h }, sort: r.sort, look: { look: r.look, yours: r.look_yours, why: r.why }, ...tidied(x, "board", r.id) }),
     put: (p, id, x, gid) => { const design = x.l("design", p.in); return tidy(x, "board", set(x, "board", id, { design_id: design, slug: free(x, "board", "design_id=? and", [design], id, p.slug, gid), name: p.name, w: p.size.w, h: p.size.h, sort: p.sort ?? 0, look: nul(p.look?.look), look_yours: nul(p.look?.yours), why: nul(p.look?.why) }), p); },
   },
+  // Only closed ones. Each is a thing of its own, and its number says how many were closed before it, on any Mac. See `versions` in shared.ts.
   version: {
-    table: "version", key: ["design_id", "n"], needs: ["made"], mark: () => "", design: r => r.design_id,
-    read: (r, x) => ({ made: { design: x.g("design", r.design_id), n: r.n, from: r.from_n, at: r.at }, closed: r.closed_at === null ? null : { name: r.name, at: r.closed_at, holds: x.store.boards(r.design_id, r.n).map(b => [x.g("board", b.id), revAt(x, b.id, b.rev)]) } }),
-    put: (p, _, x) => { const d = x.l("design", p.made.design); x.store.run("insert into version(design_id,n,name,from_n,at,closed_at) values(?1,?2,?3,?4,?5,?6) on conflict do update set name=?3, from_n=?4, closed_at=?6", d, p.made.n, nul(p.closed?.name), p.made.from, p.made.at, nul(p.closed?.at)); return `${d}/${p.made.n}`; },
+    table: "version", key: ["design_id", "n"], needs: ["made", "closed"], mark: r => `${r.at} ${r.closed_at} ${r.name}`, design: r => r.design_id,
+    read: (r, x) => {
+      const its = x.g("version", `${r.design_id}/${r.n}`)!, was = x.val(its, "closed")?.holds as [string, string][] | undefined, first = r.n > 1 ? x.g("version", `${r.design_id}/${r.n - 1}`) : null, before = first && (x.val(first, "made")?.turn ?? x.val(first, "closed")?.at ?? 0);
+      return { made: { design: x.g("design", r.design_id), n: r.n, from: went(x, r.design_id, r.from_n), at: r.at, /** By a clock that is never behind the version before it. */ turn: Math.max(r.closed_at, before === null ? 0 : before + 1) },
+        // What was in it was decided when it was closed. Only a board that is gone since is looked for again.
+        closed: { name: r.name, at: r.closed_at, holds: was && !was.some(([b]) => x.val(b, "gone") === true) ? was : x.store.boards(r.design_id, r.n).map(b => [x.g("board", b.id), revAt(x, b.id, b.rev)]) } };
+    },
+    put: () => { throw new Error("Versions are put in place design by design."); },
   },
   rev: {
     table: "rev", key: ["board_id", "rev"], needs: ["made"], mark: r => `${r.at} ${r.hash}`, design: (r, x) => boardDesign(x, r.board_id),
@@ -207,5 +215,5 @@ export const THINGS: Record<Kind, Thing> = {
 /** Which rows make a thing different when they change. `on` gives its key from that row. */
 export const WATCHED: { table: string; kind: Kind | "seen"; on: (r: "new" | "old") => string; /** For tables that hold more than one kind. */ kindOf?: (r: "new" | "old") => string }[] = [
   ...KINDS.map(kind => ({ table: THINGS[kind].table, kind, on: (r: string) => THINGS[kind].key.map(k => `${r}.${k}`).join(" || '/' || ") })),
-  { table: "tidy", kind: "project", on: r => `${r}.id`, kindOf: r => `${r}.kind` }, { table: "repo", kind: "project", on: r => `${r}.project_id` }, { table: "only_on", kind: "project", on: r => `${r}.project_id` }, { table: "seen", kind: "seen", on: r => `${r}.board_id` },
+  { table: "tidy", kind: "project", on: r => `${r}.id`, kindOf: r => `${r}.kind` }, { table: "repo", kind: "project", on: r => `${r}.project_id` }, { table: "version", kind: "design", on: r => `${r}.design_id` }, { table: "only_on", kind: "project", on: r => `${r}.project_id` }, { table: "seen", kind: "seen", on: r => `${r}.board_id` },
 ];

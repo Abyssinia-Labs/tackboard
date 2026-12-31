@@ -165,12 +165,13 @@ What was on either Mac is on both then, and nothing is lost.
 - **An agent that starts before everything arrived is told so.** It hears which designs are still on their way and waits for them, and doesn't start over. Right after connecting it waits until the other Mac has said what it has. If the other Mac fell asleep before it had sent everything, the design says that its last changes are missing. They come when that Mac is back. **Go on without it** stops the waiting.
 - **A comment goes to one agent, once**, on whichever Mac it works. If that Mac sleeps, the comment waits, or you give it to an agent here.
 - **Both changed the same board?** Changes to different things are put together. For the same thing, both versions are kept and you pick.
+- **A comment deleted on one Mac and answered or changed on the other** stays, so no words are lost.
 - **What you looked at on one Mac isn't new on the other**, and a link opens the same board on both.
 - **A built page** shows its picture on both. The page itself runs only where it was built. Pictures from a Mac's disk that a board uses go along.
 - **Only on this Mac**, in the menu of a project, keeps that project to itself. If it is on both already, both keep what they have, and changes stop passing.
 - **Your phone** reaches whichever Mac is awake.
 - **Disconnect**, in Settings, and that Mac gets nothing new from then on. The boards it has stay on it; nobody can delete them from afar.
-- **An old link or number still leads to the same thing**, also when things on two Macs wanted the same one. An agent goes on with the one it knew.
+- **An old link or number still leads to the same thing**, also when things on two Macs wanted the same one. An agent goes on with the one it knew, and hears that there are two when its address could mean either.
 - **If you set a Mac back to an older copy** of its designs, it gets from the others what came after, and nothing that was done on it since is lost.
 - **Two versions of Tackboard** go on sharing what both understand. The older one says when it needs an update.
 

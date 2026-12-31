@@ -101,7 +101,7 @@ test("what an older version wrote to the same file, which knows nothing of this,
   await a.tx(() => {}); await meet(a, b); alike(a, b); expect(looks(b)[0]!.designs[0]).toMatchObject({ name: "Named by 0.4.0", comments: [{ said: ["you: From 0.4.0"] }], boards: [{ seen: true }] });
 });
 test("when it isn't shared any more, everything stays, and nothing is noted", async () => {
-  const { a, b } = await pair(), was = looks(b); await b.tx(() => b.shared.end()); expect(looks(b)).toEqual(was); await b.edit("loaf/order-page/basket", [{ el: el(b, "Rye"), text: "Mine" }]); expect(b.store.all("select * from dirty")).toEqual([]); expect(b.store.all("select name from sqlite_master where type='trigger'")).toEqual([]);
+  const { a, b } = await pair(), was = looks(b); await b.tx(() => b.shared.end()); expect(looks(b)).toEqual(was); await b.edit("loaf/order-page/basket", [{ el: el(b, "Rye"), text: "Mine" }]); expect(b.store.all("select * from dirty")).toEqual([]); expect(b.store.all("select name from sqlite_master where type='trigger' and name like 'shared%'")).toEqual([]);
   // Connected again, it is as if both had been apart.
   await a.tx(() => a.shared.end()); await a.begin(); await b.begin(); await meet(a, b); alike(a, b); expect(looks(a)).toHaveLength(1); expect(looks(a)[0]!.designs[0]!.boards[0]!.html).toContain("Mine");
 });

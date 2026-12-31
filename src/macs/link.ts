@@ -121,8 +121,8 @@ export class Link {
   async take(h: Head, body: Bytes): Promise<boolean> {
     const { shared, cargo, circle, store } = this.m; if (!this.there) return true; this.m.spoke();
     if (h.b) {
-      const { b, bodies } = cargo.open(body); let took = false; await store.tx(() => { if (!shared.on) return; cargo.bring(bodies); took = shared.take(b); if (!took) return; for (const p of b.parts) this.m.pictures.scan(p.val); this.m.early.merge(); }); if (!took && this.talk) return true;
-      if (shared.wasSplit) this.m.anew(); // It has less of a Mac than the others were told. They hear that when their lines open.
+      const { b, bodies } = cargo.open(body); let took = false; await store.tx(() => { if (!shared.on) return; cargo.bring(bodies); took = shared.take(b); if (!took) return; for (const p of b.parts) this.m.pictures.scan(p.val); this.m.early.merge(); }); 
+      if (shared.wasSplit) this.m.anew(); /* It has less of a Mac than the others were told. They hear that when their lines open. */ if (!took && this.talk) return true;
       if (took && h.all) this.m.knownOf(this, [b.mac]); if (took) { this.m.took(this, b.parts as Part[]); this.said(); this.want(); } return took || b.to <= (shared.had[b.mac] ?? 0);
     }
     if (h.had) {
@@ -176,9 +176,10 @@ export class Link {
     }
   }
   /** What the boards that wait there show. They can also go when there is no room. */
-  private async fillPictures() {
-    const { shared, cargo, pictures } = this.m, me = shared.me.id; for (const name of pictures.toLeave(this.id, me, this.p.had[me] ?? 0, h => cargo.html(h), p => shared.isCut(p))) {
+  private async fillPictures(): Promise<void> {
+    const { shared, cargo, pictures } = this.m, me = shared.me.id; const { staying } = shared; for (const name of pictures.toLeave(this.id, me, this.p.had[me] ?? 0, h => cargo.html(h), p => shared.isCut(p))) {
       if (this.talk || !this.there || !this.m.ready) return; let from = 0, size = 1; const all: Bytes[] = []; while (from < size) { const x = await pictures.give(name, from); if (!x || !x.body.length) return; all.push(x.body); from += x.body.length; size = x.head.size; }
+      if (shared.staying !== staying) return this.fillPictures(); // The person keeps another project here since, so this image may be of that one.
       if (!Array.isArray(await this.box({ pic: name, from: 0, size }, join(...all), SORT.picture))) return; pictures.has(this.id, name);
     }
   }

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Claims } from "../src/macs/claims";
 import type { Macs } from "../src/macs/macs";
 import { Pictures } from "../src/macs/pictures";
-import type { Comment, Page, Told } from "../src/store";
+import { type Comment, type Page, type Told, TwoOf } from "../src/store";
 import { Mac, looks, loose, meet } from "./macs";
 
 setDefaultTimeout(30_000);
@@ -22,6 +22,9 @@ const remove = (m: Mac, text: string) => m.tx(s => s.editDraft(row(m, text), { d
 const texts = (m: Mac) => m.store.all<{ n: number; t: string }>("select c.n, group_concat(m.text, ' / ') t from comment c join msg m on m.comment_id=c.id group by c.id order by c.n").map(x => `${x.n} ${x.t}`);
 const row = (m: Mac, text: string) => m.store.get<Comment>("select c.* from comment c join msg m on m.comment_id=c.id where m.text=?", text)!;
 
+/** The agent hears that the address is something else's now. */
+const hears = async (m: Mac, f: () => unknown, now: string) => { let e: unknown = null; try { f(); } catch (x) { e = x; } expect(e).toBeInstanceOf(TwoOf); expect((e as Error).message).toContain(now); await m.tx(s => s.heard(e as TwoOf)); };
+
 test("two designs that are the same now but were closed differently stay two, and no version is lost", async () => {
   const a = mac("Studio"), b = mac("Air"); for (const m of [a, b]) { await m.repo(); const d = await m.design("Order page"); await m.write(d, "Basket", `<h1>As ${m.name} had it</h1>`); await m.tx(s => s.closeVersion(d, `From ${m.name}`)); await m.write(d, "Basket", BOARD); await Bun.sleep(3); }
   await a.begin(); await b.begin(); await meet(a, b); alike(a, b); const all = looks(a).flatMap(p => p.designs).flatMap(d => d.versions.filter(v => v.closed).map(v => v.name)); expect(all.sort()).toEqual(["From Air", "From Studio"]);
@@ -36,7 +39,7 @@ test("two copies of a repository with a design of one name: an agent that knew o
 });
 test("a design that gave its address to an older one is still found by the agent that worked on it, and only by that one", async () => {
   const a = mac("Studio"), b = mac("Air"), y = await b.agent("y"); await a.repo(); await a.write(await a.design("Order page"), "Basket", BOARD); await Bun.sleep(3); await b.repo(); const e = await b.design("Order page"); await b.write(e, "Basket", BOARD.replace("Rye", "Spelt"), y.id); await b.tx(s => s.visit(e.id, y.id)); await a.begin(); await b.begin(); await meet(a, b); alike(a, b);
-  const z = await b.agent("z"), at = (by: number) => b.store.resolve("loaf/order-page/basket", by).design.slug; expect([at(y.id), at(z.id)]).toEqual(["order-page-air", "order-page"]);
+  const z = await b.agent("z"), at = (by: number) => b.store.resolve("loaf/order-page/basket", by).design.slug; expect(at(z.id)).toBe("order-page"); await hears(b, () => at(y.id), "loaf/order-page-air/basket"); expect(b.store.resolve("loaf/order-page-air/basket", y.id).design.slug).toBe("order-page-air");
   // Also when it opens the design again by its name.
   expect(await b.tx(s => s.design(b.at("loaf/order-page").project.id, "order-page", y.id).slug)).toBe("order-page-air"); expect(await b.tx(s => s.design(b.at("loaf/order-page").project.id, "order-page", z.id).slug)).toBe("order-page");
 });
@@ -51,9 +54,9 @@ test("a new board isn't taken for one that went into another", async () => {
 
 test("an answer goes to the comment the agent was given, also when that has another number now", async () => {
   const { a, b, one } = await pair(), far = b.store.get<{ id: number }>("select id from session where task=?", one.task)!.id; await say(b, "Darker", far); await Bun.sleep(3); await say(a, "Rounder", one.id); await a.tx(s => s.handed(s.waitingFor(one.id))); await meet(a, b); alike(a, b); expect(texts(a)).toEqual(["1 Darker", "2 Rounder"]);
-  const of = (by?: number) => { const c = a.store.resolve("loaf/order-page#c1", by).comment!; return a.store.messages(c.id)[0]!.text; }; expect(of(one.id)).toBe("Rounder"); expect(of()).toBe("Darker"); expect(of((await a.agent("z")).id)).toBe("Darker");
+  const of = (by?: number) => { const c = a.store.resolve("loaf/order-page#c1", by).comment!; return a.store.messages(c.id)[0]!.text; }; await hears(a, () => of(one.id), "#c2"); expect(a.store.resolve("loaf/order-page#c2", one.id).comment!.id).toBe(row(a, "Rounder").id); expect(of()).toBe("Darker"); expect(of((await a.agent("z")).id)).toBe("Darker");
   // Once it was given the other #1 as well, the number alone doesn't say which. It hears that once, and then a number is what it says.
-  await a.tx(s => s.handed(s.waitingFor(one.id))); expect(() => of(one.id)).toThrow("#c2"); await a.tx(s => s.heardOf(one.id)); expect(of(one.id)).toBe("Darker");
+  await a.tx(s => s.handed(s.waitingFor(one.id))); expect(of(one.id)).toBe("Darker");
 });
 test("no agent is given a reply before its words are here", async () => {
   const { a, b, one } = await pair(); await say(a, "Which one?", one.id); await a.tx(s => s.handed(s.waitingFor(one.id))); await a.tx(s => s.answer(row(a, "Which one?"), one.id, { state: "question", text: "Which colour?" })); await meet(a, b);
@@ -92,14 +95,14 @@ test("one that only sleeps, starts again or is far behind isn't taken for a copy
 const loosely = async (...ms: Mac[]) => { for (let i = 0; i < 6; i++) for (const from of ms) for (const to of ms) if (from !== to) for (const who of Object.keys(from.shared.had)) { const x = who === to.shared.me.id ? null : from.shared.since(who, to.shared.had[who] ?? 0); if (x) await to.tx(s => { for (const p of x.parts) if (p.part === "made" && (p.kind === "rev" || p.kind === "variant")) { const h = JSON.parse(p.val).hash; if (h && !s.get("select 1 from blob where hash=?", h)) s.putBlob(from.store.blob(h)); } to.shared.take(JSON.parse(JSON.stringify(x))); }); } };
 
 /** The relay, as far as claims go: it gives each to the first who asks, while it can be reached. */
-const claims = (ms: Mac[]) => { const gave = new Map<string, string>(), off = new Set<Mac>(), told: string[] = []; return { off, told, of: (m: Mac) => new Claims({ store: m.store, shared: m.shared, me: m.name, links: new Map(), circle: { any: true, get: (id: string) => ms.find(x => x.name === id) ?? null }, get ready() { return !off.has(m); }, ask: async ({ key }: { key: string }) => { if (off.has(m)) return null; if (!gave.has(key)) gave.set(key, m.name); return { t: "claimed", who: gave.get(key) }; }, afar: (s: number | null) => s !== null && !!m.store.get("select 1 from afar where session_id=?", s), told: (id: string) => told.push(id), news() {}, host: { takes: () => true, again: () => {} } } as unknown as Macs) }; };
+const claims = (ms: Mac[]) => { const gave = new Map<string, string>(), off = new Set<Mac>(), told: string[] = []; return { off, told, of: (m: Mac) => new Claims({ store: m.store, shared: m.shared, me: m.name, links: new Map(), circle: { any: true, get: (id: string) => ms.find(x => x.name === id) ?? null, all: () => ms.filter(x => x !== m).map(x => ({ self: x.shared.me.id, had: x.shared.had })) }, get ready() { return !off.has(m); }, ask: async ({ key }: { key: string }) => { if (off.has(m)) return null; if (!gave.has(key)) gave.set(key, m.name); return { t: "claimed", who: gave.get(key) }; }, afar: (s: number | null) => s !== null && !!m.store.get("select 1 from afar where session_id=?", s), told: (id: string) => told.push(id), news() {}, host: { takes: () => true, again: () => {} } } as unknown as Macs) }; };
 const given = async (m: Mac, c: Claims, session: number): Promise<string[]> => { const [cs] = await c.may(m.store.waitingFor(session).filter(x => x.handed_at === null) as Told[], []); await m.tx(s => s.handed(cs)); return cs.map(x => m.store.messages(x.id)[0]!.text); };
 const give = async (m: Mac, c: Claims, text: string, to: number) => { const free = await c.take(row(m, text)); await m.tx(s => s.giveTo(row(m, text), to, !free)); };
 test("given to another agent while the relay can't be asked, a comment doesn't go to both by itself", async () => {
   const { a, b, one } = await pair(), here = await b.agent("here"), net = claims([a, b]), far = (m: Mac, id: number) => m.store.get<{ id: number }>("select id from session where task=?", (m === b ? a : b).store.get<{ task: string }>("select task from session where id=?", id)!.task)!.id; await meet(a, b);
   await say(b, "Rounder", far(b, one.id)); await meet(a, b); const ca = net.of(a), cb = net.of(b); expect(await given(a, ca, one.id)).toEqual(["Rounder"]); net.off.add(b); await give(b, cb, "Rounder", here.id); expect(await given(b, cb, here.id)).toEqual([]); expect([...cb.unsure.values()]).toEqual([here.id]);
   // Also after a restart, and once it can ask, but hasn't heard from the other Mac.
-  expect(await given(b, net.of(b), here.id)).toEqual([]); net.off.clear(); const again = net.of(b); await given(b, again, here.id); await Bun.sleep(5); const got = [...(await given(b, again, here.id))]; await meet(a, b);
+  expect(await given(b, net.of(b), here.id)).toEqual([]); net.off.clear(); const again = net.of(b), got = await given(b, again, here.id); got.push(...(await given(b, again, here.id))); await meet(a, b);
   // The person did give it away. So it goes there after all, once, and the first agent is told to leave it.
   if (!got.length) got.push(...(await given(b, again, here.id))); expect(got).toEqual(["Rounder"]); await meet(a, b); expect(a.store.passedFrom(one.id).map(x => x.why)).toEqual(["given"]); expect(await given(a, ca, one.id)).toEqual([]);
 });
@@ -131,8 +134,8 @@ test("an agent hears at once that what it builds on its Mac was taken back on th
 });
 test("an agent whose session gets its lasting ID later takes along where it was, and the next one doesn't inherit it", async () => {
   const { a, b, d } = await pair(), known = await a.tx(s => s.session("claude", "lasting", "/work", "Known")), first = await a.tx(s => s.session("claude", null, "/work", "First")); const two = a.at("loaf/order-page/basket").board!.id;
-  await a.tx(s => { s.visit(d.id, first.id); for (const by of [known.id, first.id]) s.run("insert into knew values(?,'board',?,'pay',?)", by, d.id, two); s.bindSession(first.id, "lasting"); }); expect(a.store.all("select session_id s from visit where design_id=?", d.id)).toEqual([{ s: known.id }]);
-  const next = await a.tx(s => s.session("claude", null, "/work", "Next")); expect(next.id).toBe(first.id); expect(a.store.knewAs("board", d.id, "pay", next.id)).toBeNull(); expect(a.store.get("select 1 from visit where session_id=?", next.id)).toBeNull(); expect(a.store.knewAs("board", d.id, "pay", known.id)).toBe(two);
+  await a.tx(s => { s.visit(d.id, first.id); for (const by of [known.id, first.id]) s.run("insert into knew values(?,'loaf/order-page/pay','board',?)", by, two); s.bindSession(first.id, "lasting"); }); expect(a.store.all("select session_id s from visit where design_id=?", d.id)).toEqual([{ s: known.id }]);
+  const next = await a.tx(s => s.session("claude", null, "/work", "Next")); expect(next.id).toBeGreaterThan(first.id); expect(a.store.all("select session_id s, id from knew")).toEqual([{ s: known.id, id: two }]); expect(a.store.get("select 1 from visit where session_id=?", next.id)).toBeNull();
   await meet(a, b); alike(a, b); expect(b.store.all("select * from visit").length).toBe(1);
 });
 test("visits that an earlier version left behind go away, on both Macs", async () => {

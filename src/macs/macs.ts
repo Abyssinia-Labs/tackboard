@@ -257,7 +257,7 @@ export class Macs implements Ear {
   news() { for (const l of this.links.values()) l.news(); this.settled(); }
   opened(l: Link) { const u = this.circle.unsure; if (u && !u.joins && u.id === l.id) this.sure(); void l.talk?.say({ sure: 1 }); this.reach.tell(l.id); this.near.tell(l.id); this.host.phones?.opened(l.id); }
   /** Something came in. The other Macs may not have it yet. */
-  took(from: Link, _: Part[]) { this.isWhole = null; if (this.links.size > 1 && !this.spread) { this.spread = true; setTimeout(() => { this.spread = false; for (const l of this.links.values()) if (l !== from) l.news(); }, 50); } this.host.changed(); }
+  took(from: Link, _: Part[]) { this.isWhole = null; this.claims.came(); if (this.links.size > 1 && !this.spread) { this.spread = true; setTimeout(() => { this.spread = false; for (const l of this.links.values()) if (l !== from) l.news(); }, 50); } this.host.changed(); }
   /** Nothing more to ask it for. */
   full(l: Link) { if (this.whole) for (const x of this.links.values()) x.whole(); void l; }
   /** The designs that are on their way from it. */
