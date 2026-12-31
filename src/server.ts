@@ -18,7 +18,7 @@ import { Both } from "./phones/both";
 import { Numbers } from "./phones/numbers";
 import { Phones } from "./phones/phones";
 import { Shots, browserHere } from "./shots";
-import { type Project, Store, type Comment, type Event, type Session } from "./store";
+import { Store, type Comment, type Event, type Session } from "./store";
 import { MOST_STEPS } from "./steps";
 import { call } from "./tools";
 import { screens } from "./screens";
@@ -109,7 +109,7 @@ export async function serve() {
     "near-over": async () => { macs.near.over(); return macs.view(); },
     "mac-same": async b => { await macs.early.answer(Number(b.id), !!b.same); return macs.view(); },
     "mac-without": async b => { await macs.without([String(b.design)]); return macs.view(); },
-    "only-here": b => store.tx(() => { const project = store.get<Project>("select * from project where slug=?", String(b.ref)); if (!project) throw new UserError("There is no such project."); if (!shared.on) throw new UserError("There is no other Mac."); shared.apart(project.id, !!b.on); }),
+    "only-here": b => store.tx(() => { const project = store.projectAt(String(b.ref)); if (!project) throw new UserError("There is no such project."); if (!shared.on) throw new UserError("There is no other Mac."); shared.apart(project.id, !!b.on); }),
     "mac-seen": async () => { macs.seenJoined(); return macs.view(); },
     "keep-awake": async b => { phones.keepAwake(b.on === true); return phones.view(); },
   };

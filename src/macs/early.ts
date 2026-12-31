@@ -31,7 +31,7 @@ export class Early {
   merge() {
     const { store: s, shared } = this.m; if (!shared.on) return;
     for (const r of s.all<Row>("select * from ask_same where answer is not 0 order by id")) {
-      const own = s.get<{ id: number }>("select id from project where key=?", r.key)?.id, far = shared.numberOf("project", r.gid); if (own === undefined || far === null) continue;
+      const own = s.projectIn(r.key)?.id, far = shared.numberOf("project", r.gid); if (own === undefined || far === null) continue;
       if (own !== far) { if (r.answer === 1) shared.isSame(own, far); } else if (r.answer === null) s.run("update ask_same set answer=1 where id=?", r.id); // Said on the other Mac meanwhile.
     }
   }
@@ -39,7 +39,7 @@ export class Early {
   private said(key: string, gid: string): number | null | undefined { const { store, shared } = this.m, is = shared.is(gid); return store.all<Row>("select * from ask_same where key=? order by answer is null", key).find(r => shared.is(r.gid) === is)?.answer; }
   /** The project another Mac has, that is this folder: it is here already, or on its way. */
   private async find(p: Folder): Promise<{ own: number | null; far: string | null; ask: Omit<Row, "id" | "answer" | "at" | "who"> | null }> {
-    const { store, shared } = this.m, own = store.get<{ id: number }>("select id from project where key=? or key=?", p.key, p.was ?? p.key)?.id ?? null, r = await repoOf(p.key), macOf = (gid: string) => this.m.circle.nameOf(store.get<{ mac: string }>("select mac from part where gid=? order by n limit 1", gid)?.mac ?? "");
+    const { store, shared } = this.m, r = await repoOf(p.key), own = (store.projectIn(p.key) ?? (p.was ? store.projectIn(p.was) : null))?.id ?? this.m.twin(r)?.id ?? null, macOf = (gid: string) => this.m.circle.nameOf(store.get<{ mac: string }>("select mac from part where gid=? order by n limit 1", gid)?.mac ?? "");
     const here = store.all<{ id: number; name: string; gid: string; origin: string | null }>("select p.id, p.name, g.gid, r.origin from project p join gid g on g.kind='project' and g.id=cast(p.id as text) left join repo r on r.project_id=p.id where p.key like 'mac:%' order by p.id").map(x => ({ gid: x.gid, name: x.name, origin: x.origin, mac: macOf(x.gid) }));
     const coming = this.m.coming().map(c => ({ gid: c.project.gid, name: c.project.name, origin: c.project.repo?.origin ?? null, mac: this.m.circle.get(c.from)?.name ?? "your other Mac" })), all = [...here, ...coming];
     const same = r?.origin ? all.find(x => x.origin === r.origin) : undefined; if (same) return { own, far: same.gid, ask: null }; if (own !== null && !shared.on) return { own, far: null, ask: null };
@@ -71,10 +71,10 @@ export class Early {
     }
     if (at.far) await m.adopt(p, at.far);
     // Designs of this project that aren't all here yet: the one that was asked for, or any of them if it isn't known.
-    const slug = slugOf(design.split("/").at(-1)!), left = () => { const mine = m.coming().filter(c => !c.without && ((at.far !== null && c.project.gid === m.shared.is(at.far)) || (at.own !== null && c.project.gid === m.shared.g("project", at.own)))), it = mine.filter(c => c.slug === slug || slugOf(c.name) === slug); if (it.length) return it; const id = store.get<{ id: number }>("select id from project where key=?", p.key)?.id; return id !== undefined && store.get("select 1 from design where project_id=? and slug=?", id, slug) ? [] : mine; };
+    const slug = slugOf(design.split("/").at(-1)!), left = () => { const mine = m.coming().filter(c => !c.without && ((at.far !== null && c.project.gid === m.shared.is(at.far)) || (at.own !== null && c.project.gid === m.shared.g("project", at.own)))), it = mine.filter(c => c.slug === slug || slugOf(c.name) === slug); if (it.length) return it; const id = store.projectIn(p.key)?.id ?? at.own ?? undefined; return id !== undefined && store.get("select 1 from design where project_id=? and slug=?", id, slug) ? [] : mine; };
     if (said.without) { await m.without(left().map(c => c.design)); return null; }
     /** Nothing is known of it, but not everybody has said what they have. */
-    const unknown = () => { const all = this.silent(); if (!all.length || store.get("select 1 from design d join project p on p.id=d.project_id where (p.key=? or p.key=?) and d.slug=?", p.key, p.was ?? p.key, slug)) return null; const who = names(all.map(x => x.name)), one = all.length === 1;
+    const unknown = () => { const all = this.silent(); if (!all.length || store.get("select 1 from design where project_id=? and slug=?", at.own ?? store.projectIn(p.key)?.id ?? 0, slug)) return null; const who = names(all.map(x => x.name)), one = all.length === 1;
       return `Not open yet. ${who} ${one ? "was" : "were"} just connected to this Mac and ${one ? "hasn’t" : "haven’t"} said yet which designs ${one ? "it has" : "they have"}, so “${design}” may be there already. Don't start it anew. ${all.some(x => x.here) ? `Call canvas_open once more, which waits for up to ${PATIENCE.ms / 1000} seconds. If the person doesn't want to wait, call it with without: true.` : `${one ? "It doesn’t" : "They don’t"} answer now. Ask the person: they can wake ${who} up, or go on without knowing. If they want to go on, call canvas_open again with without: true.`}`; };
     let now = left(); if (!now.length) return unknown(); let seen = Date.now(); const asleep = () => { if (left().some(c => c.here)) seen = Date.now(); return Date.now() - seen >= PATIENCE.asleep; }; /* The line may just be opened again. */ await until(() => !left().length || asleep()); if (!(now = left()).length) { if (at.far) await m.adopt(p, at.far); return unknown(); }
     const from = m.circle.get(now[0]!.from)?.name ?? "The other Mac", what = names(now.slice(0, 8).map(c => `“${c.name}” (${c.project.slug}/${c.slug}, ${c.boards} ${c.boards === 1 ? "board" : "boards"})`)), it = now.length === 1 ? "it" : "them";

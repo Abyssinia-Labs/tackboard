@@ -34,6 +34,8 @@ create table if not exists same(gid text primary key, other text not null) witho
 create table if not exists dirty(kind text not null, id text not null, primary key(kind, id)) without rowid;
 create table if not exists waits(gid text primary key, kind text not null, why text not null) without rowid;
 `;
+/** What this version understands: the things themselves, and that two of them are one. */
+const known = (kind: string) => kind in THINGS || kind === "same";
 const TABLES = ["shared", "had", "part", "gid", "same", "dirty", "waits"];
 const hash = (...xs: unknown[]) => new Bun.CryptoHasher("sha256").update(xs.join("\0")).digest("base64url").slice(0, 22);
 /** Things that are known by what they belong to: there is only one for each of these together. */
@@ -202,16 +204,19 @@ export class Shared implements Refs {
    */
   take(b: Batch): boolean {
     if (b.mac === this.me.id || b.from > (this.seen[b.mac] ?? 0)) return false; if (b.to <= (this.seen[b.mac] ?? 0)) return true;
-    this.stamps(); const touched = new Map<string, string>(); for (const p of b.parts) { if (this.accept(p)) touched.set(p.gid, p.kind); if (!(p.kind in THINGS)) this.odd = true; }
+    this.stamps(); const touched = new Map<string, string>(); for (const p of b.parts) { if (this.accept(p)) touched.set(p.gid, p.kind); if (!known(p.kind)) this.odd = true; }
     this.before = this.seen; this.seen = { ...this.seen, [b.mac]: b.to }; this.store.run("insert into had values(?1,?2) on conflict do update set n=?2", b.mac, b.to); try { this.settle(touched); } finally { this.before = null; } return true;
   }
   /** Something that others waited for is here now, such as what is on a board. Runs inside a change. */
   retry() { this.stamps(); this.settle(new Map()); }
   /** Another Mac has things that this version doesn't know. They are kept, and passed on. */
-  get newer(): boolean { return (this.odd ??= this.store.all<{ kind: string }>("select distinct kind from part").some(p => !(p.kind in THINGS))); }
+  get newer(): boolean { return (this.odd ??= this.store.all<{ kind: string }>("select distinct kind from part").some(p => !known(p.kind))); }
   private odd: boolean | null = null;
   /** What an older version kept without knowing it shows now. Runs inside a change. */
-  learn() { const knew = this.read<string[]>("kinds"); if (knew?.join() === KINDS.join()) return; if (knew) { const all = this.store.all<{ gid: string; kind: string }>("select distinct gid, kind from part").filter(p => p.kind in THINGS && !knew.includes(p.kind)); if (all.length) this.settle(new Map(all.map(p => [p.gid, p.kind]))); } this.write("kinds", KINDS); }
+  learn() {
+    // An address of a project that became one with another still leads there.
+    for (const r of this.store.all<{ gid: string; val: string }>("select s.gid, p.val from same s join part p on p.gid=s.gid and p.kind='project' and p.part='slug'")) { const id = this.numberOf("project", r.gid); if (id !== null) this.store.run("insert or ignore into once_called values('project',0,?,?)", JSON.parse(r.val), id); }
+    const knew = this.read<string[]>("kinds"); if (knew?.join() === KINDS.join()) return; if (knew) { const all = this.store.all<{ gid: string; kind: string }>("select distinct gid, kind from part").filter(p => p.kind in THINGS && !knew.includes(p.kind)); if (all.length) this.settle(new Map(all.map(p => [p.gid, p.kind]))); } this.write("kinds", KINDS); }
   /** The boards' contents that something waits for. */
   get wanted(): string[] { return this.store.all<{ why: string }>("select distinct why from waits where why like 'blob %'").map(w => w.why.slice(5)); }
 
@@ -280,6 +285,7 @@ export class Shared implements Refs {
   private designOf(kind: Kind, id: string): number | null { const r = this.row(kind, id); return r && THINGS[kind].design(r, this); }
   private drop(kind: Kind, id: string) {
     const { table, key } = THINGS[kind], v = id.split("/"); if (kind === "comment") for (const m of this.store.all<{ id: number }>("select id from msg where comment_id=?", Number(id))) this.drop("msg", String(m.id));
+    if (kind === "project") this.store.run("delete from also_in where project_id=?", Number(id));
     if (kind === "board") for (const t of ["mark", "seen", "page"]) this.store.run(`delete from ${t} where board_id=?`, Number(id));
     this.store.run(`delete from ${table} where ${key.map(k => `${k}=?`).join(" and ")}`, ...v.map(x => (/^-?\d+$/.test(x) ? Number(x) : x))); this.store.run("delete from gid where kind=? and id=?", kind, id);
   }
@@ -344,8 +350,11 @@ export class Shared implements Refs {
     if (kind === "design" || kind === "project") store.run(`update part set ${kind}=?1 where ${kind}=?2`, W, L);
     const again = (q: string, ...a: any[]) => { for (const p of store.all<{ gid: string; kind: string }>(`select distinct gid, kind from part where ${q}`, ...a)) if (p.kind in THINGS && this.is(p.gid) === p.gid) out.set(p.gid, p.kind); };
     if (kind === "project") {
-      const from = store.get<Row>("select key from project where id=?", Number(l))!, into = store.get<Row>("select key from project where id=?", Number(w))!, repo = store.get<Row>("select * from repo where project_id=?", Number(l)); again("kind='design' and part='in' and val=?", JSON.stringify(of)); again("kind='design' and part='in' and val=?", JSON.stringify(L));
+      const from = store.get<Row>("select key, slug from project where id=?", Number(l))!, into = store.get<Row>("select key from project where id=?", Number(w))!, repo = store.get<Row>("select * from repo where project_id=?", Number(l)); again("kind='design' and part='in' and val=?", JSON.stringify(of)); again("kind='design' and part='in' and val=?", JSON.stringify(L));
       store.run("delete from repo where project_id=?", Number(l)); store.run("update project set key=?, slug=? where id=?", `gone:${l}`, `~gone-${l}`, Number(l)); if (!String(from.key).startsWith("mac:") && String(into.key).startsWith("mac:")) store.run("update project set key=? where id=?", from.key, Number(w));
+      // An agent in either folder still finds it, and so does a link to either of them.
+      else if (!String(from.key).startsWith("mac:")) store.run("insert or replace into also_in values(?,?)", from.key, Number(w)); store.run("update also_in set project_id=? where project_id=?", Number(w), Number(l));
+      store.run("update or replace once_called set id=? where kind='project' and id=?", Number(w), Number(l)); if (!String(from.slug).startsWith("~")) store.run("insert or ignore into once_called values('project',0,?,?)", from.slug, Number(w));
       if (repo && !store.get("select 1 from repo where project_id=?", Number(w))) store.run("insert into repo values(?,?,?)", Number(w), repo.origin, repo.first); store.run("update design set project_id=?, slug='~' || id || '-' || slug where project_id=?", Number(w), Number(l)); this.stays(Number(l), Number(w), W); store.run("delete from tidy where kind='project' and id=?", Number(l)); store.run("delete from project where id=?", Number(l));
     } else {
       const d = kind === "board" ? store.get<{ d: number }>("select design_id d from board where id=?", Number(l))!.d : Number(l); again("design=?", kind === "design" ? W : this.g("design", d)); if (kind === "board") again("design=?", this.g("design", store.get<{ d: number }>("select design_id d from board where id=?", Number(w))!.d));

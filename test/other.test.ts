@@ -1,5 +1,7 @@
 /** What a person notices with the same boards on two Macs, from one end to the other: two real services, a relay, agents, and a real browser. */
 import { expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { browser, hasChrome } from "./browser";
 import { Agent, png } from "./helper";
@@ -47,3 +49,19 @@ test("a newer Tackboard may share something this one doesn't know: it is kept, p
     update(); await c.tx(s => { s.run("update shared set value=? where key='kinds'", JSON.stringify(every.filter(k => !later.includes(k)))); c.shared.learn(); }); expect(c.store.comments(c.at("loaf/order-page").design.id)).toHaveLength(1); expect(c.store.all<any>("select text from msg").map(m => m.text)).toEqual(["Rounder"]);
   } finally { update(); for (const m of all) m.end(); }
 });
+test.concurrent("two copies of a repository on one Mac become one project, and agents in either folder, and old links, still find it", async () => {
+  const h = await Homes.up("Studio Mac", "MacBook Air"), [a, b] = h.all as [Home, Home], ask = async (dir: string, design: string) => (await (await new Agent(a.s.at).join()).call("open", { dir, design })).text, slugs = async (m: Home) => (await m.get("overview")).map((p: any) => `${p.slug} ${p.designs.length}`);
+  try {
+    // The same project twice, each with a design of its own. The first is kept.
+    await a.draw(); const first = a.dir, second = a.repo("copy", "https://example.com/bakery/loaf.git"); await a.a.call("open", { dir: second, design: "Pick-up times" }); await a.a.call("write", { design: "copy/pick-up-times", board: "collect", name: "Collect", width: 390, height: 600, html: "<h1>Collect</h1>" }); expect((await slugs(a)).sort()).toEqual(["copy 1", "loaf 1"]);
+    await h.connect(); await until(async () => (await slugs(a)).join() === "loaf 2" && (await slugs(b)).join() === "loaf 2", 15_000);
+    // Nobody has a newer Tackboard.
+    for (const m of [a, b]) expect((await m.macs()).old).toBe(false);
+    const found = async () => { for (const dir of [second, first, second]) { expect(await ask(dir, "Pick-up times")).toContain("loaf/pick-up-times/collect  Collect"); expect(await ask(dir, "Order page")).toContain("loaf/order-page/basket"); expect(await slugs(a)).toEqual(["loaf 2"]); expect((await a.design()).project.root).toEndWith(dir.slice(dir.lastIndexOf("/"))); } };
+    await found(); for (const m of [a, b]) expect((await m.design("copy/pick-up-times")).design.name).toBe("Pick-up times"); expect((await a.a.call("read", { board: "copy/pick-up-times/collect" })).text).toContain("Collect");
+    // Where they became one before the folders were kept, opening the second folder is enough.
+    await a.s.kill(15); const db = new Database(join(a.s.home, "boards.db")); db.exec("delete from also_in; delete from once_called"); db.run("update project set key=?", [realpathSync(join(first, ".git"))]); db.close(); await a.s.up(); await h.level(); await found(); expect((await a.design("copy/pick-up-times")).design.name).toBe("Pick-up times");
+    // The same after a restart, and nothing of it is new for the other Mac.
+    await a.s.kill(15); await a.s.up(); await h.level(); await found(); expect(await slugs(b)).toEqual(["loaf 2"]);
+  } finally { await h.end(); }
+}, 60_000);

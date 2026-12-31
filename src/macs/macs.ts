@@ -167,15 +167,18 @@ export class Macs implements Ear {
     const macs = w.macs.map(peerOf); if (fromText(w.group, ID) === null || !macs.length || macs.some(m => !m)) throw new Error("Not understood"); for (const p of this.circle.all()) await this.out(p.id);
     const repos = await this.repos(); await this.store.tx(() => { if (!there()) throw new UserError(BROKE); this.begin(repos); this.circle.group = { group: w.group, me: me.id, token: me.token }; for (const p of macs) this.circle.add(p!, p === macs[0] && them.designs === 0); this.circle.unsure = { joins: true, id: macs[0]!.id, name: String(them.name), tell: [] }; }); this.waits(); this.settle();
   }
+  /** The project here that is another copy of this repository. */
+  twin(r: Repo | null): { id: number } | null { return r?.origin && this.shared.on ? this.store.get<{ id: number }>("select p.id from project p join repo r on r.project_id=p.id where p.key not like 'mac:%' and r.origin=? order by p.at, p.id limit 1", r.origin) : null; }
   /** A folder is opened here. If a Mac had the same repository when they were connected, it is the same project, also once they aren't any more. */
   async opens(p: Folder) {
     const { store } = this; if (!store.get("select 1 from project where key like 'mac:%'") && !this.shared.on) return; const r = await repoOf(p.key); if (!r) return;
     const far = r.origin ? store.get<{ id: number }>("select p.id from project p join repo r on r.project_id=p.id where p.key like 'mac:%' and r.origin=? order by p.id limit 1", r.origin) : null, own = store.get<{ id: number }>("select id from project where key=?", p.key);
+    if (!own && store.projectIn(p.key)) return; const twin = own || far || (p.was && store.projectIn(p.was)) ? null : this.twin(r); if (twin) return void (await store.tx(() => store.alsoIn(twin.id, p.key)));
     if (own ? this.shared.on : far) await store.tx(() => { if (!own && far) store.run("update project set key=? where id=? and key like 'mac:%'", p.key, far.id); this.setRepo((own ?? far)!.id, r); });
   }
   /** This folder is that project of another Mac. */
   async adopt(p: Folder, gid: string) {
-    const { store, shared } = this; await store.tx(() => { let id: number; try { id = shared.l("project", gid); } catch { return; } const key = store.get<{ key: string }>("select key from project where id=?", id)?.key; if (!key?.startsWith("mac:") || store.get("select 1 from project where key=? or key=?", p.key, p.was ?? p.key)) return; store.run("update project set key=? where id=?", p.key, id); });
+    const { store, shared } = this; await store.tx(() => { let id: number; try { id = shared.l("project", gid); } catch { return; } const key = store.get<{ key: string }>("select key from project where id=?", id)?.key; if (!key?.startsWith("mac:") || store.projectIn(p.key) || (p.was && store.projectIn(p.was))) return; store.run("update project set key=? where id=?", p.key, id); });
     await this.opens(p);
   }
   /** The person doesn't want to wait for the rest of these. It is still taken in when it comes. */

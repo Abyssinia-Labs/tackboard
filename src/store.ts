@@ -134,6 +134,7 @@ create table if not exists only_on(project_id integer primary key, seen text not
 create table if not exists afar(session_id integer primary key, mac text not null);
 create table if not exists mac_name(self text primary key, name text not null) without rowid;
 create table if not exists decided_on(decision_id integer primary key, mac text not null);
+create table if not exists also_in(key text primary key, project_id integer not null) without rowid;
 create table if not exists once_called(kind text not null, scope integer not null, slug text not null, id integer not null, primary key(kind, scope, slug, id)) without rowid;
 `;
 /** Columns that came later. They may be empty, so an older build can still write to the same file. */
@@ -288,9 +289,19 @@ export class Store {
 
   private freeSlug(want: string, taken: (s: string) => boolean): string { const base = want || "untitled"; for (let i = 1; ; i++) { const s = i === 1 ? base : `${base}-${i}`; if (!taken(s)) return s; } }
 
+  /** The project a folder belongs to. One that was put together from two copies of a repository has the folders of both. */
+  projectIn(key: string): Project | null { return this.get("select * from project where key=?", key) ?? this.get("select p.* from also_in a join project p on p.id=a.project_id where a.key=?", key); }
+  /** By its address, or one it had before it became one with another project. */
+  projectAt(slug: string): Project | null { return this.get("select * from project where slug=?", slug) ?? this.get("select p.* from once_called o join project p on p.id=o.id where o.kind='project' and o.slug=? order by p.id limit 1", slug); }
+  /** One more folder of it. The one that was opened last is where its files go. */
+  alsoIn(project: number, key: string) {
+    const had = this.get<Project>("select * from project where id=?", project)!.key; if (had === key) return;
+    this.run("delete from also_in where key=?", key); this.run("update project set key=? where id=?", key, project); if (!had.startsWith("mac:")) this.run("insert or replace into also_in values(?,?)", had, project);
+  }
+
   /** `was` is a key the same project may still be known by; it is taken over once, and never from a project that has its own. */
   project(key: string, name: string, was?: string): Project {
-    const p = this.get<Project>("select * from project where key=?", key); if (p) return p;
+    const p = this.projectIn(key); if (p) { this.alsoIn(p.id, key); return { ...p, key }; }
     const old = was && this.get<Project>("select * from project where key=?", was);
     if (old) { this.run("update project set key=? where id=?", key, old.id); return { ...old, key }; }
     const slug = this.freeSlug(slugOf(name), s => !!this.get("select 1 from project where slug=?", s));
@@ -313,7 +324,7 @@ export class Store {
   resolve(ref: string): { project: Project; design: Design; board?: Board; version?: number; comment?: Comment } {
     const [path, hash] = ref.trim().split("#"), [p, d, last, more] = path!.split("/");
     if (!p || !d || more !== undefined) throw new UserError(`"${ref}" isn't a reference. They look like project/design/board, or project/design#c7.`);
-    const project = this.get<Project>("select * from project where slug=?", p);
+    const project = this.projectAt(p);
     if (!project) throw new UserError(`There is no project "${p}". Known: ${this.all<Project>(`select * from project where ${here("project", "id")} order by at desc limit 12`).map(x => x.slug).join(", ") || "none yet"}.`);
     let design = this.get<Design>("select * from design where project_id=? and slug=?", project.id, d);
     if (!design) throw new UserError(`${project.name} has no design "${d}". It has: ${this.designs(project.id).map(x => x.slug).join(", ") || "none yet"}.`);
@@ -460,7 +471,7 @@ export class Store {
 
   /** What an address leads to: "loaf", "loaf/order-page" or "loaf/order-page/basket". */
   thing(ref: string): { kind: Kind; id: number; project: Project; design?: Design; board?: Board } {
-    if (/^[a-z0-9-]+$/.test(ref)) { const project = this.get<Project>("select * from project where slug=?", ref); if (!project) throw new UserError(`There is no project "${ref}".`); return { kind: "project", id: project.id, project }; }
+    if (/^[a-z0-9-]+$/.test(ref)) { const project = this.projectAt(ref); if (!project) throw new UserError(`There is no project "${ref}".`); return { kind: "project", id: project.id, project }; }
     const { project, design, board, version, comment } = this.resolve(ref); if (version || comment) throw new UserError(`"${ref}" isn't a project, a design or a board.`);
     return board ? { kind: "board", id: board.id, project, design, board } : { kind: "design", id: design.id, project, design };
   }
