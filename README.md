@@ -41,7 +41,7 @@ bun src/cli.ts start
 - **The first time**, it finds Claude Code and Codex and connects the ones you choose, through their own `mcp add` commands. For Claude Code it adds the two hooks as well. Everything else in their settings stays. Settings (⌘ ,) lets go of them again.
 - **Agents can draw while it is closed.** The app writes `~/Library/LaunchAgents/dev.abyssinia.tackboard.plist`, so macOS starts the service when you log in and again after a crash. Turn off **Stay ready for my agents** and the file goes away, and quitting stops everything. Turn it off before you delete the app.
 - **If Tackboard runs already**, from its source for example, the app opens that one, starts nothing of its own and leaves it on when you quit. When that one has been gone for 15 seconds, the app starts its own.
-- The number on the Dock icon is how many boards wait for you. A notification comes only while you look at something else.
+- The number on the Dock icon is how many boards wait for you. A notification comes only while you look at something else, and there is only ever one: a new one takes its place. A question always makes a sound. Finished boards and built pages make one the first time, and after that the notification only counts on until you are back.
 - **A link from an agent opens in the app.** It is still a web address, `http://tackboard.localhost:4519/-/open/<project>/<design>`, because many programs open nothing else. Your browser opens it, the service passes it on to the app, and the tab offers to stay in the browser. Turn off **Open links in this app** in Settings to keep such links in the browser. Only a link you click in another program does this: a website can't bring the app to the front, and the same address without `/-/open` stays in the browser.
 - In a browser, a button in the list of designs opens the same place in the app. It uses `tackboard://open/<project>/<design>/<board>`.
 - **New versions.** The downloaded app asks GitHub once a day whether there is one, and you decide when to install it. **Check for Updates…** in the menu asks at once, and Settings turns the daily look off. It takes only what was signed with Tackboard's own key. The app starts again, and its service with it; your designs stay as they are. Version 0.2.0 can't do this yet, so replace that one by hand. An app you made yourself never looks, or it would be replaced by one you didn't make.
@@ -119,7 +119,7 @@ Until an agent has a comment, **Edit** changes what you sent. After that, **Add 
 
 When an agent changes a board by itself, opening it says what is different since you last looked. Point at a line to see where, or press `B` for the board as it was.
 
-The tab's title counts the boards that need you. After your first comment Tackboard asks once whether you want a notification when an agent needs you: a question, a finished comment, two versions or a built page. None come while you look at Tackboard. The switch is under the agents at the bottom of the sidebar.
+The tab's title counts the boards that need you. After your first comment Tackboard asks once whether you want a notification when an agent needs you: a question, a finished comment, two versions or a built page. None come while you look at Tackboard, and several things are one notification that says how many. The switch is under the agents at the bottom of the sidebar.
 
 **Close version** keeps every board as it is, under a name you give it, and the next version goes on from there. You find it under **Version** beside the design's name.
 
