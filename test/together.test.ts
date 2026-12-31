@@ -28,7 +28,7 @@ async function lives(seed: number, count: number, steps: number, back: boolean) 
   const ms: Mac[] = NAMES.slice(0, count).map(name => new Mac(name)), begin = async () => { for (const m of ms) await m.tx(() => m.shared.begin(`${m.name}-${++ids}`, `-${m.name[0]!.toLowerCase()}${ids}`)); on = true; }; macs.push(...ms);
   // What has to be there in the end.
   const closed = new Map<string, string>(), said = new Map<string, { done: boolean }>(), gone = new Set<string>(), given = new Map</** The comment, by when it was written. */ number, Set<string>>(); type Knows = { m: string; by: number; ref: string; gid: string }; let knows: Knows[] = [];
-  const copies = new Map<Mac, { dir: string }>();
+  const copies = new Map<Mac, { dir: string }>(); /** Set back, and hasn't talked to another one since. To disconnect it now isn't covered: what it did since then stays on it alone. */ let alone: Mac | null = null;
   const project = (m: Mac) => pick(m.store.projects()), design = (m: Mac) => pick(m.store.projects().flatMap(p => m.store.designs(p.id).map(d => ({ d, ref: `${p.slug}/${d.slug}` })))), board = (m: Mac) => { const x = design(m), b = x && pick(m.store.boards(x.d.id)); return b && { ...x, b, at: `${x.ref}/${b.slug}` }; };
   const some = (m: Mac, b: number) => { const { doc } = m.store.head(b); return pick(doc.nodes.filter(n => n.id && /^<(h1|p|i)/.test(doc.html.slice(n.start, n.start + 3))))?.id ?? undefined; };
   const agent = (m: Mac) => pick(m.store.all<{ id: number }>("select id from session where id not in (select session_id from afar)"))?.id, anyone = (m: Mac) => pick(m.store.all<{ id: number }>("select id from session"))?.id;
@@ -81,11 +81,11 @@ async function lives(seed: number, count: number, steps: number, back: boolean) 
     for (const m of ms) { await m.repo("Loaf", roll(4) ? "loaf" : m.name); await m.agent(); await m.tx(s => { const d = s.design(s.projects()[0]!.id, "Order"); s.write(d, { board: "Pay", html: `<main><h1>${word()}</h1><p>${word()}</p></main>` }, 1); s.visit(d.id, 1); }); } const early = roll(3) * 4; let apart = early; on = false; if (!early) await begin();
     for (let i = 0; i < steps; i++) {
       const what = roll(100), m = pick(ms)!; if (!on && --apart <= 0) { log.push("they are connected"); await begin(); for (const x of ms) copies.delete(x); knows = []; }
-      if (on && what < 30) { const y = pick(ms.filter(x => x !== m))!; log.push(`${m.name} and ${y.name} talk`); await talk(m, y); continue; }
-      if (on && what < 32) { log.push("all are level"); await level(); same(`after ${i} steps`); continue; }
-      if (on && what < 34) { log.push("they are disconnected"); for (const x of ms) await x.tx(() => x.shared.end()); on = false; apart = 3 + roll(8); knows = []; continue; }
+      if (on && what < 30) { const y = pick(ms.filter(x => x !== m))!; log.push(`${m.name} and ${y.name} talk`); if (alone === m || alone === y) alone = null; await talk(m, y); continue; }
+      if (on && what < 32) { log.push("all are level"); alone = null; await level(); same(`after ${i} steps`); continue; }
+      if (on && what < 34 && !alone) { log.push("they are disconnected"); for (const x of ms) await x.tx(() => x.shared.end()); on = false; apart = 3 + roll(8); knows = []; continue; }
       if (on && back && what < 37 && !copies.size) { log.push(`${m.name} is copied`); const dir = mkdtempSync(join(tmpdir(), "tackboard-mac-")); m.store.db.query("vacuum into ?").run(join(dir, "boards.db")); copies.set(m, { dir }); continue; }
-      if (on && back && what < 40 && copies.has(m)) { log.push(`${m.name} is set back`); const r = new Mac(m.name, copies.get(m)!.dir); copies.delete(m); ms[ms.indexOf(m)] = r; macs.push(r); await r.tx(() => { r.shared.awake(); r.shared.learn(); }); knows = knows.filter(k => k.m !== m.name); continue; }
+      if (on && back && what < 40 && copies.has(m)) { log.push(`${m.name} is set back`); const r = new Mac(m.name, copies.get(m)!.dir); copies.delete(m); ms[ms.indexOf(m)] = r; alone = r; macs.push(r); await r.tx(() => { r.shared.awake(); r.shared.learn(); }); knows = knows.filter(k => k.m !== m.name); continue; }
       let at = roll(sum), d = does[0]!; for (const x of does) { if (at < x[0]) { d = x; break; } at -= x[0]; } log.push(`${m.name} ${d[1]}`); try { await d[2](m); } catch (e) { if (!(e instanceof UserError)) throw e; log.push(`  no: ${e.message.slice(0, 60)}`); }
     }
     if (!on) await begin(); log.push("the end"); await level(); same("at the end"); if (back) return;

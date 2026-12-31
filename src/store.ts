@@ -642,12 +642,14 @@ export class Store {
     return { ref: `${project.slug}/${into.slug}/${at}`, design: into.name };
   }
 
+  /** A number that no comment has or had there. */
+  nextComment(design: number): number { return this.get<{ n: number }>("select max(next_comment, (select coalesce(max(n), 0) + 1 from comment where design_id=?1), (select coalesce(max(n), 0) + 1 from moved_comment where design_id=?1)) n from design where id=?1", design)!.n; }
   /** What was said about a board goes along with it. What was said about several stays with the others, unless there are none. */
   goesAlong(c: Comment, board: number, into: number) {
     const about = c.boards ? this.about(c) : null, rest = about?.filter(a => a.id !== board); if (about ? rest!.length === about.length : c.board_id !== board) return;
     if (rest?.length) { this.run("update comment set boards=? where id=?", JSON.stringify(rest), c.id); return; }
-    const old = this.get<{ n: number }>("select n from moved_comment m where design_id=? and comment_id=? and not exists(select 1 from comment where design_id=m.design_id and n=m.n)", into, c.id)?.n, n = old ?? this.get<{ n: number }>("select max(d.next_comment, (select coalesce(max(n), 0) + 1 from comment where design_id=d.id)) n from design d where d.id=?", into)!.n;
-    if (old === undefined) this.run("update design set next_comment=? where id=?", n + 1, into); else this.run("delete from moved_comment where design_id=? and n=?", into, n);
+    const old = this.get<{ n: number }>("select n from moved_comment m where design_id=? and comment_id=? and not exists(select 1 from comment where design_id=m.design_id and n=m.n)", into, c.id)?.n, n = old ?? this.nextComment(into);
+    this.run("update design set next_comment=max(next_comment,?) where id=?", n + 1, into); if (old !== undefined) this.run("delete from moved_comment where design_id=? and n=?", into, n);
     this.run("insert or replace into moved_comment values(?,?,?)", c.design_id, c.n, c.id); this.run("update comment set design_id=?, n=?, version=? where id=?", into, n, this.openVersion(into), c.id);
   }
 
@@ -965,7 +967,7 @@ export class Store {
       if (rest.to_session && !this.get("select 1 from session where id=?", rest.to_session)) rest.to_session = null;
       if (!this.get("select 1 from comment where id=?", id)) rest.id = id!; else rest.id = this.fresh("comment"); // An older version may have given its number to a newer comment.
       // On another Mac, its number may have gone to a comment as well.
-      if (this.get("select 1 from comment where design_id=? and n=?", rest.design_id, rest.n)) { rest.n = this.get<{ n: number }>("select max(d.next_comment, (select coalesce(max(n), 0) + 1 from comment where design_id=d.id)) n from design d where d.id=?", rest.design_id)!.n; this.run("update design set next_comment=? where id=?", Number(rest.n) + 1, rest.design_id); }
+      if (this.get("select 1 from comment where design_id=? and n=?", rest.design_id, rest.n)) { rest.n = this.nextComment(Number(rest.design_id)); this.run("update design set next_comment=? where id=?", Number(rest.n) + 1, rest.design_id); }
       const keys = Object.keys(rest), back = this.run(`insert into comment(${keys.join(",")}) values(${keys.map(() => "?").join(",")})`, ...keys.map(k => rest[k]));
       const said = msgs.map(m => this.run("insert into msg(id,comment_id,who,text,options,at) values(?,?,?,?,?,?)", this.fresh("msg"), back, m.who, m.text, m.options, m.at)); this.back?.(d.id, back, said); this.astray();
       this.emit({ type: "comment", project: design.project_id, design: design.id, board: b?.id, id: back });
@@ -1092,7 +1094,7 @@ export class Store {
   private addComment(design: Design, a: { text: string; to?: number | null; state: "note" | "waiting" }, on: Pick<Comment, "board_id" | "label" | "rev"> & Partial<Comment>): Comment {
     const text = a.text.trim(); if (!text) throw new UserError("The comment is empty.");
     if (a.to && !this.get("select 1 from session where id=?", a.to)) throw new UserError("That session isn't known here.");
-    const n = this.get<{ next_comment: number }>("select next_comment from design where id=?", design.id)!.next_comment, now = Date.now();
+    const n = this.nextComment(design.id), now = Date.now();
     this.run("update design set next_comment=? where id=?", n + 1, design.id);
     const row: Partial<Comment> = { id: this.fresh("comment"), design_id: design.id, n, version: this.openVersion(design.id), to_session: a.to ?? null, state: a.state, at: now, updated: now, asked_at: now, ...on }, keys = Object.keys(row) as (keyof Comment)[];
     const id = this.run(`insert into comment(${keys.join(",")}) values(${keys.map(() => "?").join(",")})`, ...keys.map(k => row[k]));
