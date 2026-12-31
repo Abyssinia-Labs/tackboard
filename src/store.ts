@@ -460,7 +460,7 @@ export class Store {
 
   /* ---- for the screens ---- */
 
-  /** Every board that needs the person, why, and what the agent said, in the order of the boards. Nothing archived or removed. The sign changes when there is something new to look at. "in ('done','asked')" is what lets it use its index. */
+  /** Every board that needs the person, why, and what the agent said, in the order of the boards. Nothing archived or removed. A built page in a finished design can still be checked, but nobody waits for that. The sign changes when there is something new to look at. "in ('done','asked')" is what lets it use its index. */
   yours(): Yours[] {
     return [...this.yoursInAll(), ...this.all<Yours>(`select b.design_id design, d.name called, p.slug || '/' || d.slug ref, b.slug, b.name, b.w, b.h, r.hash,
         (select harness from session where id=coalesce((select to_session from comment where board_id=b.id and state in ('done','asked') order by state='asked' desc, n limit 1), (select to_session from page where board_id=b.id and state in ('asked','built')))) who,
@@ -473,7 +473,7 @@ export class Store {
           || coalesce((select group_concat('v' || v.id) from variant v where v.board_id=b.id and v.state='open'), '')
           || coalesce((select 'p' || state || updated from page where board_id=b.id and state in ('asked','built')), '') sign
       from board b join design d on d.id=b.design_id join project p on p.id=d.project_id join rev r on r.board_id=b.id and r.rev=(select max(rev) from rev where board_id=b.id)
-      where b.id in (select board_id from comment where state in ('done','asked') union select board_id from variant where state='open' union select board_id from page where state in ('asked','built'))
+      where b.id in (select board_id from comment where state in ('done','asked') union select board_id from variant where state='open' union select board_id from page where state in ('asked','built') and (state='asked' or d.done is null))
         and r.hash is not null and ${here("board", "b.id")} and ${here("design", "d.id")} and ${here("project", "d.project_id")} order by b.design_id, b.sort, b.id`)].sort((a, b) => a.design - b.design);
   }
   /** Designs where a comment on all boards needs the person. It comes before the boards, and its address is the design's: it has no board. */
@@ -1274,6 +1274,7 @@ export class Store {
     const all = this.boards(design.id), want = new Set(a.boards), n = all.filter(b => want.has(b.slug)).length;
     if (!n || n < want.size) throw new UserError(n ? "One of those boards isn’t there any more. Look again, then send." : "Pick at least one board to build.");
     if (!this.get("select 1 from session where id=?", a.to)) throw new UserError("Choose who builds this first.");
+    this.goesOn(design);
     const out: number[] = [], build = this.run("insert into build(id,design_id,to_session,note,at) values(?,?,?,?,?)", this.fresh("build"), design.id, a.to, (a.note ?? "").trim(), Date.now());
     for (const b of all) {
       const p = this.page(b.id);

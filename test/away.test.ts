@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { type Waits, freshOf, iconOf, keyOf, noticeOf, tell, titleOf } from "../src/ui/away";
+import { type Waits, freshOf, iconOf, keyOf, newsOf, noticeOf, tell, titleOf } from "../src/ui/away";
 import { browser, hasChrome } from "./browser";
 import { Agent, Service } from "./helper";
 
@@ -15,11 +15,37 @@ test("a notification says which agent, which board and its own words, and severa
   expect(noticeOf([])).toBeNull(); expect(noticeOf([w()])).toEqual({ ref: "bakery/order", board: "pay", title: "Claude Code asks about Pay, Desktop", body: "Which one do you want?" });
   expect((["done", "same", "pick", "built"] as const).map(kind => noticeOf([w({ kind })])!.title)).toEqual(["Pay, Desktop is changed", "Claude Code answered about Pay, Desktop", "Two versions of Pay, Desktop", "Pay, Desktop is built"]);
   expect(noticeOf([w({ kind: "pick", said: null })])!.body).toBe("Two agents changed the same part. Choose one."); expect(noticeOf([w({ said: null, who: null })])).toMatchObject({ title: "An agent asks about Pay, Desktop", body: "Order page" });
-  expect(noticeOf([w(), w({ slug: "menu", name: "Menu" })])).toEqual({ ref: "bakery/order", board: "pay", title: "2 boards need you", body: "Pay, Desktop; Menu" }); expect(noticeOf([w(), w({ ref: "bakery/till", design: "Till" })])!.body).toBe("Order page, Till");
+  const long = noticeOf([w({ said: `The price is on the button now.\n\n${"And the row below it is a little lower. ".repeat(8)}` })])!.body; expect(long.length).toBeLessThanOrEqual(91); expect(long).toStartWith("The price is on the button now. And the row"); expect(long).toEndWith("…");
+});
+test("several are counted and never listed: what stops an agent first, then what there is to look at", () => {
+  const menu = w({ slug: "menu", name: "Menu", kind: "built" }), done = w({ slug: "cart", name: "Cart", kind: "done" }), till = w({ ref: "bakery/till", design: "Till", kind: "done" });
+  expect(noticeOf([w(), w({ slug: "menu", kind: "pick" })])).toEqual({ ref: "bakery/order", board: "pay", title: "2 questions", body: "Order page" });
+  expect(noticeOf([menu, w({ kind: "built" })])!.title).toBe("2 built pages to look at"); expect(noticeOf([menu, done])!.title).toBe("2 boards to look at");
+  expect(noticeOf([done, menu, w()])).toEqual({ ref: "bakery/order", board: "pay", title: "1 question, 2 boards to look at", body: "Order page" });
+  expect(noticeOf([done, till])!.body).toBe("Order page and 1 other design"); expect(noticeOf([done, till, { ...till, ref: "bakery/x" }])!.body).toBe("Order page and 2 other designs");
+  const many = Array.from({ length: 356 }, (_, i) => w({ ref: `bakery/d${i % 32}`, slug: `b${i}`, kind: "built" })); expect(noticeOf(many)).toMatchObject({ title: "356 built pages to look at", body: "Order page and 31 other designs" });
 });
 test("each thing is told once, and the same board again when there is something new on it", () => {
   const told = tell([], [w()]); expect(told).toEqual([keyOf(w())]); expect(freshOf([w()], told)).toEqual([]); expect(freshOf([w({ sign: "c1 asked 4" }), w({ slug: "menu" })], told)).toHaveLength(2);
-  expect(tell(told, [w()])).toEqual(told); expect(tell(told, [])).toEqual(told); expect(tell(Array.from({ length: 400 }, (_, i) => `x${i}`), [w()])).toHaveLength(300);
+  expect(tell(told, [w()])).toEqual(told); expect(tell(told, [])).toEqual(told); expect(tell(Array.from({ length: 400 }, (_, i) => `x${i}`), [w()])).toHaveLength(401);
+});
+test("however many wait, nothing is told twice", () => {
+  const all = Array.from({ length: 5000 }, (_, i) => w({ slug: `b${i}`, kind: "built" })); let told = tell([], all); for (let i = 0; i < 3; i++) { expect(freshOf(all, told)).toEqual([]); told = tell(told, all); }
+  // What is over is forgotten in the end, and what waits isn't.
+  expect(tell(told, all.slice(0, 10))).toHaveLength(2010); expect(freshOf(all.slice(0, 10), tell(told, all.slice(0, 10)))).toEqual([]);
+});
+test("until you are back there is one notification, and only the first page and each question make a sound", () => {
+  const page = (i: number) => w({ slug: `b${i}`, name: `Page ${i}`, kind: "built", sign: `p${i}` }), q = w(); let told: string[] | null = null, news: string[] = [];
+  const at = (list: Waits[], looking = false) => { const x = newsOf(list, told, news, looking); told = x.told; news = x.news; return x; };
+  expect(at([page(0)])).toMatchObject({ news: [], notice: null, loud: false }); expect(at([page(0)])).toMatchObject({ notice: null, fresh: false });
+  expect(at([page(0), page(1)])).toMatchObject({ notice: { title: "Page 1 is built" }, fresh: true, loud: true });
+  expect(at([page(0), page(1), page(2)])).toMatchObject({ notice: { title: "2 built pages to look at" }, fresh: true, loud: false });
+  expect(at([page(0), page(1), page(2)])).toMatchObject({ notice: { title: "2 built pages to look at" }, fresh: false, loud: false });
+  expect(at([page(0), page(1), page(2), q])).toMatchObject({ notice: { title: "1 question, 2 built pages to look at", board: "pay" }, loud: true });
+  // Answered on another device, so it says less. Then nothing is left, and it goes.
+  expect(at([page(0), page(2)])).toMatchObject({ notice: { title: "Page 2 is built" }, fresh: false, loud: false }); expect(at([page(0)])).toMatchObject({ notice: null, news: [] });
+  // Back at Tackboard, it starts again.
+  at([page(0), page(3)]); expect(at([page(0), page(3)], true)).toMatchObject({ notice: null, news: [] }); expect(at([page(0), page(3), page(4)])).toMatchObject({ notice: { title: "Page 4 is built" }, loud: true });
 });
 
 let s: Service, b: Awaited<ReturnType<typeof browser>>, claude: Agent, work = "";

@@ -32,6 +32,15 @@ test("a built page needs you until you keep it, and that can be undone", async (
   await expect(keep("menu")).rejects.toThrow("no built page"); expect(await s.tx(() => s.undo({ id: decision }))).toMatchObject({ board: "menu", kind: "keep", n: 0 }); expect(kinds()).toEqual(["menu built"]); expect(s.view(d).decided[B("menu").id]!.n).toBe(0);
   const { decision: two } = await keep("menu"); await show("menu", PIC2); await expect(s.tx(() => s.undo({ id: two }))).rejects.toThrow("went on since");
 });
+test("in a finished design a built page doesn't need you any more, and everything else still does", async () => {
+  await give("menu"); await show("menu"); await give("pay"); await show("pay"); const done = (is: boolean) => s.tx(() => s.finish(d, is)); await done(true); expect(kinds()).toEqual([]); expect(s.overview().flatMap(p => p.designs).map(x => [x.waiting, x.waits.length])).toEqual([[0, 0]]);
+  // It is still there to be kept, and that is as it was once the design goes on.
+  expect(page("menu")!.state).toBe("built"); const { decision } = await keep("menu"); await s.tx(() => s.undo({ id: decision })); await done(false); expect(kinds()).toEqual(["menu built", "pay built"]);
+  await give("basket"); await s.tx(() => s.gotPages(s.toBuild(me), true)); await s.tx(() => s.built(d, B("basket"), me, { state: "question", text: "Who is signed in?", options: ["Nobody"] })); const c = await off("menu"); await s.tx(() => s.answer(again(c.id), me, { state: "done", text: "Larger now.", picture: PIC2 }));
+  await done(true); expect(kinds().sort()).toEqual(["basket asked", "menu done"]);
+  // Handed to an agent, it isn't finished any more, so what is built then does need you.
+  await give("pay"); expect(s.view(d).design.done).toBeNull(); await show("pay"); expect(kinds()).toContain("pay built");
+});
 test("a board that changes after it was built says so, and is itself again when the change is taken back", async () => {
   await give("menu"); await show("menu"); await keep("menu"); await draw("menu", "<main><h1>Warm</h1></main>", 1); expect(page("menu")).toMatchObject({ state: "kept", now: false, image: PIC.image });
   await draw("menu", s.blob(s.hashAt(B("menu").id, 1)!), 2); expect(page("menu")!.now).toBe(true);

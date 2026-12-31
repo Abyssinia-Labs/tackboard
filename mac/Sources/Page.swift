@@ -77,6 +77,8 @@ final class Web: WKWebView {
   }
   /// It is put away and not gone, and a page can have something to end then.
   func windowWillClose(_ n: Notification) { run("dispatchEvent(new Event('shut'))") }
+  /// The page goes up to the edge there too. Otherwise macOS keeps an empty bar over the top of it. It comes with the menu bar, when the pointer is at the top.
+  func window(_ w: NSWindow, willUseFullScreenPresentationOptions o: NSApplication.PresentationOptions) -> NSApplication.PresentationOptions { [.fullScreen, .autoHideMenuBar, .autoHideDock, .autoHideToolbar] }
   func windowDidEnterFullScreen(_ n: Notification) { run("document.documentElement.classList.add('whole')") }
   func windowDidExitFullScreen(_ n: Notification) { run("document.documentElement.classList.remove('whole')") }
 }
