@@ -1,17 +1,17 @@
 /** Notifications from the browser when an agent needs you: when they come, and where you turn them on. */
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
-import { type Waits, freshOf, iconOf, noticeOf, tell, titleOf } from "./away";
+import { type Waits, freshOf, iconOf, newsOf, tell, titleOf } from "./away";
 import { keep, recall } from "./keep";
 import { type Route, HOME, agentName } from "./lib";
 import { Does } from "./menu";
 import { may } from "./wire";
 
-const WISH = "notify", TOLD = "told", SENT = "commented to";
+const WISH = "notify", TOLD = "told", NEWS = "news", SENT = "commented to";
 /** Several things that happen together arrive as one, and a tab that you are looking at has the time to say that you know. */
 const GATHER = 1500;
 /** Only an address of this Mac, or a secure one, may show notifications. */
 const can = () => may("notice") && "Notification" in window && isSecureContext, on = () => can() && recall(WISH) === "on" && Notification.permission === "granted";
-const told = (): string[] | null => { try { return JSON.parse(recall(TOLD) ?? "null"); } catch { return null; } };
+const keys = (key: string): string[] | null => { try { return JSON.parse(recall(key) ?? "null"); } catch { return null; } }, told = () => keys(TOLD);
 const looking = () => document.visibilityState === "visible";
 /** One tab at a time, so two of them never tell you the same. */
 const alone = (f: () => void) => (navigator.locks ? navigator.locks.request("tackboard told", f) : Promise.resolve(f()));
@@ -23,14 +23,15 @@ export function useAway(list: Waits[] | null, name: string, go: (r: Partial<Rout
     if (!list) return; document.title = titleOf(list.length, name);
     const l = document.querySelector<HTMLLinkElement>('link[rel="icon"]'); if (!l) return; const to = iconOf((icon.current ??= l.href), list.length > 0); if (l.href !== to) l.href = to;
   }, [list?.length, name]);
-  const known = () => void alone(() => { if (now.current) keep(TOLD, JSON.stringify(tell(told() ?? [], now.current))); });
+  const known = () => void alone(() => { if (now.current) keep(TOLD, JSON.stringify(tell(told() ?? [], now.current))); keep(NEWS, null); });
   useEffect(() => {
     if (!list) return; const had = told();
     if (looking() || !had) { if (!had || freshOf(list, had).length) known(); return; }
     if (!on() || !freshOf(list, had).length) return;
     const t = setTimeout(() => void alone(() => {
-      const had = told() ?? [], all = now.current ?? [], fresh = freshOf(all, had), n = noticeOf(fresh); if (!n) return; keep(TOLD, JSON.stringify(tell(had, all))); if (looking() || !on()) return;
-      const x = new Notification(n.title, { body: n.body }); shown.current.push(x);
+      const is = newsOf(now.current ?? [], told() ?? [], keys(NEWS) ?? [], looking()), n = is.notice; if (!n || !is.fresh) return; keep(TOLD, JSON.stringify(is.told)); keep(NEWS, JSON.stringify(is.news)); if (!on()) return;
+      // It takes the place of the one before.
+      const x = new Notification(n.title, { body: n.body, tag: "tackboard", renotify: is.loud, silent: !is.loud } as NotificationOptions); shown.current.push(x);
       x.onclick = () => { window.focus(); go({ ...HOME, ref: n.ref, board: n.board }); x.close(); };
     }), GATHER);
     return () => clearTimeout(t);

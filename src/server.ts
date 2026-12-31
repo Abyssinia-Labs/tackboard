@@ -16,7 +16,7 @@ import { Store, type Comment, type Event, type Session } from "./store";
 import { MOST_STEPS } from "./steps";
 import { call } from "./tools";
 import { screens } from "./screens";
-import { freshOf, noticeOf, tell } from "./ui/away";
+import { newsOf } from "./ui/away";
 
 const NOT_ONE = "Tackboard can connect claude and codex by itself. For another agent, use its own settings.";
 export function page(html: string): string {
@@ -82,7 +82,7 @@ export async function serve() {
     disconnect: async b => { if (!isAgent(b.agent)) throw new UserError(NOT_ONE); await disconnect(b.agent); return { agents: agents() }; },
     links: async b => { setLinksHere(b.on === true); return {}; },
     /** For the Mac app, which counts and tells while no page is open. It keeps what it told, and says it here. */
-    notice: async b => { const list = store.overview().flatMap(p => p.designs.flatMap(d => d.waits)), told = Array.isArray(b.told) ? b.told.map(String) : null; return { count: list.length, notice: told && noticeOf(freshOf(list, told)), told: tell(told ?? [], list) }; },
+    notice: async b => { const list = store.overview().flatMap(p => p.designs.flatMap(d => d.waits)), keys = (x: unknown) => (Array.isArray(x) ? x.map(String) : null); return { count: list.length, ...newsOf(list, keys(b.told), keys(b.news) ?? [], b.looking === true) }; },
     "go-on": b => store.tx(() => store.goOnFrom(store.resolve(b.design).design, Number(b.from))),
     /** Phones, all of it only from this Mac. */
     "phone-code": async () => { await phones.invite(); return phones.view(); },
