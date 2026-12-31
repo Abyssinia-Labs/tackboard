@@ -93,14 +93,14 @@ export const shortName = (b: Pick<Board, "name">, p?: Part) => { const s = (p &&
 
 export const DRAWING = 15_000;
 export type Todo = { board: Board; kind: "pick" | "asked" | "done" | /** The real page is there to be checked. */ "built"; comments: Comment[]; variants: Variant[] };
-/** What needs the person, in the order the boards are on the page. */
+/** What needs the person, in the order the boards are on the page. Nobody waits for a built page to be checked in a finished design, as in the store. */
 export function todos(v: View): Todo[] {
   if (v.version !== v.open) return [];
   return v.boards.flatMap((board): Todo[] => {
     const variants = v.variants.filter(x => x.board_id === board.id), cs = v.comments.filter(c => c.board_id === board.id && (c.state === "done" || c.state === "asked"));
     if (variants.length) return [{ board, kind: "pick", comments: cs, variants }];
     const page = v.pages.find(p => p.board_id === board.id), asked = page?.state === "asked" || cs.some(c => c.state === "asked");
-    return asked || cs.length || page?.state === "built" ? [{ board, kind: asked ? "asked" : cs.length ? "done" : "built", comments: cs, variants }] : [];
+    return asked || cs.length || (page?.state === "built" && v.design.done === null) ? [{ board, kind: asked ? "asked" : cs.length ? "done" : "built", comments: cs, variants }] : [];
   });
 }
 /** What was said about the whole design, or several boards of it at once, and isn't decided yet. */
