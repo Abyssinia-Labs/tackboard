@@ -2,8 +2,11 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Claims } from "../src/macs/claims";
+import type { Macs } from "../src/macs/macs";
 import { type Batch, Shared } from "../src/macs/shared";
-import { type Design, Store } from "../src/store";
+import { type Design, type Session, Store, TwoOf } from "../src/store";
+import { type Ctx, TOOLS } from "../src/tools";
 
 export class Mac {
   store: Store; shared: Shared; /** Added to its clock. */
@@ -20,6 +23,13 @@ export class Mac {
   write = (d: Design, board: string, html: string, session: number | null = null) => this.tx(s => { const b = s.boards(d.id).find(b => b.slug === board.toLowerCase()); return s.write(d, { board, html, ...(b && { base: b.rev }) }, session); });
   edit = (ref: string, edits: any[], session: number | null = null) => this.tx(s => { const { design, board } = s.resolve(ref); return s.edit(design, board!, { base: s.head(board!.id).rev, edits }, session); });
   end() { this.store.close(); rmSync(this.dir, { recursive: true, force: true }); }
+}
+/** The relay, as far as claims go: it gives each to the first who asks, while it can be reached. */
+export const claims = (ms: Mac[]) => { const gave = new Map<string, string>(), off = new Set<Mac>(), told: string[] = []; return { off, told, of: (m: Mac) => new Claims({ store: m.store, shared: m.shared, me: m.name, links: new Map(), circle: { any: true, get: (id: string) => ms.find(x => x.name === id) ?? null, all: () => ms.filter(x => x !== m).map(x => ({ self: x.shared.me.id, had: x.shared.had })) }, get ready() { return !off.has(m); }, ask: async ({ key }: { key: string }) => { if (off.has(m)) return null; if (!gave.has(key)) gave.set(key, m.name); return { t: "claimed", who: gave.get(key) }; }, afar: (s: number | null) => s !== null && !!m.store.get("select 1 from afar where session_id=?", s), told: (id: string) => told.push(id), news() {}, host: { takes: () => true, again: () => {} } } as unknown as Macs) }; };
+/** An agent on this Mac uses one of its tools, as it does over MCP. `may`: what is asked before something is handed over. */
+export async function uses(m: Mac, by: number, tool: string, args: Record<string, unknown>, may: Ctx["deliver"]["may"] = async (cs, ps) => [cs, ps]): Promise<string> {
+  const session = m.store.get<Session>("select * from session where id=?", by)!, run = TOOLS.find(t => t.name === `canvas_${tool}`)!.run, quiet = { may, reminder: () => "", passed: () => "", wait: async () => null } as unknown as Ctx["deliver"];
+  try { return (await run(args, { store: m.store, session, deliver: quiet, images: { take: async (html: string) => html, edits: async (e: unknown) => e } } as unknown as Ctx)).text; } catch (e) { if (e instanceof TwoOf) await m.tx(s => s.heard(e)); throw e; }
 }
 const bodies = (b: Batch) => b.parts.flatMap(p => (p.part === "made" && (p.kind === "rev" || p.kind === "variant") ? [JSON.parse(p.val).hash as string | null] : [])).filter(h => h !== null);
 /** Brings one everything that the other has and it doesn't. `size`: how much at a time. */

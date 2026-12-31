@@ -50,6 +50,12 @@ export class Pictures {
     await this.store.tx(() => this.store.run("delete from image_wait where name=?", name)); this.some = null; this.onCame([name, ...hashes.filter(h => h && !this.lacks(h))]);
   }
 
+  /** It is only shown in projects that stay on this Mac. */
+  staysHere(name: string, html: (hash: string) => string | null, stays: (project: string | null) => boolean): boolean {
+    const shown = (here: boolean) => { const seen = new Set<string>(); for (const p of this.store.all<{ val: string; project: string | null }>("select val, project from part where kind in ('rev','variant','page','comment','decision')")) { if (stays(p.project) !== here) continue; if (p.val.includes(name)) return true; const hash = /"hash":"([0-9a-f]{40})"/.exec(p.val)?.[1]; if (hash && !seen.has(hash)) { seen.add(hash); if (html(hash)?.includes(name)) return true; } } return false; };
+    return shown(true) && !shown(false);
+  }
+
   /** That Mac has it, or it is waiting for it at the relay. */
   has(mac: string, name: string) { this.store.run("insert or ignore into mac_image values(?,?)", mac, name); }
   forget(mac: string) { this.store.run("delete from mac_image where mac=?", mac); }

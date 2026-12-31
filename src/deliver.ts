@@ -21,16 +21,18 @@ export function describe(store: Store, c: Comment): string {
     return `${d.ref}#c${c.n} on ${!boards.length ? "boards that are gone from" : all ? (of === 1 ? "the one board of" : `all ${of} boards of`) : `${boards.length} of the ${of} boards of`} ${d.ref}. It points at nothing on them:\n${boards.map(b => `- ${d.ref}/${b.slug}, made at revision ${b.rev}`).join("\n")}${boards.length && others.length ? `\nIt isn't about ${others.join(", ")}, so leave ${others.length === 1 ? "that one" : "those"} alone.` : ""}\n${saidOn(store, c)}\nLook at each of these boards, and change every one that this goes for. Then answer once for all of them, and say which you changed and which you left as they were, and why.`;
   }
   const at = store.get<{ p: string; d: string; b: string; w: number; h: number }>("select p.slug p, d.slug d, b.slug b, b.w, b.h from board b join design d on d.id=b.design_id join project p on p.id=d.project_id where b.id=?", c.board_id)!;
+  // Its own address, also in the moment in which its board is in another design already and it hasn't followed yet.
+  const its = store.get<{ ref: string }>("select p.slug||'/'||d.slug ref from design d join project p on p.id=d.project_id where d.id=?", c.design_id)!.ref;
   const where = c.el ? `element ${c.el} (${c.label})` : `the area x ${JSON.parse(c.rect!).x}, y ${JSON.parse(c.rect!).y}, ${JSON.parse(c.rect!).w}×${JSON.parse(c.rect!).h} of a ${at.w}×${at.h} board`;
   const said = saidOn(store, c);
   if (c.built) {
     const b = JSON.parse(c.built) as Shown, r = JSON.parse(c.rect!) as Rect, whole = r.w >= at.w && r.h >= at.h, page = store.page(c.board_id);
     const place = whole ? "the whole page" : `the area x ${r.x}, y ${r.y}, ${r.w}×${r.h} of it, measured on the ${at.w}×${at.h} board`, has = whole ? "" : ` There the design has ${b.el ? `element ${b.el} (${c.label})` : c.label}.`;
-    return `${at.p}/${at.d}#c${c.n} on the built page of board ${at.p}/${at.d}/${at.b}, ${place}.${has} The picture they looked at: ${join(store.home, "images", b.image)}${page?.url ? `, of ${page.url}` : ""}. The design in the same place: canvas_look with board "${at.p}/${at.d}/${at.b}"${whole ? "" : ` and area {"x": ${r.x}, "y": ${r.y}, "w": ${r.w}, "h": ${r.h}}`}\n${said}`;
+    return `${its}#c${c.n} on the built page of board ${at.p}/${at.d}/${at.b}, ${place}.${has} The picture they looked at: ${join(store.home, "images", b.image)}${page?.url ? `, of ${page.url}` : ""}. The design in the same place: canvas_look with board "${at.p}/${at.d}/${at.b}"${whole ? "" : ` and area {"x": ${r.x}, "y": ${r.y}, "w": ${r.w}, "h": ${r.h}}`}\n${said}`;
   }
   const trail = c.trail ? trailOf(JSON.parse(c.trail)) : null, made = trail?.inside ? `, on something the board's script made inside it: ${trail.made}` : "";
   const after = trail?.steps.length ? `\nThe person was using the board. ${wordsFor(trail.steps, 40)}, this is what they saw. To see it, give canvas_look these steps: ${forAgent(trail.steps)}` : "";
-  return `${at.p}/${at.d}#c${c.n} on board ${at.p}/${at.d}/${at.b}, ${where}${made}, made at revision ${c.rev}${after}\n${said}`;
+  return `${its}#c${c.n} on board ${at.p}/${at.d}/${at.b}, ${where}${made}, made at revision ${c.rev}${after}\n${said}`;
 }
 
 export function letter(store: Store, cs: Comment[]): string {

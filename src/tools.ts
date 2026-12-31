@@ -139,7 +139,7 @@ export const TOOLS: Tool[] = [
     schema: obj([], { wait_seconds: { type: "integer", minimum: 0, maximum: 50, description: "Wait up to this long if there are none. 0 if not given." } }),
     run: async (a, c) => {
       const mine = () => c.store.waitingFor(c.session.id), pages = () => c.store.toBuild(c.session.id);
-      const take = async () => { const [ok, built] = await c.deliver.may(mine(), pages()); return ok.length || built.length ? await c.store.tx(() => { const cs = mine().filter(x => ok.some(o => o.id === x.id)), ps = pages().filter(x => built.some(o => o.board_id === x.board_id)), text = [ps.length ? handover(c.store, ps) : "", cs.length ? letter(c.store, cs) : ""].filter(Boolean).join("\n\n"); for (const x of cs) c.store.answer(x, c.session.id, { state: "working", text: "" }); c.store.gotPages(ps, true); return text; }) : ""; };
+      const take = async () => { const [ok, built] = await c.deliver.may(mine(), pages()); return ok.length || built.length ? await c.store.tx(() => { const cs = mine().filter(x => ok.some(o => o.id === x.id)), ps = pages().filter(x => built.some(o => o.board_id === x.board_id)), text = [ps.length ? handover(c.store, ps) : "", cs.length ? letter(c.store, cs) : ""].filter(Boolean).join("\n\n"); for (const x of cs) { c.store.gave(x.id); c.store.answer(x, c.session.id, { state: "working", text: "" }); } c.store.gotPages(ps, true); return text; }) : ""; };
       let said = await take();
       if (!said && a.wait_seconds) { const heard = await c.deliver.wait(c.session.id, a.wait_seconds * 1000, c.signal); said = await take(); if (heard) return { text: heard }; }
       const passed = c.deliver.passed(c.session.id);
@@ -158,7 +158,7 @@ export const TOOLS: Tool[] = [
       const differs = a.differs && differsOf(a.differs, c.store.get<{ w: number }>("select w from board where id=?", comment.board_id)!);
       const picture = a.picture ? await c.images.shot(a.picture) : undefined, { same, more } = await c.store.tx(() => {
         const now = c.store.get<Comment>("select * from comment where id=?", comment.id) ?? comment; // It may have changed while the picture was read.
-        if (c.store.unread(now, c.session.id)) { const more = describe(c.store, now); c.store.answer(now, c.session.id, { state: "working", text: "" }); return { same: false, more }; }
+        if (c.store.unread(now, c.session.id)) { const more = describe(c.store, now); c.store.gave(now.id); c.store.answer(now, c.session.id, { state: "working", text: "" }); return { same: false, more }; }
         return { ...c.store.answer(now, c.session.id, { state: a.state, text: a.text ?? "", options: a.options, picture, differs }), more: null };
       });
       if (more) return { text: `The person said more about this since you read it, so your answer wasn't saved yet:\n\n${more}\n\nTake that in, then call canvas_answer again.${c.deliver.reminder(c.session.id)}` };
@@ -195,6 +195,7 @@ export const TOOLS: Tool[] = [
     run: async (a, c) => {
       const { design, project, board } = c.store.resolve(a.design, c.session.id); if (board) throw new UserError("design takes project/design.");
       if (!a.boards && !a.first) throw new UserError("Say which boards to look at first, or their order.");
+      for (const x of [...(a.boards ?? []), ...(a.first ?? []).map((f: { board: string }) => f.board)]) c.store.means(design, String(x).split("/").pop()!, c.session.id);
       const { order, notes } = await c.store.tx(() => { const notes = a.first ? c.store.lookFirst(design, a.first) : []; return { order: a.boards ? c.store.order(design, a.boards) : null, notes }; }), look = c.store.boards(design.id).filter(b => b.look !== null).sort((x, y) => x.look! - y.look!).map(b => b.slug);
       return { text: `${order ? `${project.slug}/${design.slug} is in this order now: ${order.join(", ")}.` : ""}${a.first ? `${order ? " " : ""}${look.length ? `The person looks at these first: ${look.join(", ")}.` : "No board is one to look at first."}` : ""}${told(notes)}${c.deliver.reminder(c.session.id)}` };
     },

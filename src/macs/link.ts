@@ -123,7 +123,7 @@ export class Link {
     if (h.b) {
       const { b, bodies } = cargo.open(body); let took = false; await store.tx(() => { if (!shared.on) return; cargo.bring(bodies); took = shared.take(b); if (!took) return; for (const p of b.parts) this.m.pictures.scan(p.val); this.m.early.merge(); }); 
       if (shared.wasSplit) this.m.anew(); /* It has less of a Mac than the others were told. They hear that when their lines open. */ if (!took && this.talk) return true;
-      if (took && h.all) this.m.knownOf(this, [b.mac]); if (took) { this.m.took(this, b.parts as Part[]); this.said(); this.want(); } return took || b.to <= (shared.had[b.mac] ?? 0);
+      if (took && h.all) this.m.knownOf(this, [b.mac]); if (took) { if (b.parts.some(p => p.kind === "project" && p.part === "only")) this.none.clear(); /* It may give what it kept until now. */ this.m.took(this, b.parts as Part[]); this.said(); this.want(); } return took || b.to <= (shared.had[b.mac] ?? 0);
     }
     if (h.had) {
       const had = numbers(h.had); if (!Object.keys(had).every(k => (had[k] ?? 0) >= (this.p.had[k] ?? 0))) for (const [k, n] of Object.entries(this.p.had) as [string, number][]) had[k] = Math.max(had[k] ?? 0, n);
@@ -132,7 +132,7 @@ export class Link {
     if (h.list) { this.allSaid = true; this.m.listed(this, JSON.parse(words(body)) as Coming[], Number(h.top), Array.isArray(h.of) ? h.of.map(String) : []); return true; }
     if (Array.isArray(h.want)) { const { body, none } = cargo.give(h.want.filter(x => typeof x === "string")); void this.talk?.say({ gave: 1, none }, body, true); return true; }
     if (h.gave) { const bodies = cargo.opened(body); for (const x of (h.none as string[]) ?? []) this.none.add(x); await store.tx(() => { cargo.bring(bodies); if (shared.on) shared.retry(); }); if (!Object.keys(bodies).length) for (const x of this.asking ?? []) this.none.add(x); this.asking = null; this.m.took(this, []); this.said(); this.want(); return true; }
-    if (typeof h.img === "string") { const x = await this.m.pictures.give(h.img, Number(h.from)); if (x && x.head.from + x.body.length >= x.head.size) this.m.pictures.has(this.id, h.img); void this.talk?.say(x ? x.head : { nopic: h.img }, x?.body, true); return true; }
+    if (typeof h.img === "string") { const x = shared.staying && this.m.pictures.staysHere(h.img, n => cargo.html(n), p => shared.isCut(p)) ? null : await this.m.pictures.give(h.img, Number(h.from)); if (x && x.head.from + x.body.length >= x.head.size) this.m.pictures.has(this.id, h.img); void this.talk?.say(x ? x.head : { nopic: h.img }, x?.body, true); return true; }
     if (typeof h.pic === "string") {
       const got = await this.m.pictures.take(h as unknown as Piece, body); if (got === "done") this.m.pictures.has(this.id, h.pic); if (got === "wrong") this.none.add(h.pic); if (this.fetching === h.pic) { this.fetching = null; this.fetch(); } return true;
     }
@@ -167,8 +167,8 @@ export class Link {
     const { shared, cargo, circle } = this.m, me = shared.me.id; let sent = 0;
     while (!this.talk && this.there && this.m.ready && shared.on) {
       const from = Math.max(this.p.had[me] ?? 0, this.p.boxed), top = Math.min(shared.had[me] ?? 0, this.m.claims.cap()); if (from >= top) { if (!top && !this.blank && !Object.keys(this.p.had).length) this.blank = Array.isArray(await this.box(this.lists([me]), utf8("[]"))); this.full = null; return this.fillPictures(); }
-      const b = shared.since(me, from, PARTS, top, cargo.weigh)!; this.reach = Math.max(this.reach, b.to); if (b.to < top && !sent++) await this.box(this.lists([me], top), utf8(JSON.stringify(cargo.list(me, from, top))));
-      const has = (p: { mac: string; n: number }) => this.p.whole && p.n <= Math.max(this.p.had[p.mac] ?? 0, p.mac === me ? this.p.boxed : 0), ok = await this.box(this.batch(b, top), cargo.load(b, has)); if (!this.there) return;
+      const { staying } = shared, b = shared.since(me, from, PARTS, top, cargo.weigh)!; this.reach = Math.max(this.reach, b.to); if (b.to < top && !sent++) await this.box(this.lists([me], top), utf8(JSON.stringify(cargo.list(me, from, top))));
+      const has = (p: { mac: string; n: number }) => this.p.whole && p.n <= Math.max(this.p.had[p.mac] ?? 0, p.mac === me ? this.p.boxed : 0), ok = await this.box(this.batch(b, top), cargo.load(b, has), SORT.change, staying); if (!this.there) return;
       if (Array.isArray(ok)) { circle.set(this.id, { boxed: Math.max(this.p.boxed, b.to) }); this.full = null; continue; }
       // Most of what waits there may be out of date by now. So it is taken back, and what there is now is left instead.
       if (ok === "box" && this.p.boxed > (this.p.had[me] ?? 0) && Date.now() - this.cleared > WAIT.again) { this.cleared = Date.now(); this.m.line?.say({ t: "clear", to: this.id, sort: SORT.change }); circle.set(this.id, { boxed: 0 }); continue; }
@@ -184,11 +184,11 @@ export class Link {
     }
   }
   /** Leaves one parcel. Returns the numbers the relay knows it by, or why it can't be left. Null: the line broke. */
-  async box(head: Head, body: Uint8Array, sort: number = SORT.change): Promise<string[] | Why | null> {
-    const line = this.m.line; if (!line || !this.m.ready || !this.there || !this.m.circle.get(this.id) || this.m.circle.isUnsure(this.id)) return null; const k = toText(random(8)), of = Math.max(1, Math.ceil(body.length / CHUNK)), ids: string[] = [], all: Bytes[] = [];
+  async box(head: Head, body: Uint8Array, sort: number = SORT.change, /** The projects that stayed here when this was put together. When another one does by now, it may be about that, so it doesn't leave. */ staying = this.m.shared.staying): Promise<string[] | Why | null> {
+    const same = () => this.m.shared.staying === staying, line = this.m.line; if (!line || !this.m.ready || !this.there || !this.m.circle.get(this.id) || this.m.circle.isUnsure(this.id)) return null; const k = toText(random(8)), of = Math.max(1, Math.ceil(body.length / CHUNK)), ids: string[] = [], all: Bytes[] = [];
     for (let i = 0; i < of; i++) { const id = random(ID); ids.push(toText(id)); all.push(await sealMail(this.p.key, this.ends(), this.p.psk, id, pack({ k, i, of, ...(i === 0 && { h: head }) }, body.subarray(i * CHUNK, (i + 1) * CHUNK)))); }
-    const no = await this.m.may(this.id, sort, all.reduce((n, b) => n + b.length, 0), of); if (no) return no === "lost" ? null : no;
-    const kept = await Promise.all(all.map(async (b, i) => { await line.calm(); return this.m.keep(ids[i]!, frame(KIND.box, fromText(this.id)!, join(fromText(ids[i]!)!, Uint8Array.of(sort), b))); })); return kept.every(x => x) ? ids : kept.some(x => x === false) ? "box" : null;
+    const no = await this.m.may(this.id, sort, all.reduce((n, b) => n + b.length, 0), of); if (no) return no === "lost" ? null : no; if (!same()) return null;
+    const kept = await Promise.all(all.map(async (b, i) => { await line.calm(); return same() ? this.m.keep(ids[i]!, frame(KIND.box, fromText(this.id)!, join(fromText(ids[i]!)!, Uint8Array.of(sort), b))) : null; })); return kept.every(x => x) ? ids : kept.some(x => x === false) ? "box" : null;
   }
   /** Something that waited here. `n` is its place at the relay, which can go once it is saved. */
   async boxed(n: number, id: Bytes, b: Bytes): Promise<void> {

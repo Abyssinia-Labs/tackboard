@@ -9,7 +9,7 @@ type Socket = Bun.ServerWebSocket<Data>;
 export type Tamper = (d: Uint8Array, to: Line) => Uint8Array[];
 export class Relay {
   groups = new Map<string, { group: Group; db: Database; sockets: Set<Socket>; wake: number }>(); server!: ReturnType<typeof Bun.serve<Data>>;
-  /** Added to the clock. */ ahead = 0; /** Everything a device was sent, and everything that came in: what somebody who has the server sees. */ seen: (string | Uint8Array)[] = []; /** What becomes of bytes on their way to a device. */ tamper: Tamper | null = null; /** Sees everything that goes to a device. True: it takes care of that itself, now, later or not at all. */ gate: ((x: string | Uint8Array, to: Line, group: string, go: () => void) => boolean) | null = null; calls = 0; down = false;
+  /** Added to the clock. */ ahead = 0; /** Everything a device was sent, and everything that came in: what somebody who has the server sees. */ seen: (string | Uint8Array)[] = []; /** Before it says whether there is room for this many bytes. */ asked: ((bytes: number) => Promise<void>) | null = null; /** What becomes of bytes on their way to a device. */ tamper: Tamper | null = null; /** Sees everything that goes to a device. True: it takes care of that itself, now, later or not at all. */ gate: ((x: string | Uint8Array, to: Line, group: string, go: () => void) => boolean) | null = null; calls = 0; down = false;
   /** Those that count: the address all of these tests have, and the relay as a whole. */ meters = { day: this.meter(), all: this.meter() }; held = new Map<string, number>();
   private meter() { const db = new Database(":memory:"); return new Meter({ sql: <T>(q: string, ...a: any[]) => db.query(q).all(...a) as T[], now: () => this.now(), wake: async () => {}, wipe: async () => {} }); }
   now = () => Date.now() + this.ahead;
@@ -35,7 +35,7 @@ export class Relay {
   of(id: string) {
     let g = this.groups.get(id); if (g) return g; const db = new Database(":memory:"), sockets = new Set<Socket>(), made = { db, sockets, wake: Infinity, group: null as unknown as Group };
     const place: Place = { sql: <T>(q: string, ...a: any[]) => db.query(q).all(...a) as T[], now: this.now, lines: () => [...sockets].map(s => s.data.line), wake: async at => { made.wake = at; }, wipe: async () => { for (const t of TABLES) db.exec(`drop table if exists ${t}`); made.wake = Infinity; },
-      may: async (_, bytes, n) => (this.meters.all.full(bytes) ? "all" : (await this.meters.day.spend(bytes, n)) ? null : "day"), holds: bytes => { this.held.set(id, bytes); this.meters.all.holds(id, bytes); } };
+      may: async (_, bytes, n) => (await this.asked?.(bytes), this.meters.all.full(bytes) ? "all" : (await this.meters.day.spend(bytes, n)) ? null : "day"), holds: bytes => { this.held.set(id, bytes); this.meters.all.holds(id, bytes); } };
     made.group = new Group(place); this.groups.set(id, (g = made)); return g;
   }
   get at() { return `http://127.0.0.1:${this.port}`; }

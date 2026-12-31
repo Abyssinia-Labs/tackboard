@@ -66,9 +66,9 @@ export const erasOf = (x: unknown): Era[] => (Array.isArray(x) ? x.slice(-ERAS).
 export class Shared implements Refs {
   me = { id: "", name: "" }; private n = 0; private clock = 0; private seen: Record<string, number> = {}; private stopped = true;
   /** Added to this Mac's clock, when the relay says that it is off. */ off = 0;
-  private soften = false; private own: [string, string][] = []; /** What came last is only a part of what that Mac says. */ private partly = false; /** Comments that something came for. */ private spokenOf = new Set<string>(); private both: Part[] = []; /** What didn't win over what somebody else said meanwhile, in this batch. */ private lost: Part[] = []; private again: string[] = []; private changed = new Set<number>(); private mixed = new Set<number>(); /** Things that became another, by the numbers they had here. */ private went = new Map<string, number>();
+  private soften = false; private own: [string, string][] = []; /** What came last is only a part of what that Mac says. */ private partly = false; /** Comments that something came for. */ private spokenOf = new Set<string>(); private both: Part[] = []; /** What didn't win over what somebody else said meanwhile, in this batch. */ private lost: Part[] = []; private again: string[] = []; /** What stands here for another reason than that it came last. */ private stands: Part[] = []; private changed = new Set<number>(); private mixed = new Set<number>(); /** Things that became another, by the numbers they had here. */ private went = new Map<string, number>();
   /** Something here was stamped, and is there for the others. */ onNew: () => void = () => {}; onUndone: () => void = () => {};
-  constructor(readonly store: Store, name: string) { store.db.exec(SCHEMA); this.me.name = name; store.became = (of, to) => this.isAgent(of, to); if (this.read("me")) this.resume(); }
+  constructor(readonly store: Store, name: string) { store.db.exec(SCHEMA); this.me.name = name; store.became = (of, to) => this.isAgent(of, to); store.back = (...x) => this.isBack(...x); if (this.read("me")) this.resume(); }
 
   read<T = string>(key: string): T | null { const r = this.store.get<{ value: string }>("select value from shared where key=?", key); return r && JSON.parse(r.value) as T; }
   write(key: string, value: unknown) { if (value === null) this.store.run("delete from shared where key=?", key); else this.store.run("insert into shared values(?1,?2) on conflict do update set value=?2", key, JSON.stringify(value)); }
@@ -93,10 +93,10 @@ export class Shared implements Refs {
   }
   /** What is different only by the way it is read, such as what points at something that is gone. */ private skip: Map<string, string> | null = null;
   private resume() {
-    this.look(); this.stopped = false; this.watch(); this.store.last = () => this.flush(); this.store.back = (...x) => this.isBack(...x); this.store.undone = () => { this.cut = null; this.own = []; this.both = []; this.went.clear(); this.again = []; this.changed.clear(); this.mixed.clear(); this.onUndone(); if (this.read("me")) this.look(); else { this.stopped = true; this.store.last = this.store.back = null; this.store.tail = ""; } };
+    this.look(); this.stopped = false; this.watch(); this.store.last = () => this.flush(); this.store.undone = () => { this.cut = null; this.own = []; this.both = []; this.went.clear(); this.again = []; this.changed.clear(); this.mixed.clear(); this.onUndone(); if (this.read("me")) this.look(); else { this.stopped = true; this.store.last = null; this.store.tail = ""; } };
   }
   private look() {
-    const { store } = this; this.me.id = this.read("me")!; this.n = this.read<number>("n") ?? 0; this.announced = Math.min(this.announced, this.n); store.tail = this.read("tail") ?? ""; this.clock = store.get<{ c: number | null }>("select max(clock) c from part")!.c ?? 0;
+    const { store } = this; this.me.id = this.read("me")!; this.n = this.read<number>("n") ?? 0; this.announced = Math.min(this.announced, this.n); const spoken = this.read<string[]>("spoken"); this.partly = spoken !== null; this.spokenOf = new Set(spoken ?? []); store.tail = this.read("tail") ?? ""; this.clock = store.get<{ c: number | null }>("select max(clock) c from part")!.c ?? 0;
     this.seen = Object.fromEntries(store.all<{ mac: string; n: number }>("select mac, n from had").map(h => [h.mac, h.n]));
   }
   /** A statement with its own rule for conflicts puts it in place of the one in a trigger, so these look first whether it is noted already. */
@@ -111,11 +111,11 @@ export class Shared implements Refs {
    */
   end() {
     const { store } = this; if (this.read("me")) {
-      this.stamps(); store.run("delete from read_as"); for (const kind of KINDS) for (const r of store.all<Row>(`select * from ${THINGS[kind].table}`)) { const key = this.key(kind, r), gid = this.known(kind, key); if (!gid || (kind === "version" && r.closed_at === null)) continue; const old = this.old(gid); for (const [part, v] of Object.entries(THINGS[kind].read(r, this))) { const val = JSON.stringify(v ?? null); if (val !== (old[part] ?? "null")) store.run("insert or replace into read_as values(?,?,?)", gid, part, val); } }
+      this.stamps(); if (this.partly) { /* The rest won't come any more. */ this.partly = false; store.astray(); this.catchUp(); } store.run("delete from read_as"); for (const kind of KINDS) for (const r of store.all<Row>(`select * from ${THINGS[kind].table}`)) { const key = this.key(kind, r), gid = this.known(kind, key); if (!gid || (kind === "version" && r.closed_at === null)) continue; const old = this.old(gid); for (const [part, v] of Object.entries(THINGS[kind].read(r, this))) { const val = JSON.stringify(v ?? null); if (val !== (old[part] ?? "null")) store.run("insert or replace into read_as values(?,?,?)", gid, part, val); } }
       store.run("insert or replace into had values(?,?)", this.me.id, this.n);
     }
     for (const { table, kind } of WATCHED) for (const when of ["insert", "update", "delete"]) store.db.exec(`drop trigger if exists shared_${table}_${kind}_${when}`);
-    const was = this.read("me") ? { me: this.me.id, n: this.n } : this.read("was"), turned = this.read("turned"); for (const t of ["shared", "dirty"]) store.run(`delete from ${t}`); this.write("was", was); this.write("turned", turned); this.stopped = true; store.last = store.back = null; store.tail = ""; this.me.id = ""; this.n = this.clock = this.announced = 0; this.seen = {}; this.cut = null;
+    const was = this.read("me") ? { me: this.me.id, n: this.n } : this.read("was"), turned = this.read("turned"); for (const t of ["shared", "dirty"]) store.run(`delete from ${t}`); this.write("was", was); this.write("turned", turned); this.stopped = true; store.last = null; store.tail = ""; this.me.id = ""; this.n = this.clock = this.announced = 0; this.seen = {}; this.cut = null;
   }
 
   /**
@@ -169,8 +169,8 @@ export class Shared implements Refs {
   private name(kind: Kind, key: string, r: Row): string {
     const phone = kind === "comment" ? fromPhone(this.store, r as { id: number; at: number }) : kind === "msg" ? this.firstWords(r) : null; if (phone) { const gid = hash(kind, "phone", phone.once); this.know(kind, key, gid); return gid; }
     // Nothing says that two agents without a lasting ID are the same one.
-    const alone = kind === "session" && r.ext_id === null ? [this.me.id] : [];
-    const gid = kind in OF ? this.nameOf(kind, THINGS[kind].read(r, this))! : hash(kind, ...([key, kind === "board" ? this.firstOf(r.id) : THINGS[kind].mark(r), ...(this.n && this.read("begun") ? [this.me.id, this.n, /* Set back to a copy, it counts from there again. */ this.eras(this.me.id).at(-1)?.[0]] : alone)])); this.know(kind, key, gid); return gid;
+    const run = () => [this.me.id, this.n, /* Set back to a copy, it counts from there again. */ this.eras(this.me.id).at(-1)?.[0]], alone = kind === "session" && r.ext_id === null ? run() : [];
+    const gid = kind in OF ? this.nameOf(kind, THINGS[kind].read(r, this))! : hash(kind, ...([key, kind === "board" ? this.firstOf(r.id) : THINGS[kind].mark(r), ...(this.read("begun") ? run() : alone)])); this.know(kind, key, gid); return gid;
   }
   private firstWords(r: Row) { const c = this.store.get<{ id: number; at: number; first: number }>("select id, at, (select min(id) from msg where comment_id=c.id) first from comment c where id=?", r.comment_id); return c && c.first === r.id ? fromPhone(this.store, c) : null; }
   private nameOf(kind: Kind, p: Parts): string | null { const v = p.made ?? p.is; return OF[kind] && v ? hash(kind, ...OF[kind].map(k => (typeof v[k] === "string" && k !== "slug" ? this.is(v[k]) : v[k]))) : null; }
@@ -190,7 +190,7 @@ export class Shared implements Refs {
   private firstOf(board: number) { const r = this.store.get<Row>("select at, hash from rev where board_id=? order by rev limit 1", board); return `${r?.at} ${r?.hash}`; }
   l(kind: Kind, gid: unknown): number { const is = this.is(String(gid)), r = this.store.get<{ id: string }>("select id from gid where gid=? and kind=?", is, kind); if (!r) throw new Missing(is); return Number(r.id); }
   soft(kind: Kind, gid: unknown): number | null { if (!gid) return null; try { return this.l(kind, gid); } catch { if (this.val(this.is(String(gid)), "gone") !== true) this.soften = true; /* What was thrown away isn't waited for. */ return null; } }
-  rev(gid: unknown): number | null { if (!gid) return null; const r = this.store.get<{ id: string }>("select id from gid where gid=? and kind='rev'", String(gid)); if (!r) { this.soften = true; return null; } return Number(r.id.split("/")[1]); }
+  rev(gid: unknown): number | null { if (!gid) return null; const r = this.store.get<{ id: string }>("select id from gid where gid=? and kind='rev'", String(gid)); if (!r) { const board = (this.val(this.is(String(gid)), "made") as { board?: string } | null)?.board; if (!board || this.val(this.is(board), "gone") !== true) this.soften = true; /* Nor is a step of a board that was. */ return null; } return Number(r.id.split("/")[1]); }
   afar(session: number): string | null { return this.store.get<{ mac: string }>("select mac from afar where session_id=?", session)?.mac ?? null; }
 
   /* ---- what changed here ---- */
@@ -203,7 +203,7 @@ export class Shared implements Refs {
   apart(project: number, on: boolean) {
     const { store } = this; if (on) { store.run("insert or ignore into only_on values(?,?)", project, JSON.stringify(this.before ?? this.had)); this.cut = null; return; }
     const gid = this.g("project", project)!; store.run("delete from only_on where project_id=?", project); this.stamps(); this.cut = null; const there = new Set(this.others());
-    for (const p of store.all<Part & { seen: string }>("select * from part where project=? and part<>'only' order by n", gid)) if (!there.has(p.mac)) this.keep({ ...p, mac: this.me.id, n: ++this.n, seen: JSON.parse(p.seen) }); this.write("n", this.n); queueMicrotask(() => this.onNew());
+    for (const p of store.all<Part & { seen: string }>("select * from part where project=?1 and part<>'only' union select p.* from part p join gid g on g.gid=p.gid and g.kind='session' join visit v on v.session_id=cast(g.id as integer) join design d on d.id=v.design_id where p.kind='session' and p.part='is' and d.project_id=?2 order by n", gid, project)) if (!there.has(p.mac)) this.keep({ ...p, mac: this.me.id, n: ++this.n, seen: JSON.parse(p.seen) }); this.write("n", this.n); queueMicrotask(() => this.onNew());
   }
   /** Which projects those are. */ get staying(): string { return [...this.cuts().keys()].sort().join(); }
   isCut(project: string | null | undefined): boolean { return !!project && this.cuts().has(project); }
@@ -229,12 +229,14 @@ export class Shared implements Refs {
     return { design: this.g("design", d), project: this.g("project", this.store.get<{ p: number }>("select project_id p from design where id=?", d)?.p) };
   }
   val(gid: string, part: string): any { const p = this.store.get<{ val: string }>("select val from part where gid=? and part=?", gid, part); return p && JSON.parse(p.val); }
+  /** Another Mac made it already, also when only a part of it is here yet. */
+  private heard(gid: string) { return !!this.store.get("select 1 from part where gid=?", gid); }
   private parts(gid: string): Parts { return Object.fromEntries(this.store.all<Part>("select part, val from part where gid=?", gid).map(p => [p.part, JSON.parse(p.val)])); }
 
   /** Stamps what this commit changed. If that can't be done now, the change itself is saved all the same, and this is tried again with the next one. */
   private flush() {
-    if (this.stopped) return; if (!this.store.get("select 1 from dirty limit 1")) return this.announce(); const { n, clock } = this; this.store.db.exec("savepoint stamps");
-    try { this.stamps(); this.store.db.exec("release stamps"); } catch (e) { this.store.db.exec("rollback to stamps; release stamps"); this.n = n; this.clock = clock; console.error("What changed couldn't be noted for your other Mac.", e); return; }
+    const redo = [...this.changed]; if (this.stopped) return; if (!this.store.get("select 1 from dirty limit 1")) return this.announce(); const { n, clock } = this; this.store.db.exec("savepoint stamps");
+    try { this.stamps(); if (this.changed.size) { for (const d of this.changed) this.versions(d); this.changed.clear(); this.stamps(); this.write("n", this.n); } this.store.db.exec("release stamps"); } catch (e) { this.store.db.exec("rollback to stamps; release stamps"); this.n = n; this.clock = clock; for (const d of redo) this.changed.add(d); console.error("What changed couldn't be noted for your other Mac.", e); return; }
     this.announce();
   }
   /** Also what got its number while something from another Mac was taken in, in the same commit. */
@@ -248,15 +250,26 @@ export class Shared implements Refs {
     if (kind === "seen") { const s = this.store.get<{ rev: number }>("select rev from seen where board_id=?", Number(key)), gid = s && s.rev > 0 ? this.g("rev", `${key}/${s.rev}`) : null; if (gid && this.val(gid, "seen") !== true) this.stamp(gid, "rev", "seen", "true", clock); return; }
     const r = this.row(kind, key), had = this.known(kind, key); if (kind === "version" && (!r || r.closed_at === null)) return; if (!r) { if (had && this.val(had, "gone") !== true) this.stamp(had, kind, "gone", "true"); if (kind === "session") this.store.run("delete from gid where kind='session' and id=?", key); return; }
     if (kind === "moved") this.changed.add(r.design_id); // The versions there have what it left behind.
-    let gid = had ?? this.name(kind, key, r), now = THINGS[kind].read(r, this), old = this.old(gid);
+    if (kind === "rev") { const b = this.store.get<{ d: number }>("select design_id d from board where id=?", r.board_id), on = this.known("board", r.board_id); if (b && on && (r.hash === null || this.val(on, "made")?.of)) this.changed.add(b.d); /* It may be what a version shows of a board that moved. */ }
+    // An agent that only worked on what stays here goes to something shared, so others hear what it is called.
+    if (kind === "visit" && !had && this.cuts().size) { const s = this.known("session", r.session_id), on = this.store.all<{ p: number; d: number }>("select d.project_id p, d.id d from visit v join design d on d.id=v.design_id where v.session_id=?", r.session_id), cut = (p: number) => this.isCut(this.known("project", p)), its = on.find(x => x.d === r.design_id), was = on.filter(x => x !== its), is = s && this.val(s, "is"); if (is && its && !cut(its.p) && was.length && was.every(x => cut(x.p))) this.stamp(s, "session", "is", JSON.stringify(is)); }
+    let now = THINGS[kind].read(r, this); if (OF[kind]?.some(k => ((now.is ?? now.made)?.[k] ?? null) === null)) return; // It is about something that is gone.
+    let gid = had ?? this.name(kind, key, r), old = this.old(gid);
     // The number went to something new after the first was thrown away. Rows of other kinds stay.
     if ((kind === "comment" || kind === "msg") && old.made && now.made && JSON.parse(old.made).at !== now.made.at) { if (old.gone !== "true") this.stamp(gid, kind, "gone", "true"); this.store.run("delete from gid where kind=? and id=?", kind, key); gid = this.name(kind, key, r); now = THINGS[kind].read(r, this); old = {}; }
     if (old.gone === "true") this.stamp(gid, kind, "gone", "false", clock);
     for (const [part, v] of Object.entries(now)) {
       if (half && (part === "state") !== (half === "state")) continue; if (part === "made" && old.made) { this.says(gid, kind, v, old.made); continue; } if ((part === "slug" && isTemporary(v)) || (kind === "comment" && part === "n" && v <= 0)) continue;
       if (kind === "rev" && part === "made") { const c = clock ?? this.tick(); this.stamp(gid, kind, part, JSON.stringify({ ...v, clock: c }), c); continue; }
-      const val = JSON.stringify(v ?? null); if (this.skip?.get(`${gid} ${part}`) === val) continue; if (val !== (old[part] ?? "null") || (old[part] === undefined && THINGS[kind].needs.includes(part))) this.stamp(gid, kind, part, val, clock);
+      let val = JSON.stringify(v ?? null); if (old[part] !== undefined && val !== old[part]) val = JSON.stringify(this.filled(v, JSON.parse(old[part])) ?? null); if (this.skip?.get(`${gid} ${part}`) === val) continue; if (val !== (old[part] ?? "null") || (old[part] === undefined && THINGS[kind].needs.includes(part))) this.stamp(gid, kind, part, val, clock);
     }
+  }
+  /** What this points at but isn't here yet reads as nothing. That is no change: it stays what it was. */
+  private filled(now: any, old: any): any {
+    const missing = (x: unknown) => typeof x === "string" && /^[\w-]{22}$/.test(x) && this.val(this.is(x), "gone") !== true && !this.store.get("select 1 from gid where gid=?", this.is(x));
+    if ((now ?? null) === null) return missing(old) ? old : now; if (typeof now !== "object" || typeof old !== "object" || old === null || Array.isArray(now) !== Array.isArray(old)) return now;
+    if (!Array.isArray(now)) return Object.fromEntries(Object.entries(now).map(([k, v]) => [k, this.filled(v, old[k])])); if (now.length === old.length) return now.map((v, i) => this.filled(v, old[i]));
+    const left = [...now], out = old.flatMap((o: any) => { const at = left.findIndex(v => v?.id && v.id === o?.id); return at >= 0 ? [this.filled(left.splice(at, 1)[0], o)] : missing(o?.id) ? [o] : []; }); return [...out, ...left];
   }
   /** Whose it is can change when an agent's session gets its lasting ID. When it was said doesn't. */
   private says(gid: string, kind: Kind, now: Row, old: string) { const by = kind === "msg" ? "who" : kind === "build" ? "to" : null; if (!by || !now[by]) return; const was = JSON.parse(old), s = by === "who" ? now.who.s : now.to; if (s && JSON.stringify(was[by]) !== JSON.stringify(now[by])) this.stamp(gid, kind, "made", JSON.stringify({ ...was, [by]: now[by] }), this.store.get<{ clock: number }>("select clock from part where gid=? and part='made'", gid)!.clock); }
@@ -285,8 +298,11 @@ export class Shared implements Refs {
     if (b.mac === this.me.id) return false; const eras = erasOf(b.eras), fork = this.fork(Math.min(this.seen[b.mac] ?? 0, b.to), eras, b.mac); if (fork !== null) this.split(b.mac, fork);
     if (b.from > (this.seen[b.mac] ?? 0)) return false; if (b.to <= (this.seen[b.mac] ?? 0)) return true;
     for (const [id, n] of eras) this.store.run("insert or ignore into era values(?,?,?)", b.mac, id, n);
-    this.stamps(); this.lost = []; this.partly = b.more === true; const touched = new Map<string, string>(); for (const p of b.parts) { if (this.accept(p)) touched.set(p.gid, p.kind); if (!known(p.kind)) this.odd = true; }
-    this.before = this.seen; this.seen = { ...this.seen, [b.mac]: b.to }; this.store.run("insert into had values(?1,?2) on conflict do update set n=?2", b.mac, b.to); for (const c of new Set(b.parts.flatMap(p => (p.kind === "comment" ? [p.gid] : p.kind === "msg" ? [this.val(p.gid, "made")?.comment as string] : [])))) if (c) { this.goesOn(c, touched); this.spokenOf.add(c); } try { this.settle(touched); this.catchUp(); } finally { this.before = null; } return true;
+    this.stamps(); this.lost = []; this.stands = []; this.partly = b.more === true; const touched = new Map<string, string>(); for (const p of b.parts) { if (this.accept(p)) touched.set(p.gid, p.kind); if (!known(p.kind)) this.odd = true; }
+    this.before = this.seen; this.seen = { ...this.seen, [b.mac]: b.to }; this.store.run("insert into had values(?1,?2) on conflict do update set n=?2", b.mac, b.to);
+    // What stands though it wasn't the last is said again, by one that knew both. Or a third Mac, or this other one meanwhile, could choose something else.
+    for (const p of this.stands) if (this.store.get<{ val: string }>("select val from part where gid=? and part=?", p.gid, p.part)!.val === p.val) this.stamp(p.gid, p.kind, p.part, p.val); this.stands = [];
+    for (const c of new Set(b.parts.flatMap(p => (p.kind === "comment" ? [p.gid] : p.kind === "msg" ? [this.val(p.gid, "made")?.comment as string] : [])))) if (c) { this.goesOn(c, touched); this.spokenOf.add(c); } for (const p of b.parts) if (p.kind === "passed") { const c = (this.val(p.gid, "is") as { comment: string } | null)?.comment; if (c) this.spokenOf.add(c); } try { this.settle(touched); this.catchUp(); } finally { this.before = null; } return true;
   }
   /** Something that others waited for is here now, such as what is on a board. Runs inside a change. */
   retry() { this.stamps(); this.settle(new Map()); }
@@ -309,9 +325,11 @@ export class Shared implements Refs {
 
   /** Whatever the person said, its agent here is given, also when it was said or changed where nobody had heard yet that it has the comment. */
   private catchUp() {
-    const { store } = this; if (this.partly) return; for (const g of this.spokenOf) {
-      const id = this.numberOf("comment", g), c = id === null ? null : store.get<{ to_session: number | null }>("select to_session from comment where id=?", id); if (id === null || !c?.to_session || this.afar(c.to_session) !== null) continue;
-      for (const { of, id: m } of store.catchUp(id)) { const its = this.known("msg", of), gid = its && hash("both", its, JSON.stringify(store.get<{ text: string }>("select text from msg where id=?", m)!.text)); if (gid && this.val(gid, "made") === null) this.know("msg", String(m), gid); }
+    const { store } = this; this.write("spoken", this.partly ? [...this.spokenOf] : null); if (this.partly) return; for (const g of this.spokenOf) {
+      const id = this.numberOf("comment", g), c = id === null ? null : store.get<{ to_session: number | null }>("select to_session from comment where id=?", id); if (id !== null) store.passOn(id); if (id === null || !c?.to_session || this.afar(c.to_session) !== null) continue;
+      // The words its agent has stay where they were said, so a copy of them that the other Mac had set aside isn't needed.
+      const said = store.messages(id).filter(m => m.who === "you"), read = (m: (typeof said)[number]) => store.get<{ text: string }>("select text from given where msg_id=? and session_id=?", m.id, c.to_session)?.text === m.text; for (const m of said) if (!read(m) && said.some(o => o.at === m.at && o.text === m.text && read(o))) store.run("delete from msg where id=?", m.id);
+      for (const { of, id: m } of store.catchUp(id)) { const its = this.known("msg", of), gid = its && hash("both", its, JSON.stringify(store.get<{ text: string }>("select text from msg where id=?", m)!.text)); if (gid && !this.heard(gid)) this.know("msg", String(m), gid); }
     }
     this.spokenOf.clear(); this.stamps(); this.write("n", this.n);
   }
@@ -328,7 +346,7 @@ export class Shared implements Refs {
   private accept(p: Part): boolean {
     this.clock = Math.max(this.clock, p.clock); if (p.design) p.design = this.is(p.design); if (p.project) p.project = this.is(p.project); const r = this.store.get<Part & { seen: string }>("select * from part where gid=? and part=?", p.gid, p.part); if (!r) { this.keep(p); return true; }
     const here: Part = { ...r, seen: JSON.parse(r.seen) }; if (after(p, here)) { this.keep(p); return p.val !== here.val; } if (after(here, p)) return false;
-    const wins = p.val !== here.val ? this.wins(p, here) : null, better = wins ?? later({ clock: p.clock, id: p.mac }, { clock: here.clock, id: here.mac }); if ((p.kind === "comment" || p.kind === "msg") && p.part !== "gone") this.lost.push(better ? here : p); if (better) this.keep(p); return better && p.val !== here.val;
+    const wins = p.val !== here.val ? this.wins(p, here) : null, better = wins ?? later({ clock: p.clock, id: p.mac }, { clock: here.clock, id: here.mac }); if (wins !== null && wins !== later({ clock: p.clock, id: p.mac }, { clock: here.clock, id: here.mac })) this.stands.push(better ? p : here); if ((p.kind === "comment" || p.kind === "msg") && p.part !== "gone") this.lost.push(better ? here : p); if (better) this.keep(p); return better && p.val !== here.val;
   }
   /** Both changed it while neither knew. Null: the later one wins. */
   private wins(p: Part, here: Part): boolean | null {
@@ -387,7 +405,7 @@ export class Shared implements Refs {
           if (THINGS[kind].needs.some(n => p[n] === undefined)) { next.set(gid, kind); continue; }
           this.soften = false;
           try {
-            if ((kind === "board" || kind === "comment") && id !== null) this.note(events, this.designOf(kind, id), ""); /* Where it leaves changes too: the versions there may have it. */ const at = THINGS[kind].put(p, id, this, gid); this.know(kind, at, gid); if (kind === "msg") { const s = store.get<{ clock: number; mac: string }>("select clock, mac from part where gid=? and part='made'", gid)!; this.spoken(gid, s.clock, s.mac); } if (p.gone === false && id === null) for (const [g, k] of this.below(gid, true)) if (!store.get("select 1 from gid where gid=?", g)) next.set(g, k); // It is back, with everything on it.
+            if ((kind === "board" || kind === "comment") && id !== null) this.note(events, this.designOf(kind, id), ""); /* Where it leaves changes too: the versions there may have it. */ const at = THINGS[kind].put(p, id, this, gid); this.know(kind, at, gid); if (kind === "comment" && p.on.board_id && this.known("board", store.get<{ b: number }>("select board_id b from comment where id=?", Number(at))!.b) !== this.is(p.on.board_id)) this.own.push(["comment", at]); if (kind === "msg") { const s = store.get<{ clock: number; mac: string }>("select clock, mac from part where gid=? and part='made'", gid)!; this.spoken(gid, s.clock, s.mac); } if (p.gone === false && id === null) for (const [g, k] of this.below(gid, true)) if (!store.get("select 1 from gid where gid=?", g)) next.set(g, k); // It is back, with everything on it.
             if (!waiting.has(gid) || id === null) more = true; if (this.soften) next.set(gid, kind); this.note(events, this.designOf(kind, at), kind === "comment" ? `comment ${at}` : kind === "page" ? `page ${at}` : kind === "called" ? `page ${at.split("/")[0]}` : kind === "passed" ? `comment ${at.split("/")[0]}` : "");
           } catch (e) { if (!(e instanceof Missing)) throw e; next.set(gid, kind); wait(gid, kind, e.gid); }
         }
@@ -407,7 +425,12 @@ export class Shared implements Refs {
   }
   private note(events: Map<number, Set<string>>, design: number | null | undefined, what: string) { if (!design) return; if (!events.has(design)) events.set(design, new Set()); if (what) events.get(design)!.add(what); }
   private designOf(kind: Kind, id: string): number | null { const r = this.row(kind, id); return r && THINGS[kind].design(r, this); }
+  /** Of a board that is only what a move left for the closed versions, the board itself. */
+  leftOf(gid: unknown): number | null { const of = typeof gid === "string" ? this.val(this.is(gid), "made")?.of : null; return typeof of === "string" ? this.numberOf("board", of) : null; }
+  /** What was said on it goes to the board itself. It was said before all of the move was here. */
+  private bySelf(left: number, board: number): number[] { const ids = this.store.all<{ id: number }>("select id from comment where board_id=? and boards is null", left).map(c => c.id); this.store.run("update decision set board_id=? where board_id=?", board, left); for (const id of ids) this.store.run("update comment set board_id=?, rev=? where id=?", board, this.store.head(board).rev, id); return ids; }
   private drop(kind: Kind, id: string) {
+    if (kind === "board") { const of = this.leftOf(this.known("board", id)); if (of !== null) for (const c of this.bySelf(Number(id), of)) this.own.push(["comment", String(c)]); }
     const { table, key } = THINGS[kind], v = id.split("/"); if (kind === "comment") for (const m of this.store.all<{ id: number }>("select id from msg where comment_id=?", Number(id))) this.drop("msg", String(m.id));
     if (kind === "project") this.store.run("delete from also_in where project_id=?", Number(id)); if (kind === "design" || kind === "board" || kind === "comment") this.store.unknow(kind, Number(id));
     if (kind === "board") for (const t of ["mark", "seen", "page"]) this.store.run(`delete from ${t} where board_id=?`, Number(id));
@@ -532,14 +555,14 @@ export class Shared implements Refs {
       store.run("delete from version where design_id=?", design); store.run("delete from held where design_id=?", design); store.run("delete from gid where kind='version' and id like ?", `${design}/%`); for (const v of want) store.run("insert into version(design_id,n,name,from_n,at,closed_at) values(?,?,?,?,?,?)", design, v.n, v.name, v.from_n, v.at, v.closed_at); for (const [gid, n] of at) this.know("version", `${design}/${n}`, gid);
     }
     const said = (xs: (readonly [unknown, unknown])[]) => xs.map(x => x.join("/")).sort().join(); for (const [i, v] of all.entries()) {
-      const used = new Set<number>(), holds = (v.closed.holds as [string, string][]).map(([b, r]) => this.asLeft(design, this.soft("board", b), this.rev(r), used)); if (holds.some(([b, r]) => !b || !r) || said(holds) === said(store.boards(design, i + 1).map(b => [b.id, b.rev] as const))) continue;
+      const its = (v.closed.holds as [string, string][]).map(([b, r]) => [this.soft("board", b), this.rev(r)] as const), /* Two boards of a version are never shown as one. */ used = new Set(its.map(([b]) => b)), holds = its.map(([b, r]) => this.asLeft(design, b, r, used)); if (holds.some(([b, r]) => !b || !r) || said(holds) === said(store.boards(design, i + 1).map(b => [b.id, b.rev] as const))) continue;
       store.run("delete from held where design_id=? and n=?", design, i + 1); for (const [b, r] of holds.length ? holds : [[0, 0]]) store.run("insert or replace into held values(?,?,?,?)", design, i + 1, b, r);
     }
   }
   /** A board that was moved to another design left a copy behind for the versions it was in. */
-  private asLeft(design: number, board: number | null, rev: number | null, used: Set<number>): readonly [number | null, number | null] {
+  private asLeft(design: number, board: number | null, rev: number | null, used: Set<number | null>): readonly [number | null, number | null] {
     const { store } = this; if (!board || !rev) return [board, rev]; const here = !!store.get("select 1 from board where id=? and design_id=?", board, design);
-    const left = store.all<{ id: number; r: number }>("select b.id, max(r.rev) r from board b join rev r on r.board_id=b.id where b.design_id=? and r.hash=? group by b.id", design, store.hashAt(board, rev)).filter(b => store.get("select 1 from rev where board_id=? and hash is null", b.id)).map(b => { const gid = this.known("board", b.id) ?? "", of = this.val(gid, "made")?.of; return { ...b, gid, of: typeof of === "string" ? this.is(of) : null }; }).sort((a, b) => (a.gid < b.gid ? -1 : 1)), its = this.known("board", board), copy = left.find(b => b.of === its) ?? (here ? undefined : left.find(b => b.of === null && !used.has(b.id))); if (copy) { used.add(copy.id); return [copy.id, copy.r]; }
+    const left = store.all<{ id: number; r: number }>("select b.id, max(r.rev) r from board b join rev r on r.board_id=b.id where b.design_id=? and r.hash=? group by b.id", design, store.hashAt(board, rev)).filter(b => store.get("select 1 from rev where board_id=? and hash is null", b.id)).map(b => { const gid = this.known("board", b.id) ?? "", of = this.val(gid, "made")?.of; return { ...b, gid, of: typeof of === "string" ? this.is(of) : null }; }).sort((a, b) => (a.gid < b.gid ? -1 : 1)), its = this.known("board", board), copy = left.find(b => b.of === its && !used.has(b.id)) ?? (here ? undefined : left.find(b => b.of === null && !used.has(b.id))); if (copy) { used.add(copy.id); return [copy.id, copy.r]; }
     return [board, rev];
   }
   private repair(): Map<string, string> {
@@ -559,9 +582,9 @@ export class Shared implements Refs {
       if (!had || loser !== x) store.run("update comment set n=? where id=?", want, c.id); store.run("update design set next_comment=max(next_comment,?) where id=?", want + 1, c.design_id);
     }
     // Something was said about a board on one Mac while it was moved on another: it goes along, once all that the other one says is here.
-    if (!this.partly) store.astray();
+    if (!this.partly) { for (const b of store.all<{ id: number }>("select distinct b.id from comment c join board b on b.id=c.board_id join rev r on r.board_id=b.id where r.hash is null")) { const of = store.head(b.id).hash === null ? this.leftOf(this.known("board", b.id)) : null; if (of !== null) this.bySelf(b.id, of); } store.astray(); }
     for (const p of new Map(this.both.splice(0).map(p => [`${p.gid} ${p.val}`, p])).values()) {
-      const gid = hash("both", p.gid, p.val), val = JSON.parse(p.val); if (this.val(gid, "made") !== null || store.get("select 1 from gid where gid=?", gid)) continue; const made = this.val(p.gid, "made"); if (!made) continue;
+      const gid = hash("both", p.gid, p.val), val = JSON.parse(p.val); if (this.heard(gid) || store.get("select 1 from gid where gid=?", gid)) continue; const made = this.val(p.gid, "made"); if (!made) continue;
       if (p.kind === "version") { this.stamp(gid, "version", "made", JSON.stringify({ ...made, turn: val.at }), p.clock); this.stamp(gid, "version", "closed", p.val, p.clock); store.run("update part set design=(select design from part where gid=?1 limit 1), project=(select project from part where gid=?1 limit 1) where gid=?2", p.gid, gid); const d = this.numberOf("design", made.design); if (d !== null) this.changed.add(d); continue; }
       const m = store.get<Row>("select m.* from msg m join gid g on g.kind='msg' and cast(g.id as integer)=m.id where g.gid=?", p.gid); if (!m) continue; const id = store.fresh("msg"); this.know("msg", String(id), gid); store.run("insert into msg(id,comment_id,who,text,options,at) values(?,?,?,?,?,?)", id, m.comment_id, m.who, val, m.options, m.at);
     }

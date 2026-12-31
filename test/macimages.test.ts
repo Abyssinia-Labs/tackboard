@@ -24,6 +24,10 @@ two("a small one waits at the relay with its board, a large one comes when both 
   await until(() => [...h.r.held.values()].some(n => n > 290_000), 5000); await a.s.kill(15); await b.s.up(); await until(() => here(b, small.name), 5000); expect(same(b, small)).toBe(true); expect(here(b, large.name)).toBe(false); expect(await b.html("loaf/order-page/oven")).toContain(large.name);
   expect((await fetch(`${b.s.at}/image/${large.name}`)).headers.get("cache-control")).toBe("no-store"); await a.s.up(); await until(() => here(b, large.name), 8000); expect(same(b, large)).toBe(true);
 });
+two("one that waits to go to the relay stays when its project is only for this Mac by then", async (h, a, b) => {
+  await a.draw(); await h.connect(); await b.s.kill(15); await until(async () => !(await a.macs()).macs[0].here); const one = image(a, "bread.png", 300_000); let asked = 0; h.r.asked = async n => { if (n > 290_000 && !asked++) await a.post("only-here", { ref: "loaf", on: true }); };
+  await a.draw("Order page", "bread", shows(one.at)); await until(() => asked > 0, 5000); await Bun.sleep(500); expect(Math.max(0, ...h.r.held.values())).toBeLessThan(290_000); h.r.asked = null; await b.s.up(); await until(async () => (await a.macs()).macs[0].here, 8000); await h.level(); await Bun.sleep(300); expect(here(b, one.name)).toBe(false); await a.post("only-here", { ref: "loaf", on: false }); await until(() => here(b, one.name), 6000); expect(same(b, one)).toBe(true);
+});
 two("one that changed on the way or isn't there is never shown", async (h, a, b) => {
   const one = image(a, "bread.png", 40_000), two = image(a, "oven.png", 50_000); await a.draw("Order page", "basket", shows(one.at)); await a.draw("Order page", "oven", shows(two.at)); writeFileSync(`${a.s.home}/images/${one.name}`, PNG); await h.connect(); await until(() => here(b, two.name)); await Bun.sleep(300); expect(here(b, one.name)).toBe(false); expect(await b.html()).toContain(one.name);
 });
