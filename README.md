@@ -53,11 +53,13 @@ To try things without touching your designs or your agents' settings: `TACKBOARD
 ### Making a release
 
 1. Raise `version` in `package.json`, commit, and write what is new in a Markdown file. The app shows that text to people before they install.
-2. `sh mac/release.sh <notes.md>` signs the app, has Apple check it, and leaves `Tackboard.zip` and `appcast.xml` in `out/release`. It publishes nothing. The secrets come from Kist, a vault on this Mac; the script names them.
-3. Publish both files with the command it prints. Installed apps read `appcast.xml` from the newest release, so a release without it stops updates until the next one.
+2. `sh mac/release.sh <notes.md>` signs the app, has Apple check it, and leaves `Tackboard.dmg`, `Tackboard.zip` and `appcast.xml` in `out/release`. It publishes nothing. It needs Python 3.10 or later, for the disk image. The secrets come from Kist, a vault on this Mac; the script names them.
+3. Publish all three files with the command it prints. `Tackboard.dmg` is what people download. Installed apps read `appcast.xml` from the newest release and update from the zip, so a release without them stops updates until the next one.
 4. Put the version and the checksum it prints into the Homebrew entry.
 
 The private half of the update key signs every version, and `mac/update-key.pub` is the public half that goes into the app. Lose the private one, and installed apps can't be updated any more.
+
+`sh mac/dmg.sh <Tackboard.app> <Tackboard.dmg>` makes only the disk image, from any build. `mac/window.swift` draws the window behind the icons, and `mac/window.py` says where they are.
 
 To try an update, set `TACKBOARD_FEED` to an address on your Mac and `TACKBOARD_UPDATE_KEY` to the public half of a key from `swift mac/key.swift new`, make a practice app, and write its list with `mac/feed.sh`.
 
