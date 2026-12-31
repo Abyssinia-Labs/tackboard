@@ -20,14 +20,14 @@ const dice = (seed: number) => { let s = seed * 2654435761 >>> 0; return (n: num
 
 /** Where two of the same shape are not the same. */
 const differs = (a: any, b: any, at = ""): string[] => (a && b && typeof a === "object" && typeof b === "object" ? [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap(k => differs(a[k], b[k], `${at}/${a[k]?.slug ?? b[k]?.slug ?? k}`)) : a === b ? [] : [`${at}: ${JSON.stringify(a)} | ${JSON.stringify(b)}`]);
-/** By a clock of its own, so an order is the same each time. */
-async function life(...x: Parameters<typeof lives>) { const now = Date.now; let t = 1.8e12; Date.now = () => (t += 1); try { await lives(...x); } finally { Date.now = now; } }
+/** By a clock and with names of its own, so an order is the same each time. */
+async function life(...x: Parameters<typeof lives>) { const now = Date.now, id = crypto.randomUUID; let t = 1.8e12, n = 0; Date.now = () => (t += 1); crypto.randomUUID = () => `${++n}-0-0-0-0`; try { await lives(...x); } finally { Date.now = now; crypto.randomUUID = id; } }
 /** One order of events. `back`: a Mac is also set back to a copy of itself, which may lose what nobody else had. */
 async function lives(seed: number, count: number, steps: number, back: boolean) {
   const roll = dice(seed), pick = <T>(xs: T[]): T | undefined => xs[roll(xs.length || 1)], log: string[] = []; let n = 0, ids = 0, on = true; const word = () => `w${seed}x${++n}`;
   const ms: Mac[] = NAMES.slice(0, count).map(name => new Mac(name)), begin = async () => { for (const m of ms) await m.tx(() => m.shared.begin(`${m.name}-${++ids}`, `-${m.name[0]!.toLowerCase()}${ids}`)); on = true; }; macs.push(...ms);
   // What has to be there in the end.
-  const closed = new Map<string, string>(), said = new Map<string, { done: boolean }>(), gone = new Set<string>(); type Knows = { m: string; by: number; ref: string; gid: string }; let knows: Knows[] = [];
+  const closed = new Map<string, string>(), said = new Map<string, { done: boolean }>(), gone = new Set<string>(), given = new Map</** The comment, by when it was written. */ number, Set<string>>(); type Knows = { m: string; by: number; ref: string; gid: string }; let knows: Knows[] = [];
   const copies = new Map<Mac, { dir: string }>();
   const project = (m: Mac) => pick(m.store.projects()), design = (m: Mac) => pick(m.store.projects().flatMap(p => m.store.designs(p.id).map(d => ({ d, ref: `${p.slug}/${d.slug}` })))), board = (m: Mac) => { const x = design(m), b = x && pick(m.store.boards(x.d.id)); return b && { ...x, b, at: `${x.ref}/${b.slug}` }; };
   const some = (m: Mac, b: number) => { const { doc } = m.store.head(b); return pick(doc.nodes.filter(n => n.id && /^<(h1|p|i)/.test(doc.html.slice(n.start, n.start + 3))))?.id ?? undefined; };
@@ -54,8 +54,10 @@ async function lives(seed: number, count: number, steps: number, back: boolean) 
     [2, "moves a board", async m => { const x = board(m), to = design(m); if (x && to) await m.tx(s => s.move(x.at, { design: to.ref })); }],
     [1, "renames", async m => { const x = board(m); if (x) await m.tx(s => s.rename(roll(2) ? x.at : x.ref, word())); }],
     [1, "archives", async m => { const x = board(m); if (x) await m.tx(s => s.putAway(roll(3) ? x.at : x.ref, true)); }],
+    [2, "reads", async m => { const x = board(m), by = agent(m); if (x && by) await learns(m, by, x.at, x.b.id); }],
+    [2, "changes what was sent", async m => { const c = pick(m.store.all<Comment>("select * from comment where state='sent' and handed_at is null and undo_to is null and withdrawn is null")), was = c ? m.store.messages(c.id).map(x => x.text) : []; if (!c) return; const text = word(); await m.tx(s => s.editDraft(c, { text })); const now = m.store.messages(c.id).map(x => x.text); for (const t of was) if (!now.includes(t)) over(t); said.set(text, { done: false }); }],
     [1, "sends", async m => { const x = board(m), to = anyone(m), text = word(); if (x && to) { await m.tx(s => { const c = s.comment(x.d, x.b, { el: some(m, x.b.id), text, state: "waiting", to }); return s.sendReview(x.d, [[c.id, to]]); }); said.set(text, { done: false }); } }],
-    [2, "answers", async m => { const by = agent(m), c = by && pick(m.store.waitingFor(by)); if (!by || !c) return; await m.tx(s => s.handed(s.waitingFor(by))); const now = m.store.get<Comment>("select * from comment where id=?", c.id)!, text = word(); await m.tx(s => s.answer(now, by, { state: roll(2) ? "done" : "question", text })); said.set(text, { done: false }); }],
+    [2, "answers", async m => { const by = agent(m), c = by && pick(m.store.waitingFor(by)); if (!by || !c) return; for (const t of m.store.waitingFor(by)) { const has = given.get(t.at) ?? new Set(); for (const x of m.store.messages(t.id)) { has.add(x.text); const w = said.get(x.text); if (w) w.done = false; } given.set(t.at, has); } await m.tx(s => s.handed(s.waitingFor(by))); const now = m.store.get<Comment>("select * from comment where id=?", c.id)!, text = word(); await m.tx(s => s.answer(now, by, { state: roll(2) ? "done" : "question", text })); said.set(text, { done: false }); }],
     [2, "hands over a design", async m => { const x = design(m), to = anyone(m); if (x && to) await m.tx(s => s.handOver(x.d, { boards: s.boards(x.d.id).filter(() => roll(3)).map(b => b.slug), to, note: roll(2) ? word() : "" })); }],
     [1, "takes a build back", async m => { const x = design(m); if (x) await m.tx(s => s.callOff(x.d)); }],
     [3, "builds a page", async m => { const by = agent(m), t = by && pick(m.store.toBuild(by)); if (!by || !t) return; const x = m.store.projects().flatMap(p => m.store.designs(p.id)).flatMap(d => m.store.boards(d.id).map(b => ({ d, b }))).find(x => x.b.id === t.board_id); await m.tx(s => s.gotPages([t], true)); if (x && roll(4)) await m.tx(s => s.built(x.d, x.b, by, roll(3) ? { state: "built", text: word(), picture: { image: `${"a".repeat(40)}.png`, w: 400, h: 300 } } : { state: "question", text: word() })); }],
@@ -88,6 +90,8 @@ async function lives(seed: number, count: number, steps: number, back: boolean) 
     }
     if (!on) await begin(); log.push("the end"); await level(); same("at the end"); if (back) return;
     for (const m of ms) {
+      // Whatever the person said about a comment that isn't waiting to go out, its agent was given.
+      for (const c of m.store.all<Comment>("select * from comment where state in ('working','asked','done') and withdrawn is null")) { const has = given.get(c.at); for (const x of m.store.messages(c.id)) if (x.who === "you" && !has?.has(x.text)) throw new Error(`Nobody was given ${x.text} on ${m.name}, and it is ${c.state}.`); }
       const vs = new Map(m.store.all<{ design_id: number; n: number; name: string }>("select design_id, n, name from version where closed_at is not null").map(v => [v.name, m.store.boards(v.design_id, v.n).map(b => b.hash).sort().join()])); for (const [name, held] of closed) expect(vs.get(name), `version ${name} on ${m.name}`).toBe(held);
       const texts = m.store.all<{ text: string }>("select text from msg").map(x => x.text), has = new Set(texts); for (const [text, x] of said) { if (!x.done && !has.has(text)) { const lost = m.store.get<{ gid: string }>("select gid from part where kind='msg' and part='text' and val=?", JSON.stringify(text)), of = lost && m.shared.val(lost.gid, "made")?.comment; if (!of || m.shared.val(m.shared.is(of), "gone") !== true) throw new Error(`${text} is lost on ${m.name}.`); } if (texts.filter(t => t === text).length > 1) throw new Error(`${text} is there twice on ${m.name}.`); }
     }

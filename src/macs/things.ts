@@ -119,7 +119,7 @@ export const THINGS: Record<Kind, Thing> = {
   },
   board: {
     table: "board", key: ["id"], needs: ["made", "in", "name", "slug", "size"], mark: r => `${r.id}`, design: r => r.design_id,
-    read: (r, x) => ({ made: { at: x.store.get<{ at: number }>("select at from rev where board_id=? order by rev limit 1", r.id)?.at ?? 0, /** Where it was drawn. It only is the same as another one with its address if it was never moved there. */ in: x.g("design", r.design_id), ...(x.store.get("select 1 from moved where board_id=?", r.id) ? { moved: true } : {}) }, in: x.g("design", r.design_id), slug: r.slug, name: r.name, size: { w: r.w, h: r.h }, sort: r.sort, look: { look: r.look, yours: r.look_yours, why: r.why }, ...tidied(x, "board", r.id) }),
+    read: (r, x) => { const left = x.store.get<{ b: number }>("select board_id b from moved where design_id=? and json_extract(was, '$.ghost')=?", r.design_id, r.id); return { made: { at: x.store.get<{ at: number }>("select at from rev where board_id=? order by rev limit 1", r.id)?.at ?? 0, /** Where it was drawn. It only is the same as another one with its address if it was never moved there. */ in: x.g("design", r.design_id), ...(x.store.get("select 1 from moved where board_id=?", r.id) ? { moved: true } : {}), /** What stayed for the versions when that board was moved. */ ...(left ? { of: x.g("board", left.b) } : {}) }, in: x.g("design", r.design_id), slug: r.slug, name: r.name, size: { w: r.w, h: r.h }, sort: r.sort, look: { look: r.look, yours: r.look_yours, why: r.why }, ...tidied(x, "board", r.id) }; },
     put: (p, id, x, gid) => { const design = x.l("design", p.in); return tidy(x, "board", set(x, "board", id, { design_id: design, slug: free(x, "board", "design_id=? and", [design], id, p.slug, gid), name: p.name, w: p.size.w, h: p.size.h, sort: p.sort ?? 0, look: nul(p.look?.look), look_yours: nul(p.look?.yours), why: nul(p.look?.why) }), p); },
   },
   // Only closed ones. Each is a thing of its own, and its number says how many were closed before it, on any Mac. See `versions` in shared.ts.
@@ -136,7 +136,7 @@ export const THINGS: Record<Kind, Thing> = {
   rev: {
     table: "rev", key: ["board_id", "rev"], needs: ["made"], mark: r => `${r.at} ${r.hash}`, design: (r, x) => boardDesign(x, r.board_id),
     // `up`: what it was drawn on. `clock` is put in when it gets its stamp.
-    read: (r, x) => { const up = x.store.get<{ rev: number }>("select rev from rev where board_id=? and rev<? order by rev desc limit 1", r.board_id, r.rev); return { made: { board: x.g("board", r.board_id), up: up ? [revAt(x, r.board_id, up.rev)] : [], hash: r.hash, at: r.at }, v: r.version, by: x.g("session", r.session_id) }; },
+    read: (r, x) => { const up = x.store.get<{ rev: number }>("select rev from rev where board_id=? and rev<? order by rev desc limit 1", r.board_id, r.rev), by = x.g("session", r.session_id); return { made: { board: x.g("board", r.board_id), up: up ? [revAt(x, r.board_id, up.rev)] : [], hash: r.hash, at: r.at, /** Somebody drew it. Who comes on its own, and may come later. */ ...(by !== null && { signed: true }) }, v: r.version, by }; },
     put: () => { throw new Error("Revisions are put in place board by board."); },
   },
   variant: {

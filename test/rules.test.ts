@@ -1,5 +1,8 @@
 /** The rules two Macs go by, each tried in the way a person would run into it. What happens in any order is in together.test.ts. */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Claims } from "../src/macs/claims";
 import type { Macs } from "../src/macs/macs";
 import { type Comment, type Told, TwoOf } from "../src/store";
@@ -149,4 +152,65 @@ test("a comment isn't kept from its agent for changes that no Mac has any more",
 test("a person says that two projects are one: an agent that worked in either still gets to its own board", async () => {
   const a = mac("Studio"), x = await a.agent("x"); for (const p of ["Loaf", "Cafe"]) { await a.repo(p); const d = await a.design("Order", p); await a.write(d, "Pay", `<h1>In ${p}</h1>`, x.id); await a.tx(s => s.visit(d.id, x.id)); await Bun.sleep(3); } const b = mac("Air"); await a.begin(); await b.begin(); await meet(a, b); const [p, q] = a.store.projects(); await a.tx(() => a.shared.isSame(p!.id, q!.id)); await meet(a, b); alike(a, b);
   for (const p of ["Loaf", "Cafe"]) { let html = `In ${p}`; try { html = a.store.head(a.store.resolve(`${p.toLowerCase()}/order/pay`, x.id).board!.id).doc.html; } catch (e) { if (!(e instanceof TwoOf)) throw e; } expect(html).toContain(`In ${p}`); }
+});
+
+/* ---- found by the third review ---- */
+
+/** Both ways, whichever Mac speaks first. */
+const eachWay = async (f: (meets: (a: Mac, b: Mac) => Promise<void>) => Promise<void>) => { await f(async (a, b) => { await carry(a, b); await meet(a, b); }); await f(async (a, b) => { await carry(b, a); await meet(a, b); }); };
+
+test("an agent that only read a board hears that its address is another one now", async () => {
+  const a = mac("Studio"), b = mac("Air"); await a.agent("x"); for (const m of [a, b]) { await m.repo("Loaf", `of ${m.name}`); await m.write(await m.design("Order"), "Pay", `<h1>By ${m.name}</h1>`); await Bun.sleep(3); }
+  const y = await b.agent("y"); expect(b.store.resolve("loaf/order/pay", y.id).board).toBeTruthy(); await a.begin(); await b.begin(); await meet(a, b); alike(a, b); expect(() => b.store.resolve("loaf/order/pay", y.id)).toThrow(TwoOf);
+});
+test("a comment that was written while its board was moved goes along, and its agent answers that one", () => eachWay(async meets => {
+  const { a, b, one } = await pair(), menu = await a.design("Menu"); await a.write(menu, "List", BOARD, one.id); await say(a, "Older", null, "loaf/menu/list"); await meet(a, b);
+  await a.tx(s => s.move("loaf/order-page/basket", { design: "loaf/menu" })); await say(b, "Rounder", session(b, one.task!)); await meets(a, b); alike(a, b);
+  const c = row(a, "Rounder"); expect(c.design_id).toBe(menu.id); expect(c.n).not.toBe(row(a, "Older").n); expect(a.store.resolve(`loaf/menu#c${c.n}`, one.id).comment!.id).toBe(c.id); expect(b.store.resolve("loaf/order-page#c1").comment!.id).toBe(row(b, "Rounder").id);
+}));
+test("what was said about several boards stays with the others when one of them was moved meanwhile", () => eachWay(async meets => {
+  const { a, b, d, e, one } = await pair(); await a.design("Menu"); await a.write(d, "Pay", BOARD, one.id); await meet(a, b); await a.tx(s => s.move("loaf/order-page/basket", { design: "loaf/menu" })); await b.tx(s => s.commentAll(e, ["basket", "pay"], { text: "Calmer", state: "note" })); await meets(a, b); alike(a, b);
+  for (const m of [a, b]) { const c = row(m, "Calmer"); expect(c.design_id).toBe(m.at("loaf/order-page").design.id); expect(m.store.aboutNow(c).boards.map(x => x.slug)).toEqual(["pay"]); expect(JSON.parse(c.boards!)).toHaveLength(1); }
+}));
+test("going back to a version doesn't touch a board that is in another design by now", () => eachWay(async meets => {
+  const { a, b, d, one } = await pair(); await a.write(d, "Pay", BOARD, one.id); await a.write(await a.design("Menu"), "List", BOARD, one.id); await meet(a, b); const was = a.html("loaf/order-page/basket");
+  await a.tx(s => s.closeVersion(d, "First")); await b.tx(s => s.move("loaf/order-page/basket", { design: "loaf/menu" })); await meets(a, b); await b.edit("loaf/menu/basket", [{ el: el(b, "<h1", "loaf/menu/basket"), text: "Newer" }]); await meet(a, b);
+  const y = await a.agent("y"); a.store.resolve("loaf/order-page/basket", y.id); await a.tx(s => s.goOnFrom(d, 1)); await meet(a, b); alike(a, b);
+  for (const m of [a, b]) { expect(m.html("loaf/menu/basket")).toContain("Newer"); expect(m.store.boards(m.at("loaf/order-page").design.id).map(x => x.slug).sort()).toEqual(["basket", "pay"]); expect(m.html("loaf/order-page/basket").replace(/ data-id="[^"]*"/g, "")).toBe(was.replace(/ data-id="[^"]*"/g, "")); } expect(() => a.store.resolve("loaf/order-page/basket", y.id)).toThrow(TwoOf);
+}));
+test("a board that is moved back leaves alone what a version had brought back in its place", async () => {
+  const { a, b, d } = await pair(); await a.design("Menu"); await a.tx(s => s.closeVersion(d, "First")); await a.tx(s => s.move("loaf/order-page/basket", { design: "loaf/menu" })); await a.tx(s => s.goOnFrom(d, 1)); await a.edit("loaf/order-page/basket", [{ el: el(a, "<h1"), text: "Its own" }]); await a.tx(s => s.closeVersion(d, "Second")); const was = a.store.boards(d.id, 3).map(x => x.hash);
+  await a.tx(s => s.putAway("loaf/order-page/basket", true)); await a.tx(s => s.move("loaf/menu/basket", { design: "loaf/order-page" })); await meet(a, b); alike(a, b); expect(was).toHaveLength(1); for (const m of [a, b]) expect(m.store.boards(m.at("loaf/order-page").design.id, 3).map(x => x.hash)).toEqual(was);
+});
+test("words that were changed after the agent had them go to it as well", () => eachWay(async meets => {
+  for (const answered of [true, false]) {
+    const { a, b, one } = await pair(), ca = claims([a, b]).of(a); await say(b, "Make it red", session(b, one.task!)); await meet(a, b); await change(b, "Make it red", "Make it blue"); expect(await given(a, ca, one.id)).toEqual(["Make it red"]); if (answered) await a.tx(s => s.answer(row(a, "Make it red"), one.id, { state: "done", text: "Made it red" }));
+    await meets(a, b); alike(a, b); for (const m of [a, b]) expect(m.store.messages(row(m, "Make it red").id).map(x => x.text)).toEqual(["Make it red", ...(answered ? ["Made it red"] : []), "Make it blue"]); expect(row(b, "Make it red").state).toBe("sent"); expect(await given(a, ca, one.id)).toEqual(["Make it red"]); await meet(a, b); alike(a, b); expect(await given(a, ca, one.id)).toEqual([]);
+  }
+}));
+test("words that were changed before the agent had them just change", () => eachWay(async meets => {
+  const { a, b, one } = await pair(), ca = claims([a, b]).of(a); await say(b, "Make it red", session(b, one.task!)); await meet(a, b); await change(b, "Make it red", "Make it blue"); await meets(a, b); alike(a, b); expect(await given(a, ca, one.id)).toEqual(["Make it blue"]); await meet(a, b); expect(a.store.messages(row(a, "Make it blue").id)).toHaveLength(1);
+}));
+test("after a Mac was set back, a new agent isn't taken for the one that the copy didn't have", async () => {
+  const { a, b, d } = await pair(); for (const m of [a, b]) await m.tx(() => m.shared.awake()); await meet(a, b); const copy = mkdtempSync(join(tmpdir(), "tackboard-mac-")); a.store.db.query("vacuum into ?").run(join(copy, "boards.db"));
+  const start = (m: Mac, task: string) => m.tx(s => { const x = s.session("claude", null, "/work", task); s.visit(d.id, x.id); return x; }); await start(a, "First"); await meet(a, b); await say(b, "For the first", session(b, "First"));
+  const c = mac("Studio", copy); await c.tx(() => c.shared.awake()); const second = await start(c, "Second"), me = c.shared.me.id, fork = c.shared.fork(b.shared.had[me]!, b.shared.eras(me)); await c.tx(() => c.shared.renew("id-again", fork!)); await meet(b, c); alike(b, c);
+  expect(c.store.waitingFor(second.id)).toEqual([]); expect(b.store.get("select task from session where id=?", row(b, "For the first").to_session)).toEqual({ task: "First" });
+});
+test("a version keeps two boards that look the same, also after both were moved", () => eachWay(async meets => {
+  const a = mac("Studio"), b = mac("Air"); for (const m of [a, b]) await m.repo(); const d = await a.design("Order page"); for (const n of ["Basket", "Another"]) await a.write(d, n, BOARD); await a.design("Menu"); await a.begin(); await b.begin(); await meet(a, b); const [x, y] = a.store.boards(d.id); expect(x!.hash).toBe(y!.hash); await a.tx(s => s.closeVersion(d, "First")); await meets(a, b);
+  for (const n of ["basket", "another"]) { await a.tx(s => s.move(`loaf/order-page/${n}`, { design: "loaf/menu" })); await meets(a, b); } alike(a, b); for (const m of [a, b]) expect(m.store.boards(m.at("loaf/order-page").design.id, 1).map(x => x.slug).sort()).toEqual(["another", "basket"]);
+}));
+test("two drawings are put together once it is known who drew them", async () => {
+  const { a, b, one } = await pair(), two = await b.agent("two"); await meet(a, b); await b.edit("loaf/order-page/basket", [{ el: el(b, "<h1"), text: "By b" }], two.id); await Bun.sleep(3); await a.edit("loaf/order-page/basket", [{ el: el(a, "<h1"), text: "By a" }], one.id);
+  await carry(a, b, 1); await meet(a, b); alike(a, b); for (const m of [a, b]) expect(looks(m)[0]!.designs[0]!.boards[0]!.by).toBe(one.task!);
+});
+test("when both changed the words, and one was given to the agent, the other goes to it as well", () => eachWay(async meets => {
+  for (const later of ["a", "b"]) {
+    const { a, b, one } = await pair(), ca = claims([a, b]).of(a); await say(b, "Red", session(b, one.task!)); await meet(a, b); for (const m of later === "a" ? [b, a] : [a, b]) { await change(m, "Red", m === a ? "Green" : "Blue"); await Bun.sleep(3); } expect(await given(a, ca, one.id)).toEqual(["Green"]); await a.tx(s => s.answer(row(a, "Green"), one.id, { state: "done", text: "Made it green" }));
+    await meets(a, b); alike(a, b); for (const m of [a, b]) expect(m.store.messages(row(m, "Green").id).map(x => x.text).sort()).toEqual(["Blue", "Green", "Made it green"]); expect(row(a, "Green").state).toBe("sent"); expect(await given(a, ca, one.id)).toHaveLength(1); await meet(a, b); alike(a, b); expect(await given(a, ca, one.id)).toEqual([]);
+  }
+}));
+test("a comment that is brought back is on its board, also when that was moved while it was gone", async () => {
+  const { a, b, d } = await pair(); await a.design("Menu"); await say(a, "Rounder"); await remove(a, "Rounder"); await a.tx(s => s.move("loaf/order-page/basket", { design: "loaf/menu" })); await undoDelete(a); expect(row(a, "Rounder").design_id).not.toBe(d.id); await meet(a, b); alike(a, b); expect(b.store.resolve("loaf/order-page#c1").comment!.id).toBe(row(b, "Rounder").id);
 });
