@@ -10,7 +10,7 @@ import type { Coming } from "./cargo";
 import type { Peer } from "./circle";
 import type { Macs } from "./macs";
 import type { Piece } from "./pictures";
-import type { Part } from "./shared";
+import { type Part, erasOf } from "./shared";
 import { Talk } from "./talk";
 
 /** So much goes at once, and so many of those before the other one has said that it saved them. */
@@ -39,7 +39,7 @@ export class Link {
   get p(): Peer { return this.m.circle.get(this.id)!; }
   private get there() { return this.m.links.get(this.id) === this; }
   private ends = (): Ends => { const me = this.m.me!; return me < this.id ? { group: this.m.group!, host: this.id, guest: me } : { group: this.m.group!, host: me, guest: this.id }; };
-  private head = (): Head => { const { shared, circle } = this.m; this.offered = JSON.stringify(shared.had) + this.m.whole; return { v: TALK, app: VERSION, name: this.m.name, self: shared.me.id, had: shared.had, names: circle.names(), key: toText(this.m.key!.pub), whole: this.m.whole }; };
+  private head = (): Head => { const { shared, circle } = this.m; this.offered = JSON.stringify(shared.had) + this.m.whole; return { v: TALK, app: VERSION, name: this.m.name, self: shared.me.id, had: shared.had, names: circle.names(), key: toText(this.m.key!.pub), whole: this.m.whole, /** Which of its runs this Mac's copy of its changes is from. */ eras: shared.eras(this.p.self) }; };
 
   /* ---- the locked line ---- */
 
@@ -73,7 +73,8 @@ export class Link {
   private opened(h: Head) {
     const { circle, shared } = this.m, knew = this.p.had[this.m.shared.me.id] ?? 0, had = numbers(h.had), self = String(h.self); this.going = []; this.newer = Number(h.v) > TALK; for (const [mac, name] of Object.entries((h.names ?? {}) as Record<string, string>).slice(0, 50)) if (typeof name === "string" && mac !== shared.me.id) circle.name(mac, name.slice(0, 60));
     circle.set(this.id, { name: String(h.name).slice(0, 60), app: String(h.app).slice(0, 20), self, seen: Date.now(), had, key: fromText(h.key) ?? this.p.key, whole: h.whole === true, top: Math.max(self === this.p.self ? this.p.top : 0, had[self] ?? 0), ...(this.m.me! < this.id && this.p.old && { old: null }) }); circle.name(self, this.p.name);
-    if ((had[shared.me.id] ?? 0) > (shared.had[shared.me.id] ?? 0)) { void this.m.again(knew); return; } // It knows more of this Mac than this Mac does, which came back from a copy.
+    // It knows something else of this Mac than this Mac does, or more, so this one came back from a copy.
+    const theirs = had[shared.me.id] ?? 0, mine = shared.had[shared.me.id] ?? 0, fork = shared.fork(theirs, erasOf(h.eras)); if (fork !== null || theirs > mine) { void this.m.again(fork ?? Math.min(knew, mine)); return; }
     if (this.p.lent && this.m.me! > this.id) { const psk = random(32); this.mine = psk; void this.talk!.say({ psk: toText(psk) }); }
     this.told = this.offered; this.said(); /* Something may have come in since it said hello. */ this.m.opened(this); this.first(); this.pump(); this.want(); this.m.host.changed();
   }
@@ -121,6 +122,7 @@ export class Link {
     const { shared, cargo, circle, store } = this.m; if (!this.there) return true; this.m.spoke();
     if (h.b) {
       const { b, bodies } = cargo.open(body); let took = false; await store.tx(() => { if (!shared.on) return; cargo.bring(bodies); took = shared.take(b); if (!took) return; for (const p of b.parts) this.m.pictures.scan(p.val); this.m.early.merge(); }); if (!took && this.talk) return true;
+      if (shared.wasSplit) this.m.anew(); // It has less of a Mac than the others were told. They hear that when their lines open.
       if (took && h.all) this.m.knownOf(this, [b.mac]); if (took) { this.m.took(this, b.parts as Part[]); this.said(); this.want(); } return took || b.to <= (shared.had[b.mac] ?? 0);
     }
     if (h.had) {
@@ -175,7 +177,7 @@ export class Link {
   }
   /** What the boards that wait there show. They can also go when there is no room. */
   private async fillPictures() {
-    const { shared, cargo, pictures } = this.m, me = shared.me.id; for (const name of pictures.toLeave(this.id, me, this.p.had[me] ?? 0, h => cargo.html(h))) {
+    const { shared, cargo, pictures } = this.m, me = shared.me.id; for (const name of pictures.toLeave(this.id, me, this.p.had[me] ?? 0, h => cargo.html(h), p => shared.isCut(p))) {
       if (this.talk || !this.there || !this.m.ready) return; let from = 0, size = 1; const all: Bytes[] = []; while (from < size) { const x = await pictures.give(name, from); if (!x || !x.body.length) return; all.push(x.body); from += x.body.length; size = x.head.size; }
       if (!Array.isArray(await this.box({ pic: name, from: 0, size }, join(...all), SORT.picture))) return; pictures.has(this.id, name);
     }

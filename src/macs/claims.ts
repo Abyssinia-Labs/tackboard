@@ -15,12 +15,12 @@ type Thing = { id: string; session: number; at: number };
 export class Claims {
   /** What this Mac can't say whether another one has it, and for whom it is. */ readonly unsure = new Map<string, number>();
   private mine = new Set<string>(); private known: number; private late: Timer | null = null;
-  constructor(private m: Macs) { this.known = m.shared.on ? (m.shared.had[m.shared.me.id] ?? 0) : 0; }
+  constructor(private m: Macs) { m.store.db.exec("create table if not exists doubt(comment_id integer primary key, was integer not null)"); this.known = m.shared.on ? (m.shared.had[m.shared.me.id] ?? 0) : 0; }
 
   private stamp(t: Thing): { gid: string; mac: string; n: number; key: string; phone: boolean } | null {
     const { store, shared } = this.m, page = t.id.startsWith("p"), gid = store.get<{ gid: string }>("select gid from gid where kind=? and id=?", page ? "page" : "comment", page ? t.id.slice(1) : t.id)?.gid, p = gid && store.get<{ mac: string; n: number; val: string }>("select mac, n, val from part where gid=? and part=?", gid, page ? "is" : "state"); if (!p) return null; void shared;
     // Each time somebody is asked is one round, and each round goes to one agent.
-    const v = JSON.parse(p.val), phone = v.phone === "first"; return { gid: gid!, mac: p.mac, n: p.n, phone, key: hash(`${gid} ${page ? `${v.build_id} ${JSON.parse(v.talk ?? "[]").length}` : phone ? "first" : v.asked_at}`) };
+    const v = JSON.parse(p.val), phone = v.phone === "first"; return { gid: gid!, mac: p.mac, n: p.n, phone, key: hash(`${gid} ${page ? `${v.build_id} ${(v.talk as unknown[] | null)?.length ?? 0}` : phone ? "first" : v.asked_at}`) };
   }
   /** Another Mac may know of it. */
   private told(s: { mac: string; n: number; phone: boolean }) { const me = this.m.shared.me.id; return s.phone /* It may have offered it to another Mac first, which fell asleep. */ || s.mac !== me || s.n <= this.known || [...this.m.links.values()].some(l => l.reached >= s.n); }
@@ -31,11 +31,19 @@ export class Claims {
     const ok = await Promise.all([...cs.map(c => (c.handed_at !== null ? true : this.one({ id: String(c.id), session: c.to_session!, at: c.updated }))), ...ps.map(p => (p.handed_at !== null ? true : this.one({ id: `p${p.board_id}`, session: p.to_session!, at: p.updated })))]);
     return [cs.filter((_, i) => ok[i]), ps.filter((_, i) => ok[cs.length + i])];
   }
+  /** The agent that this comment was with when the person gave it away, and nobody could say whether it had it. */
+  private doubt(id: string): number | null { return /^\d+$/.test(id) ? this.m.store.get<{ was: number }>("select was from doubt where comment_id=?", Number(id))?.was ?? null : null; }
   private async one(t: Thing): Promise<boolean> {
-    const s = this.stamp(t); if (!s || !this.told(s) || this.mine.has(s.key)) { this.sure(t.id); return true; }
-    const who = await this.ask(s.key); if (who === "me") { this.sure(t.id); return true; } if (who === "other") { this.sure(t.id); return false; } // What happened there arrives by itself.
+    const s = this.stamp(t), was = this.doubt(t.id); if (!s || (was === null && !this.told(s)) || this.mine.has(s.key)) { await this.settled(t.id, was); return true; }
+    const who = await this.ask(s.key); if (who === "me") { await this.settled(t.id, was); return true; }
+    if (who === "other") {
+      if (was === null) { this.sure(t.id); return false; } // What happened there arrives by itself.
+      // The one that had it first got it. The person gave it away all the same, so that one hears that it is to leave it, and it goes out anew.
+      const { store } = this.m; await store.tx(() => { store.run("delete from doubt where comment_id=?", Number(t.id)); const c = store.get<Comment>("select * from comment where id=?", Number(t.id)); if (c && c.to_session === t.session) store.goesOnAfter(c, was); }); this.sure(t.id); return false;
+    }
     if (this.unsure.get(t.id) !== t.session) { this.unsure.set(t.id, t.session); this.m.told(t.id); } return false;
   }
+  private async settled(id: string, was: number | null) { if (was !== null) await this.m.store.tx(() => this.m.store.run("delete from doubt where comment_id=?", Number(id))); this.sure(id); }
   private sure(id: string) { if (this.unsure.delete(id)) this.m.told(id); }
   /** Asks who has it. The first one to ask does. Null: it can't be said now. */
   private async ask(key: string): Promise<"me" | "other" | null> {
@@ -46,7 +54,7 @@ export class Claims {
   /** The person gives it to another agent. False: an agent on another Mac may have it by now, so that one is told to leave it. */
   async take(c: Comment): Promise<boolean> {
     if (!this.m.shared.on || !this.m.circle.any || c.state !== "sent" || c.handed_at !== null || !this.m.afar(c.to_session)) return true; const s = this.stamp({ id: String(c.id), session: 0, at: 0 }); if (!s) return true;
-    const who = await this.ask(s.key); return who !== "other"; // Unsure: it goes to the new one once that can be said, or when the person says so again.
+    const who = await this.ask(s.key); if (who === null) await this.m.store.tx(() => this.m.store.run("insert or ignore into doubt values(?,?)", c.id, c.to_session)); return who !== "other"; // Unsure: it goes to the new one once that can be said, or when the person says so again.
   }
   /** "Give it now": the person says that it goes to this agent, whatever another Mac may have done meanwhile. */
   now(id: string): number | null { const session = this.unsure.get(id); if (session === undefined) return null; const s = this.stamp({ id, session, at: 0 }); if (s) this.mine.add(s.key); this.unsure.delete(id); return session; }

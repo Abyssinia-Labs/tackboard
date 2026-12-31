@@ -11,7 +11,7 @@ import type { Store } from "../store";
 import { type Bytes, fromText, random, toText } from "../wire/bytes";
 import type { Pair } from "../wire/hpke";
 import { CODE_MS, hashOf } from "../wire/keys";
-import { CLOSED, type FromRelay, type Here, ID, LIMITS, MACS, type ToRelayFromMac, type Why } from "../wire/relay";
+import { CLOSED, SORT, type FromRelay, type Here, ID, LIMITS, MACS, type ToRelayFromMac, type Why } from "../wire/relay";
 import { type Head, TALK, isHello } from "../wire/session";
 import { Cargo, type Coming } from "./cargo";
 import { Claims } from "./claims";
@@ -57,7 +57,7 @@ export class Macs implements Ear {
 
   async start() {
     this.since = Date.now(); this.key = await this.host.key(); if (this.shared.on && this.shared.read("mark") !== this.host.mark) await this.copied();
-    if (this.circle.any) await this.store.tx(() => this.shared.learn()); /* What an older version wrote meanwhile gets its stamps. */ if (this.circle.unsure) this.waits(); this.settle();
+    if (this.circle.any) await this.store.tx(() => { this.shared.awake(); this.shared.learn(); }); /* What an older version wrote meanwhile gets its stamps. */ if (this.circle.unsure) this.waits(); this.settle();
   }
   stop() { this.stopped = true; if (this.unsure) clearTimeout(this.unsure); this.near.stop(); this.claims.stop(); if (this.timer) clearInterval(this.timer); for (const l of this.links.values()) l.stop(); this.cancel(); this.awake.set(false); }
   /** This is another computer than the one that was connected: its data was copied here. That one goes on, and this one has to connect anew. */
@@ -274,7 +274,11 @@ export class Macs implements Ear {
   private of = new Map<string, number>();
   private forgetComing(id: string) { const self = this.circle.get(id)?.self; if (self) this.store.run("delete from coming where mac=?", self); }
   /** Others know more of this Mac than it does itself: it was set back to a copy. */
-  async again(had: number) { await this.store.tx(() => this.shared.renew(textId(), had)); for (const l of this.links.values()) l.talk?.end(); }
+  async again(had: number) {
+    // What waits for the others at the relay goes by the old numbers.
+    await this.store.tx(() => { this.shared.renew(textId(), had); for (const p of this.circle.all()) this.circle.set(p.id, { boxed: 0 }); }); for (const p of this.circle.all()) this.line?.say({ t: "clear", to: p.id, sort: SORT.change }); for (const l of this.links.values()) l.talk?.end(); }
+  /** Opens every line again, so each hears what this Mac really has. */
+  anew() { this.shared.wasSplit = false; for (const l of this.links.values()) l.talk?.end(); }
   async other(l: Link, h: Head, _: Bytes): Promise<boolean> {
     if (h.reach) { this.reach.heard(l.id, h.reach); return true; }
     if (h.phones) { await this.host.phones?.heard(l.id, h.phones); return true; }

@@ -54,9 +54,9 @@ export class Pictures {
   has(mac: string, name: string) { this.store.run("insert or ignore into mac_image values(?,?)", mac, name); }
   forget(mac: string) { this.store.run("delete from mac_image where mac=?", mac); }
   /** Small images on what changed here after a number, which that Mac may not have. The newest first. */
-  toLeave(mac: string, self: string, after: number, html: (hash: string) => string | null): string[] {
+  toLeave(mac: string, self: string, after: number, html: (hash: string) => string | null, /** Whether that project stays on this Mac. */ stays: (project: string | null) => boolean): string[] {
     const found = new Set<string>(), seen = new Set<string>();
-    for (const p of this.store.all<{ kind: string; val: string }>("select kind, val from part where mac=? and n>? and kind in ('rev','variant','page','comment','decision') order by n desc", self, after)) { for (const n of p.val.match(NAMES) ?? []) found.add(n); const hash = /"hash":"([0-9a-f]{40})"/.exec(p.val)?.[1]; if (hash && !seen.has(hash)) { seen.add(hash); for (const n of html(hash)?.match(NAMES) ?? []) found.add(n); } }
+    for (const p of this.store.all<{ kind: string; val: string; project: string | null }>("select kind, val, project from part where mac=? and n>? and kind in ('rev','variant','page','comment','decision') order by n desc", self, after)) { if (stays(p.project)) continue; for (const n of p.val.match(NAMES) ?? []) found.add(n); const hash = /"hash":"([0-9a-f]{40})"/.exec(p.val)?.[1]; if (hash && !seen.has(hash)) { seen.add(hash); for (const n of html(hash)?.match(NAMES) ?? []) found.add(n); } }
     return [...found].filter(n => this.here(n) && Bun.file(this.at(n)).size <= SMALL && !this.store.get("select 1 from mac_image where mac=? and name=?", mac, n));
   }
 }

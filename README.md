@@ -170,6 +170,8 @@ What was on either Mac is on both then, and nothing is lost.
 - **Only on this Mac**, in the menu of a project, keeps that project to itself. If it is on both already, both keep what they have, and changes stop passing.
 - **Your phone** reaches whichever Mac is awake.
 - **Disconnect**, in Settings, and that Mac gets nothing new from then on. The boards it has stay on it; nobody can delete them from afar.
+- **An old link or number still leads to the same thing**, also when things on two Macs wanted the same one. An agent goes on with the one it knew.
+- **If you set a Mac back to an older copy** of its designs, it gets from the others what came after, and nothing that was done on it since is lost.
 - **Two versions of Tackboard** go on sharing what both understand. The older one says when it needs an update.
 
 Anybody on the same network whose app looks for other Macs can see your Mac's name and that it has Tackboard, never your projects. A Mac starts to announce itself the first time you choose Connect a Mac there, or on the page the app shows before you have connected an agent.

@@ -42,6 +42,14 @@ rough("a Mac that was set back to an old copy gets back what it had, and keeps w
   await a.s.kill(15); rmSync(a.s.home, { recursive: true }); cpSync(copy, a.s.home, { recursive: true }); rmSync(copy, { recursive: true }); h.r.down = true; await b.s.kill(15); await a.s.up(); await a.a.join(); await edit(a, "e4", "Changed on the old copy"); await b.s.up(); await h.level(); await same(a, b);
   const html = await a.html(); expect(html).toContain("After the copy"); expect(html).toContain("Changed on the old copy"); expect(await a.html("loaf/order-page/pay")).toContain("Rye"); await edit(b, "e6", "Both"); await same(a, b);
 });
+rough("set back to a copy, it finds out also when it has changed just as much since, or left more than that at the relay", async (h, a, b) => {
+  await a.draw(); await h.connect(); for (const more of [1, 3]) {
+    await a.s.kill(15); const copy = `${a.s.home}-copy`; cpSync(a.s.home, copy, { recursive: true }); await a.s.up(); await edit(a, "e6", `After copy ${more}`); await h.level(); await same(a, b); await a.s.kill(15); rmSync(a.s.home, { recursive: true }); cpSync(copy, a.s.home, { recursive: true }); rmSync(copy, { recursive: true });
+    // The other Mac is asleep, and finds at the relay what was done on the copy.
+    await b.s.kill(15); await a.s.up(); await a.a.join(); for (let i = 1; i <= more; i++) await edit(a, "e4", `On copy ${more}.${i}`); await Bun.sleep(1200); if (more > 1) { await a.s.kill(15); await b.s.up(); await until(async () => (await b.macs()).state === "on"); await Bun.sleep(600); await a.s.up(); } else await b.s.up();
+    await h.level(); await same(a, b); const html = await a.html(); expect(html).toContain(`After copy ${more}`); expect(html).toContain(`On copy ${more}.${more}`); await edit(b, "e6", "Both"); await h.level(); await same(a, b);
+  }
+});
 rough("copied to another computer it has to connect anew, and doesn't disturb the first", async (h, a, b) => {
   await a.draw(); await h.connect(); await a.s.kill(15); const c = await Home.up("New Mac", h.r); h.all.push(c); await c.s.kill(15); rmSync(c.s.home, { recursive: true }); cpSync(a.s.home, c.s.home, { recursive: true }); await a.s.up(); await c.s.up();
   await until(async () => (await c.macs()).state === "off"); expect((await c.macs()).macs).toEqual([]); expect(await c.html()).toContain("Rye"); await h.level(a, b); expect((await a.macs()).macs).toHaveLength(1);

@@ -105,7 +105,7 @@ export const THINGS: Record<Kind, Thing> = {
     table: "session", key: ["id"], needs: ["made", "is"], mark: r => `${r.harness} ${r.ext_id}`, design: () => null,
     read: (r, x) => ({ made: { harness: r.harness, mac: x.afar(r.id) ?? x.me.id }, is: { task: r.task, folder: r.dir ? basename(r.dir) : null }, ended: r.ended, /** To the hour, so it isn't new all the time. */ seen: Math.floor(r.seen / 36e5) * 36e5 }),
     // The ID that delivery uses stays where it is, so nobody here can hand anything to an agent elsewhere.
-    put: (p, id, x) => { const at = set(x, "session", id, { ...(id === null && { harness: p.made.harness, seen: 0 }), task: p.is.task, dir: p.is.folder, ended: nul(p.ended) }); if (p.seen) x.store.run("update session set seen=max(seen,?) where id=?", p.seen, Number(at)); x.store.run("insert or ignore into afar values(?,?)", Number(at), p.made.mac); return at; },
+    put: (p, id, x) => { const at = set(x, "session", id, { ...(id === null && { harness: p.made.harness, seen: 0 }), task: p.is.task, dir: p.is.folder, ended: nul(p.ended) }); if (p.seen) x.store.run("update session set seen=max(seen,?) where id=?", p.seen, Number(at)); if (id === null) x.store.run("insert or ignore into afar values(?,?)", Number(at), p.made.mac); else x.store.run("update afar set mac=? where session_id=?", p.made.mac, Number(at)); /* One that works here does, whatever another Mac says. */ return at; },
   },
   design: {
     table: "design", key: ["id"], needs: ["made", "in", "name", "slug"], mark: r => `${r.at} ${r.slug}`, design: r => r.id,
@@ -144,7 +144,7 @@ export const THINGS: Record<Kind, Thing> = {
   decision: {
     table: "decision", key: ["id"], needs: ["made", "data"], mark: r => `${r.at} ${r.kind}`, design: r => r.design_id,
     read: (r, x) => ({ made: { kind: r.kind, at: r.at, mac: x.store.get<{ mac: string }>("select mac from decided_on where decision_id=?", r.id)?.mac ?? x.me.id }, data: { design: x.g("design", r.design_id), board: r.board_id ? x.g("board", r.board_id) : null, is: packData(r.kind, json(r.data), r.board_id, x) }, undone: r.undone }),
-    put: (p, id, x) => { const at = set(x, "decision", id, { ...(id === null && { kind: p.made.kind, at: p.made.at }), design_id: x.l("design", p.data.design), board_id: p.data.board ? x.l("board", p.data.board) : 0, data: JSON.stringify(unpackData(p.made.kind, p.data.is, x)), undone: nul(p.undone) }); if (p.made.mac !== x.me.id) x.store.run("insert or ignore into decided_on values(?,?)", Number(at), p.made.mac); return at; },
+    put: (p, id, x) => { const at = set(x, "decision", id, { ...(id === null && { kind: p.made.kind, at: p.made.at }), design_id: x.l("design", p.data.design), board_id: p.data.board ? x.l("board", p.data.board) : 0, data: JSON.stringify(unpackData(p.made.kind, p.data.is, x)), undone: nul(p.undone) }); if (id === null && p.made.mac !== x.me.id) x.store.run("insert or ignore into decided_on values(?,?)", Number(at), p.made.mac); return at; },
   },
   comment: {
     table: "comment", key: ["id"], needs: ["made", "on", "n", "state"], mark: r => `${r.at}`, design: r => r.design_id,

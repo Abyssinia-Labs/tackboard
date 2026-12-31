@@ -9,7 +9,7 @@ import type { Macs } from "./macs/macs";
 import type { Phones } from "./phones/phones";
 import type { Shots } from "./shots";
 import { MOST_STEPS, stepsOf, type Step } from "./steps";
-import { FIRST, slugOf, type Comment, type Design, type Differs, type Rect, type Session, type Store, type WriteResult } from "./store";
+import { FIRST, slugOf, type Comment, type Design, type Differs, type Rect, type Session, type Store, TwoOf, type WriteResult } from "./store";
 
 export type Ctx = { store: Store; deliver: Deliver; shots: Shots; images: Images; phones: Phones; macs?: Macs; session: Session; signal?: AbortSignal };
 export type Out = { text: string; image?: string };
@@ -33,9 +33,9 @@ function differsOf(list: Differs[] | undefined, b: { w: number }): Differs[] | u
 const OP = str("Optional. A unique ID for this change. If you retry with the same one after a lost answer, it isn't made twice.");
 const pairs = (description: string) => ({ type: "object", description, additionalProperties: { type: ["string", "null"] } });
 
-const boardOf = (store: Store, ref: string) => { const r = store.resolve(ref); if (!r.board) throw new UserError(`"${ref}" is a design, not a board. Add the board's name: ${store.boards(r.design.id).map(b => b.slug).join(", ") || "it has none yet"}.`); return { ...r, board: r.board, at: `${r.project.slug}/${r.design.slug}/${r.board.slug}` }; };
-/** An old address still works after the person moved a board. This says where it is now. */
-const wentTo = (said: string, at: string) => (slugOf(said) === slugOf(at) ? "" : ` The person moved it: its address is ${at} now.`);
+const boardOf = (store: Store, ref: string, by: number) => { const r = store.resolve(ref, by); if (!r.board) throw new UserError(`"${ref}" is a design, not a board. Add the board's name: ${store.boards(r.design.id).map(b => b.slug).join(", ") || "it has none yet"}.`); return { ...r, board: r.board, at: `${r.project.slug}/${r.design.slug}/${r.board.slug}` }; };
+/** An old address still works after the person moved a board, or after an older one from another Mac took it. This says where it is now. */
+const wentTo = (store: Store, said: string, at: string) => { if (slugOf(said) === slugOf(at)) return ""; let now: string | null = null; try { const r = store.resolve(said); now = `${r.project.slug}/${r.design.slug}/${r.board?.slug}`; } catch {} return now === null || now === at ? ` The person moved it: its address is ${at} now.` : ` Its address is ${at} now, because an older one from the person's other Mac has the one you used.`; };
 
 /** Only a web page can be opened from here. */
 function addressOf(said: string): string {
@@ -74,14 +74,14 @@ export const TOOLS: Tool[] = [
     schema: obj(["dir", "design"], { dir: str("Absolute path of the folder you're working in."), design: str('The feature, by what changes for the person: "A better way to comment", not "Comments redesign v2". For one that exists, its name or address.'), about: str('What it changes for the person, in one short sentence: "Comment on everything first, then send it once."'), name: str("A better name for a design that exists. Its address stays."), done: { type: "boolean", description: "true once the feature is merged or decided and nothing is left to look at. It then steps back in the person's lists. Drawing on it opens it again." }, task: str('What you\'re doing, in 2 to 4 words, such as "Polish onboarding". The person sees it when choosing who gets a comment.'), same: { type: "boolean", description: "Only when a call told you to ask the person: whether they say that this folder is the project their other Mac has." }, without: { type: "boolean", description: "Only when a call told you that something is still on its way from the person's other Mac, and they don't want to wait for it: true." } }),
     run: async (a, c) => {
       const p = await projectOf(a.dir); const wait = await c.macs?.early.ready(p, String(a.design), c.session.harness, { same: a.same, without: a.without }, c.signal); if (wait) return { text: `${wait}\n[tackboard session s${c.session.id}]` }; await c.macs?.opens(p);
-      const { project, design, fresh, notes } = await c.store.tx(() => { const project = c.store.project(p.key, p.name, p.was); c.store.describeSession(c.session.id, p.dir, a.task?.trim().slice(0, 60)); const asked = String(a.design), had = new Set(c.store.designs(project.id).map(d => d.id)), design = c.store.design(project.id, asked.startsWith(`${project.slug}/`) ? asked.slice(project.slug.length + 1) : asked); c.store.mustBeHere(project.id, design.id); c.store.visit(design.id, c.session.id);
+      const { project, design, fresh, notes } = await c.store.tx(() => { const project = c.store.project(p.key, p.name, p.was); c.store.describeSession(c.session.id, p.dir, a.task?.trim().slice(0, 60)); const asked = String(a.design), had = new Set(c.store.designs(project.id).map(d => d.id)), design = c.store.design(project.id, asked.startsWith(`${project.slug}/`) ? asked.slice(project.slug.length + 1) : asked, c.session.id); c.store.mustBeHere(project.id, design.id); c.store.visit(design.id, c.session.id);
         const notes = c.store.introduce(design, { name: a.name, about: a.about, done: a.done }); return { project, design: c.store.resolve(`${project.slug}/${design.slug}`).design, fresh: !had.has(design.id), notes }; });
       const on = (id: number) => { const m = c.store.drawnOn(id); return m ? `, drawn on ${m}` : ""; }, ref = `${project.slug}/${design.slug}`, boards = c.store.boards(design.id), v = c.store.openVersion(design.id);
       const list = boards.length ? boards.map(b => `- ${ref}/${b.slug}  ${b.name}, ${b.w}×${b.h}, revision ${b.rev}${on(b.id)}${b.look !== null ? ", to look at first" : ""}`).join("\n") : "It has no boards yet. Draw the first with canvas_write.";
-      const near = fresh ? others(c, project, design.id) : [], beside = near.length ? `\nThis one is new. The project has these already. If one is the same feature, open that instead and draw there; this one goes away by itself while it is empty.\n${near.join("\n")}` : "";
+      const older = c.store.get<Design>("select * from design where project_id=? and slug=? and id<>?", project.id, slugOf(String(a.design)), design.id), moved = older && slugOf(design.name) !== slugOf(String(a.design)) ? ` “${String(a.design)}” is the address of ${project.slug}/${older.slug} from the person's other Mac now. This is the one you worked on.` : "", near = fresh ? others(c, project, design.id) : [], beside = near.length ? `\nThis one is new. The project has these already. If one is the same feature, open that instead and draw there; this one goes away by itself while it is empty.\n${near.join("\n")}` : "";
       const away = c.store.archivedBoards(design.id), called = slugOf(design.name) === design.slug ? "" : ` The person sees it as “${design.name}”.`;
       const open = c.store.openVariants(design.id).length;
-      return { text: `${ref}, version ${v}. The person sees it at ${linkTo(`/${ref}`)}${called ? `.${called}` : ""}${design.done ? " It is done." : ""}${told(notes)}${onPhone(c, ref)}\n${list}${beside}${c.macs?.early.line(project.id) ?? ""}${away ? `\nThe person archived ${away} other board${away > 1 ? "s" : ""} here. Don't draw ${away > 1 ? "them" : "it"} again.` : ""}${open ? `\n${open} choice${open > 1 ? "s" : ""} between two versions wait for the person.` : ""}${boards.length && !design.done ? asks(c, design.id, ref) : ""}${c.deliver.reminder(c.session.id)}\n[tackboard session s${c.session.id}]` };
+      return { text: `${ref}, version ${v}. The person sees it at ${linkTo(`/${ref}`)}${called ? `.${called}` : ""}${moved}${design.done ? " It is done." : ""}${told(notes)}${onPhone(c, ref)}\n${list}${beside}${c.macs?.early.line(project.id) ?? ""}${away ? `\nThe person archived ${away} other board${away > 1 ? "s" : ""} here. Don't draw ${away > 1 ? "them" : "it"} again.` : ""}${open ? `\n${open} choice${open > 1 ? "s" : ""} between two versions wait for the person.` : ""}${boards.length && !design.done ? asks(c, design.id, ref) : ""}${c.deliver.reminder(c.session.id)}\n[tackboard session s${c.session.id}]` };
     },
   },
   {
@@ -95,11 +95,11 @@ export const TOOLS: Tool[] = [
     description: "The board's HTML and its revision. Every element has a data-id: use it in canvas_edit. For a big board, read the outline first, then one element.",
     schema: obj(["board"], { board: BOARD, el: str("Only this element, by its data-id."), as: { type: "string", enum: ["html", "outline"], description: "html (default), or outline: one line per element with its ID and text." } }),
     run: async (a, c) => {
-      const { project, design, board, at } = boardOf(c.store, a.board), h = c.store.head(board.id), away = c.store.archived(project.id, design.id, board.id);
+      const { project, design, board, at } = boardOf(c.store, a.board, c.session.id), h = c.store.head(board.id), away = c.store.archived(project.id, design.id, board.id);
       if (h.hash === null) throw new UserError(`${board.name} was removed.`);
       let body = a.as === "outline" ? outline(h.doc) : h.doc.html;
       if (a.el) { const i = h.doc.byId.get(a.el); if (i === undefined) throw new UserError(`${board.name} has no element ${a.el}.`); body = h.doc.html.slice(h.doc.nodes[i]!.start, h.doc.nodes[i]!.end); }
-      return { text: `${at}, ${board.name}, ${board.w}×${board.h}, revision ${h.rev}${a.el ? `, element ${a.el} (${nameOf(h.doc, a.el)})` : ""}${away ? `. The person archived the ${away.kind} ${away.name}, so it can't be changed` : ""}${wentTo(a.board, at)}\n\n${body}${c.deliver.reminder(c.session.id)}` };
+      return { text: `${at}, ${board.name}, ${board.w}×${board.h}, revision ${h.rev}${a.el ? `, element ${a.el} (${nameOf(h.doc, a.el)})` : ""}${away ? `. The person archived the ${away.kind} ${away.name}, so it can't be changed` : ""}${wentTo(c.store, a.board, at)}\n\n${body}${c.deliver.reminder(c.session.id)}` };
     },
   },
   {
@@ -107,7 +107,7 @@ export const TOOLS: Tool[] = [
     description: "Draws a new board from HTML, or replaces one. One board per screen, state, theme or size. Write plain HTML with styles inline or in one <style>. Images can come from https or from this Mac, by their full path (src=\"/Users/…/logo.png\"); fonts from https. The person can switch a board to Use and click around in it: a link such as <a href=\"pay\"> opens the board called pay, and a small <script> can open a menu, fill a basket or check a field. Scripts run only in Use, never while the person comments or in pictures, so the HTML itself has to show the board as it opens. They have no network and can't load other scripts. Put yours in <div hidden><script>…</script></div>: that div gets a data-id, so canvas_edit can replace it. Draw a separate board only for a screen or state worth comparing. To change part of a board use canvas_edit: it is faster, and it doesn't disturb other agents.",
     schema: obj(["design", "board", "html"], { design: str("The design, as project/design."), board: str('A short name for the board, such as "first-run-dark".'), name: str('What the person reads, such as "First run · Dark". Boards whose names share the words before " · " are listed and shown together.'), html: str("The board's HTML. Elements you send with a data-id keep it; the others get one."), width: int("Pixels. 1440 if new and not given."), height: int("Pixels. 900 if new and not given."), base: int("Needed when the board already exists: the revision you read."), op: OP }),
     run: async (a, c) => {
-      const { design, project, board } = c.store.resolve(a.design); if (board) throw new UserError("design takes project/design. Put the board's name in board.");
+      const { design, project, board } = c.store.resolve(a.design, c.session.id); if (board) throw new UserError("design takes project/design. Put the board's name in board.");
       const html = await c.images.take(a.html), r = await c.store.tx(() => c.store.write(design, { board: a.board, name: a.name, html, w: a.width, h: a.height, base: a.base, op: a.op }, c.session.id));
       return { text: wrote(`${project.slug}/${design.slug}/${r.board}`, r, c) };
     },
@@ -119,14 +119,14 @@ export const TOOLS: Tool[] = [
       board: BOARD, base: int("The revision you read, or the one your last save returned."), op: OP,
       edits: { type: "array", minItems: 1, items: obj(["el"], { el: str("The element's data-id."), text: str("Replaces its content with this text."), html: str("Replaces the element itself."), style: pairs("Changes these inline styles; null removes one."), attrs: pairs("Changes these attributes; null removes one."), remove: { type: "boolean", enum: [true], description: "Removes it." }, before: str("Puts HTML before it."), after: str("Puts HTML after it."), prepend: str("Puts HTML first inside it."), append: str("Puts HTML last inside it.") }) },
     }),
-    run: async (a, c) => { const { design, board, at } = boardOf(c.store, a.board), edits = await c.images.edits(a.edits as Edit[]); return { text: wrote(at, await c.store.tx(() => c.store.edit(design, board, { base: a.base, edits, op: a.op }, c.session.id)), c, wentTo(a.board, at)) }; },
+    run: async (a, c) => { const { design, board, at } = boardOf(c.store, a.board, c.session.id), edits = await c.images.edits(a.edits as Edit[]); return { text: wrote(at, await c.store.tx(() => c.store.edit(design, board, { base: a.base, edits, op: a.op }, c.session.id)), c, wentTo(c.store, a.board, at)) }; },
   },
   {
     name: "canvas_look", title: "See a board", readOnly: true,
     description: "A picture of the board, or of one element or area. Look at what you drew before you say it's done. With steps, it is used first, as the person would in Use, and you see where that leads and what its script did wrong.",
     schema: obj(["board"], { board: BOARD, el: str("Only this element, by its data-id."), area: obj(["x", "y", "w", "h"], { x: { type: "number" }, y: { type: "number" }, w: { type: "number" }, h: { type: "number" } }), steps: { type: "array", maxItems: MOST_STEPS, items: obj([], { click: str("Click this element, by its data-id."), type: str("Fill in this field, by its data-id."), text: str("What to type there, or the value to pick in a select."), key: str('Press this key, such as "Escape" or "Enter".'), at: str("Where to press it, by data-id.") }), description: 'Done in order before the picture, such as [{"click": "e12"}, {"type": "e14", "text": "Robin"}, {"key": "Escape"}]. An empty list only runs its script.' } }),
     run: async (a, c) => {
-      const { board } = boardOf(c.store, a.board), h = c.store.head(board.id); if (h.hash === null) throw new UserError(`${board.name} was removed.`);
+      const { board } = boardOf(c.store, a.board, c.session.id), h = c.store.head(board.id); if (h.hash === null) throw new UserError(`${board.name} was removed.`);
       const steps = a.steps && stepsFrom(a.steps), { file, ran } = await c.shots.take({ steps, hash: h.hash, w: board.w, h: board.h, el: a.el, rect: a.area as Rect | undefined, scale: !a.el && !a.area && board.w > 1600 ? 1600 / board.w : 1 });
       const next = ran && ran.done < ran.of ? a.steps[ran.done] : null;
       const went = !ran ? "" : `${next ? ` It stopped after ${ran.done} of ${ran.of} steps: ${next.click ?? next.type ?? next.at ?? "that"} isn't there or can't be seen then.` : ran.of ? ` All ${ran.of} steps worked.` : ""}${ran.errors.length ? `\nIts script said:\n${ran.errors.map(e => `- ${e}`).join("\n")}` : ""}`;
@@ -151,7 +151,7 @@ export const TOOLS: Tool[] = [
     description: "Say what you did about a comment, or ask about it. The person reads this next to the change, so keep it to a sentence or two in plain words.",
     schema: obj(["comment", "state"], { comment: str("The comment, as project/design#c7."), state: { type: "string", enum: ["working", "done", "question"] }, text: str('For done, what changed: "Import is blue now. The other three stay grey."'), options: { type: "array", maxItems: 4, items: { type: "string" }, description: "For a question: short answers the person can pick." }, picture: str("For done, when the comment was on a built page: the full path of a new picture of the page in the running app."), differs: { ...DIFFERS, description: "With a new picture: everything that still differs from the design, as in canvas_built. Give it if your list from before isn't right any more." } }),
     run: async (a, c) => {
-      const { comment, project, design } = c.store.resolve(a.comment); if (!comment) throw new UserError(`"${a.comment}" has no comment number. They look like project/design#c7.`);
+      let at; try { at = c.store.resolve(a.comment, c.session.id); } catch (e) { if (e instanceof TwoOf) await c.store.tx(() => c.store.heardOf(c.session.id)); throw e; } const { comment, project, design } = at; if (!comment) throw new UserError(`"${a.comment}" has no comment number. They look like project/design#c7.`);
       if (a.state === "done" && !a.text?.trim()) throw new UserError("Say what changed, in a sentence.");
       if (a.picture && a.state !== "done") throw new UserError("A picture goes with state done.");
       if (a.differs && !a.picture) throw new UserError("differs goes with a new picture of the built page.");
@@ -163,7 +163,7 @@ export const TOOLS: Tool[] = [
       });
       if (more) return { text: `The person said more about this since you read it, so your answer wasn't saved yet:\n\n${more}\n\nTake that in, then call canvas_answer again.${c.deliver.reminder(c.session.id)}` };
       const away = c.store.archived(project.id, design.id, comment.board_id);
-      return { text: `${away ? `Saved, but the person archived the ${away.kind} ${away.name}, so they won't see this unless they bring it back.` : a.state === "done" ? `The person will see it as done.${same && comment.built ? ` ${picture ? "This is the same picture as before" : "They still see the picture from before"}, and the page tells them so. If you changed the page, answer again with a new picture of it.` : same ? ` ${comment.boards ? "None of these boards has" : "Nothing on this board has"} changed since they asked, and the page tells them so. If you meant to change ${comment.boards ? "them, edit them" : "it, edit the board"} now and answer again. If nothing needs to change, make sure your answer says why.` : comment.boards ? wentFor(c.store, comment) : ""}` : a.state === "question" ? "Asked. The answer comes to you as a comment." : "Noted."}${c.deliver.reminder(c.session.id)}` };
+      return { text: `${away ? `Saved, but the person archived the ${away.kind} ${away.name}, so they won't see this unless they bring it back.` : a.state === "done" ? `The person will see it as done.${slugOf(a.comment.split("#")[1] ?? "").replace(/^c/, "") === String(comment.n) ? "" : ` It is #c${comment.n} now.`}${same && comment.built ? ` ${picture ? "This is the same picture as before" : "They still see the picture from before"}, and the page tells them so. If you changed the page, answer again with a new picture of it.` : same ? ` ${comment.boards ? "None of these boards has" : "Nothing on this board has"} changed since they asked, and the page tells them so. If you meant to change ${comment.boards ? "them, edit them" : "it, edit the board"} now and answer again. If nothing needs to change, make sure your answer says why.` : comment.boards ? wentFor(c.store, comment) : ""}` : a.state === "question" ? "Asked. The answer comes to you as a comment." : "Noted."}${c.deliver.reminder(c.session.id)}` };
     },
   },
   {
@@ -177,7 +177,7 @@ export const TOOLS: Tool[] = [
       revision: int("The board's revision you built from. The one that was handed to you, if not given."), options: { type: "array", maxItems: 4, items: { type: "string" }, description: "For a question: short answers the person can pick." },
     }),
     run: async (a, c) => {
-      const { project, design, board } = boardOf(c.store, a.board), text = (a.text ?? "").trim(), differs = differsOf(a.differs, board); if (!text && !(a.state === "built" && differs)) throw new UserError(a.state === "question" ? "Say what you want to know." : a.state === "built" ? "List in differs what isn't as it was drawn, or send [] if nothing differs." : "Say why it is left out.");
+      const { project, design, board } = boardOf(c.store, a.board, c.session.id), text = (a.text ?? "").trim(), differs = differsOf(a.differs, board); if (!text && !(a.state === "built" && differs)) throw new UserError(a.state === "question" ? "Say what you want to know." : a.state === "built" ? "List in differs what isn't as it was drawn, or send [] if nothing differs." : "Say why it is left out.");
       if (a.state !== "built" && (differs || a.sample !== undefined)) throw new UserError("differs and sample go with state built.");
       if ((a.state === "built") !== (a.picture !== undefined)) throw new UserError(a.state === "built" ? "Give a picture of the page in the running app. If you can't take one, ask the person with state question." : "A picture goes with state built.");
       const url = a.address === undefined ? undefined : addressOf(a.address), picture = a.picture === undefined ? undefined : await c.images.shot(a.picture);
@@ -193,7 +193,7 @@ export const TOOLS: Tool[] = [
     schema: obj(["design"], { design: str("The design, as project/design."), boards: { type: "array", minItems: 1, items: { type: "string" }, description: "The order of the boards, first to last. Boards you leave out follow, in the order they have. New boards go last." },
       first: { type: "array", maxItems: FIRST, items: obj(["board", "why"], { board: str("The board's name."), why: str('What to look at on it, in one line: "Press U and go through a whole review yourself." It shows under the picture and beside the open board.') }), description: "The boards to look at first, in this order. It replaces what you said before." } }),
     run: async (a, c) => {
-      const { design, project, board } = c.store.resolve(a.design); if (board) throw new UserError("design takes project/design.");
+      const { design, project, board } = c.store.resolve(a.design, c.session.id); if (board) throw new UserError("design takes project/design.");
       if (!a.boards && !a.first) throw new UserError("Say which boards to look at first, or their order.");
       const { order, notes } = await c.store.tx(() => { const notes = a.first ? c.store.lookFirst(design, a.first) : []; return { order: a.boards ? c.store.order(design, a.boards) : null, notes }; }), look = c.store.boards(design.id).filter(b => b.look !== null).sort((x, y) => x.look! - y.look!).map(b => b.slug);
       return { text: `${order ? `${project.slug}/${design.slug} is in this order now: ${order.join(", ")}.` : ""}${a.first ? `${order ? " " : ""}${look.length ? `The person looks at these first: ${look.join(", ")}.` : "No board is one to look at first."}` : ""}${told(notes)}${c.deliver.reminder(c.session.id)}` };
@@ -203,7 +203,7 @@ export const TOOLS: Tool[] = [
     name: "canvas_remove", title: "Remove a board",
     description: "Takes a board out of the open version. Earlier versions keep it.",
     schema: obj(["board"], { board: BOARD }),
-    run: async (a, c) => { const { design, board } = boardOf(c.store, a.board); await c.store.tx(() => c.store.removeBoard(design, board, c.session.id)); return { text: `Removed ${a.board}. It is still in the history.` }; },
+    run: async (a, c) => { const { design, board } = boardOf(c.store, a.board, c.session.id); await c.store.tx(() => c.store.removeBoard(design, board, c.session.id)); return { text: `Removed ${a.board}. It is still in the history.` }; },
   },
 ];
 
