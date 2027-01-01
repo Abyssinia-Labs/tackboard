@@ -8,7 +8,8 @@ import { crewAt, madeOf, pageOf } from "./built";
 import { isDone } from "./home";
 import { type Board, type Comment, type Overview, type Part, type Todo, Ctx, HOME, ago, count, crewLine, crewOf, kindsOf, markOf, nameOf, newsOf, projectAt, wide, wideMark, shortName, urlOf, when } from "./lib";
 import { More } from "./menu";
-import { ReviewCtx, asText, namesOf, sentLine, toSend } from "./review";
+import { MacsCtx, staysHere } from "./macs";
+import { ReviewCtx, asText, farOf, namesOf, sentLine, toSend } from "./review";
 import { Agents, Line, inOrder } from "./talk";
 import { By, Dot, Icon, Key, Panel, Shape } from "./parts";
 import { may, way } from "./wire";
@@ -63,9 +64,9 @@ export type Others = { where: string; what: string; go: () => void; /** Why it i
 export type Out = { n: number; last: boolean; /** You have seen every board as it is now. */ all: boolean; go: () => void } | null;
 export const THERE = "Go there now. Space leads there when you are through with this design";
 /** Always the same place, always the same key: the next thing that needs you. */
-export function Foot({ next, others = [], out, also, nil = "Nothing needs you" }: { next: Next; others?: Others; out?: Out; /** What else can be done here. */ also?: ComponentChildren; nil?: string | null }) {
+export function Foot({ next, others = [], out, also, note, nil = "Nothing needs you" }: { next: Next; /** Said above what sends it. */ note?: ComponentChildren; others?: Others; out?: Out; /** What else can be done here. */ also?: ComponentChildren; nil?: string | null }) {
   return <div class="foot">{others.map(o => <button key={o.what} type="button" class="others" title={o.why} onClick={o.go}><Icon i="design" /><span class="n">{o.where}</span><Need>{o.what}</Need></button>)}{also}
-    {out && <>{out.last && out.all && <p class="seen-all">You’ve seen every board.</p>}<button type="button" class={`go send${out.last ? "" : " out"}`} onClick={out.go}><span>Send {count(out.n, "comment")}</span><Key>⌘ ⏎</Key></button></>}
+    {out && <>{out.last && out.all && <p class="seen-all">You’ve seen every board.</p>}{note}<button type="button" class={`go send${out.last ? "" : " out"}`} onClick={out.go}><span>Send {count(out.n, "comment")}</span><Key>⌘ ⏎</Key></button></>}
     {next ? <button type="button" class={`go${next.calm ? " calm" : ""}`} onClick={next.go}><span>{next.fresh && <i class="blue" aria-hidden="true" />}{next.text}</span>{next.key && <Key>{next.key}</Key>}<Key>Space</Key></button> : nil !== null && <p class="nil">{nil}</p>}</div>;
 }
 
@@ -96,9 +97,9 @@ export function Crew({ small }: { small?: boolean }) {
 
 /** Who gets your review. It takes the place of the line about the agents while there is something to send. */
 export function Toward({ open, set }: { open: boolean; set: (open: boolean) => void }) {
-  const { v, say } = useContext(Ctx), { n, to, pick, aims: ids, gather } = useContext(ReviewCtx), who = namesOf(v, ids), one = new Set(ids).size === 1 ? ids[0]! : null, line = who ?? "nobody yet";
+  const { v, say } = useContext(Ctx), { n, to, pick, aims: ids, gather } = useContext(ReviewCtx), who = namesOf(v, ids), one = new Set(ids).size === 1 ? ids[0]! : null, line = who ?? "nobody yet", far = who && farOf(v, ids), full = far ? `${line}, on ${far}` : line;
   const copy = async () => { set(false); const all = await gather(); if (!all) return; await copyOut(asText(all, toSend(all))); say("Copied. Paste it into any chat with an agent. Your comments stay here."); };
-  return <div class="toward"><button type="button" data-opens aria-expanded={open} aria-label={`Who gets this: ${line}`} title={line} onClick={() => set(!open)}><By of={kindsOf(v, ids)} /><span class="n">To <b>{line}</b></span><Icon i="down" s={15} /></button>
+  return <div class="toward"><button type="button" data-opens aria-expanded={open} aria-label={`Who gets this: ${full}`} title={full} onClick={() => set(!open)}><By of={kindsOf(v, ids)} /><span class="n">To <b>{line}</b>{far && ` · ${far}`}</span><Icon i="down" s={15} /></button>
     {open && <Agents to={one} cls="toward-who" title={`Who gets ${n === 1 ? "this comment" : `these ${n} comments`}`} close={() => set(false)} pick={id => { pick(id); set(false); }}>
       {to !== null && ids.includes(to) && <button type="button" class="who" onClick={() => { pick(null); set(false); }}><i /><span><strong>Whoever drew each board</strong></span></button>}
       {n > 0 && <><hr /><button type="button" class="who" onClick={() => void copy()}><i><Icon i="copy" s={17} /></i><span><strong>Copy as text</strong><small>For a chat that isn’t connected</small></span></button></>}
@@ -141,7 +142,7 @@ export function Boards({ parts, list, active, still, foot, who, talk, tall }: { 
   const to = (r: object) => ({ href: urlOf({ ...route, version: null, versions: false, part: null, board: null, ...r }), onPick: () => go({ version: null, versions: false, part: null, board: null, ...r }) });
   /** What you said about a board stands under its line, wherever you are: this list is the whole review. */
   const cs = v.version === v.open ? Map.groupBy(inOrder(v.comments), c => (c.boards ? 0 : c.board_id)) : new Map<number, Comment[]>(), under = (id: number) => (cs.has(id) ? <div class={`said-under${id ? "" : " top"}`}>{cs.get(id)!.map(c => <Line key={c.id} c={c} />)}</div> : null);
-  const board = (b: Board, p: Part, apart = false) => { const on = b.id === active?.id; return <div key={b.id} class="one"><Row icon={<Shape w={b.w} h={b.h} />} name={shortName(b, p)} on={on} inside={!p.single} apart={apart} right={<State b={on && still ? changedOnly(b) : b} list={list} told={!cs.has(b.id) ? undefined : on && talk ? "some" : "all"} />} more={<More kind="board" at={`${route.ref}/${b.slug}`} name={b.name} first={v.version === v.open ? b.look !== null : undefined} groups={v.version === v.open ? v.groups : undefined} />} {...to({ board: b.slug })}>{on && (talk || (b.look !== null && b.why)) ? <><Why b={b} />{talk}</> : null}</Row>{!(on && talk) && under(b.id)}</div>; };
+  const board = (b: Board, p: Part, apart = false) => { const on = b.id === active?.id; return <div key={b.id} class="one"><Row icon={<Shape w={b.w} h={b.h} />} name={shortName(b, p)} on={on} inside={!p.single} apart={apart} right={<State b={on && still ? changedOnly(b) : b} list={list} told={!cs.has(b.id) ? undefined : on && talk ? "some" : "all"} />} more={<More kind="board" at={`${route.ref}/${b.slug}`} name={b.name} first={v.version === v.open ? b.look !== null : undefined} groups={v.version === v.open ? v.groups : undefined} stays={!!v.mac} />} {...to({ board: b.slug })}>{on && (talk || (b.look !== null && b.why)) ? <><Why b={b} />{talk}</> : null}</Row>{!(on && talk) && under(b.id)}</div>; };
   // A long list keeps its groups closed, all but the one you are in.
   const opened = (p?: Part) => !!p && !p.single && (roomy || p.kind === "first" || route.part === p.name || p.boards.some(b => b.id === active?.id || cs.get(b.id)?.some(c => c.state === "waiting")));
   return <nav class="list" aria-label="Boards">
@@ -204,8 +205,8 @@ const Line1 = ({ f, on, inside, open }: { f: Found; on: boolean; inside?: boolea
 
 /** One project: what is open in it, then what is done. */
 export function InProject({ p, found, at, open, up, find, foot }: { p: Overview[number]; found: Found[]; at: string | null; open: (f: Found) => void; up: () => void; find: () => void; foot: ComponentChildren }) {
-  const done = found.filter(f => f.done), line = (f: Found) => <Line1 key={f.key} f={f} on={f.key === at} open={open} />;
-  return <nav class="list" aria-label={`Designs in ${p.name}`}><Head up="Designs" to={up} title={p.name} find={find} more={<More kind="project" at={p.slug} name={p.name} />} />
+  const macs = useContext(MacsCtx), done = found.filter(f => f.done), line = (f: Found) => <Line1 key={f.key} f={f} on={f.key === at} open={open} />;
+  return <nav class="list" aria-label={`Designs in ${p.name}`}><Head up="Designs" to={up} title={p.name} find={find} more={<More kind="project" at={p.slug} name={p.name} only={staysHere(macs?.m, p)} />} />
     <div class="rows">{found.filter(f => !f.done).map(line)}{done.length > 0 && <p class="row head apart"><Icon i="check" /><span class="n">Done</span><small>{done.length}</small></p>}{done.map(line)}</div>{foot}</nav>;
 }
 

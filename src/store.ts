@@ -6,6 +6,7 @@ import { Database, type Statement } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { NameTaken, UserError } from "./config";
+import { SAME_BOARDS } from "./left-out";
 import { linkTo } from "./links";
 import { trailOf } from "./steps";
 import { applyEdit, descendants, index, kindOf, nameOf, seenAt, takeBack, withIds, type Doc, type Edit } from "./html";
@@ -75,12 +76,12 @@ type Sent = { was: (Pick<Comment, "id"> & Partial<Comment>)[]; quiet: { id: numb
 /** `out`: the boards that were noted as left out by it. */
 type Built = { build: number; out: number[] };
 type Deleted = { comment: Record<string, string | number | null>; msgs: { who: string; text: string; options: string | null; at: number }[] };
-export type Event = { seq: number; type: "board" | "comment" | "version" | "design" | "session" | "variant" | "page" | "phones"; project?: number; design?: number; board?: number; rev?: number; id?: number };
+export type Event = { seq: number; type: "board" | "comment" | "version" | "design" | "session" | "variant" | "page" | "phones" | "macs" | "image"; /** Of boards whose images are here now. */ hashes?: string[]; project?: number; design?: number; board?: number; rev?: number; id?: number };
 /** What the person can rename and archive. */
 export type Kind = "project" | "design" | "board";
 
 type Mark = { own: number; kids: number };
-type Head = { rev: number; hash: string | null; doc: Doc; marks: Map<string, Mark>; bytes: number };
+export type Head = { rev: number; hash: string | null; doc: Doc; marks: Map<string, Mark>; bytes: number };
 type Job = { run: () => unknown; ok: (v: any) => void; no: (e: unknown) => void };
 
 const SCHEMA = `
@@ -121,19 +122,39 @@ create index if not exists comment_unsent on comment(design_id) where state = 'w
 create table if not exists moved(design_id integer not null, slug text not null, board_id integer not null, was text not null, at integer not null, primary key(design_id, slug)) without rowid;
 create table if not exists moved_comment(design_id integer not null, n integer not null, comment_id integer not null, primary key(design_id, n)) without rowid;
 create table if not exists phone(id text primary key, name text not null, psk blob not null, hash text not null, added integer not null, seen integer not null) without rowid;
+create table if not exists phone_far(id text primary key, grp text not null, name text not null, psk blob not null, hash text not null, added integer not null, seen integer not null) without rowid;
+create table if not exists phone_key(id text primary key, gen integer not null, stale integer not null, old blob) without rowid;
+create table if not exists phone_gone(id text primary key, at integer not null) without rowid;
 create table if not exists phones(key text primary key, value text not null) without rowid;
 create table if not exists had_mail(id text primary key, at integer not null) without rowid;
 create table if not exists had_comment(once text primary key, comment_id integer not null, words text not null, at integer not null) without rowid;
+create table if not exists held(design_id integer not null, n integer not null, board_id integer not null, rev integer not null, primary key(design_id, n, board_id)) without rowid;
+create table if not exists repo(project_id integer primary key, origin text, first text);
+create table if not exists said(msg_id integer primary key, clock integer not null, mac text not null);
+create table if not exists only_on(project_id integer primary key, seen text not null);
+create table if not exists afar(session_id integer primary key, mac text not null);
+create table if not exists mac_name(self text primary key, name text not null) without rowid;
+create table if not exists decided_on(decision_id integer primary key, mac text not null);
+create table if not exists also_in(key text primary key, project_id integer not null) without rowid;
+create table if not exists once_called(kind text not null, scope integer not null, slug text not null, id integer not null, primary key(kind, scope, slug, id)) without rowid;
+create table if not exists given(msg_id integer not null, session_id integer not null, comment_id integer not null, text text not null, primary key(msg_id, session_id)) without rowid;
+create table if not exists told_of(comment_id integer not null, session_id integer not null, boards text not null, primary key(comment_id, session_id)) without rowid;
+create table if not exists named(session_id integer not null, kind text not null, id integer not null, primary key(session_id, kind, id)) without rowid;
+create table if not exists knew(session_id integer not null, ref text not null, kind text not null, id integer not null, primary key(session_id, ref)) without rowid;
+create table if not exists last_id(kind text primary key, n integer not null) without rowid;
+${["project", "design", "board", "session", "variant", "build", "decision", "comment", "msg"].map(t => `create trigger if not exists last_${t} after delete on ${t} begin insert into last_id values('${t}', old.id) on conflict(kind) do update set n=max(n, excluded.n); end;`).join("\n")}
 `;
 /** Columns that came later. They may be empty, so an older build can still write to the same file. */
-const ADDED = [["comment", "asked_rev", "integer"], ["comment", "asked_at", "integer"], ["comment", "trail", "text"], ["comment", "built", "text"], ["comment", "undo_to", "text"], ["comment", "withdrawn", "integer"], ["comment", "boards", "text"], ["comment", "review", "integer"], ["page", "undo_to", "text"], ["page", "differs", "text"], ["page", "sample", "integer"],
+const ADDED = [["had_comment", "asked", "integer"], ["had_comment", "own", "integer"], ["comment", "asked_rev", "integer"], ["comment", "asked_at", "integer"], ["comment", "trail", "text"], ["comment", "built", "text"], ["comment", "undo_to", "text"], ["comment", "withdrawn", "integer"], ["comment", "boards", "text"], ["comment", "review", "integer"], ["page", "undo_to", "text"], ["page", "differs", "text"], ["page", "sample", "integer"],
   ["design", "about", "text"], ["design", "done", "integer"], ["design", "reopened", "integer"], ["board", "look", "integer"], ["board", "look_yours", "integer"], ["board", "why", "text"]] as const;
 /** Not archived itself. What it is in can still be. */
 const here = (kind: Kind, id: string) => `${id} not in (select id from tidy where kind='${kind}' and away is not null)`;
 /** The same for what a comment is about. One on the whole design stays as long as one of its boards does. */
-const aboutHere = `case when c.boards is null then ${here("board", "c.board_id")} else exists(select 1 from json_each(c.boards) j where ${here("board", "json_extract(j.value, '$.id')")}) end`;
+/** The messages of a comment in the order they were said. While Macs share boards that isn't the order they came here in, and their clocks can differ. */
+const inTurn = "left join said t on t.msg_id=m.id", told = "t.clock is null, t.clock, t.mac, m.id";
+const aboutHere = `case when c.boards is null then ${here("board", "c.board_id")} else exists(select 1 from json_each(c.boards) j join board o on o.id=json_extract(j.value, '$.id') where o.design_id=c.design_id and ${here("board", "o.id")}) end`;
 /** What a comment is about is there to be seen: neither archived nor removed. */
-const onView = (() => { const there = (id: string) => `${here("board", id)} and (select hash from rev where board_id=${id} order by rev desc limit 1) is not null`; return `case when c.boards is null then ${there("c.board_id")} else exists(select 1 from json_each(c.boards) j where ${there("json_extract(j.value, '$.id')")}) end`; })();
+const onView = (() => { const there = (id: string) => `${here("board", id)} and (select hash from rev where board_id=${id} order by rev desc limit 1) is not null`; return `case when c.boards is null then ${there("c.board_id")} else exists(select 1 from json_each(c.boards) j join board o on o.id=json_extract(j.value, '$.id') where o.design_id=c.design_id and ${there("o.id")}) end`; })();
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase() || (slugOf(a) !== "" && slugOf(a) === slugOf(b));
 
 export const slugOf = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
@@ -150,6 +171,11 @@ const inLook = <T extends { look: number | null }>(bs: T[]) => bs.filter(b => b.
 /** One line of an agent's words, as it is shown. */
 const line = (s: string, most: number, what: string) => { const x = s.trim().replace(/\s+/g, " "); if (x.length > most) throw new UserError(`${what} is too long: ${x.length} letters, and ${most} is the most. One short sentence.`); return x; };
 
+type Found = { project: Project; design: Design; board?: Board; version?: number; comment?: Comment };
+/** Anything from nothing to a second, in steps of a 4096th of a millisecond, which is as fine as a time can be kept. */
+export const secondOf = (s: string) => (parseInt(new Bun.CryptoHasher("sha256").update(s).digest("hex").slice(0, 12), 16) % (997 * 4096)) / 4096;
+/** An address that stands for two things, for the agent that says it. */
+export class TwoOf extends UserError { constructor(text: string, readonly by: number, readonly ref: string) { super(text); } }
 export class Store {
   readonly db: Database;
   private stmts = new Map<string, Statement>();
@@ -163,6 +189,13 @@ export class Store {
   private seenAt = new Map<number, number>();
   seq = Date.now() * 1000; // Never goes back, even across restarts.
   commits = 0; writes = 0;
+  /** What the IDs of new elements end with here, while there is another Mac that draws too. */ tail = "";
+  /** Whether something that was said in this comment on another Mac is still on its way here. */ isShort: ((comment: number) => boolean) | null = null; /** The same for many at once. */ areShort: (() => (comment: number) => boolean) | null = null;
+  /** Whether the comment that was deleted is there again already: another Mac had gone on with it. */ isBack: ((decision: number) => boolean) | null = null;
+  /** A comment that was deleted is there again, with these messages. */ back: ((decision: number, comment: number, msgs: number[]) => void) | null = null;
+  /** Runs at the end of every commit, as a part of it. */ last: (() => void) | null = null;
+  /** An agent turned out to be one that was here already. */ became: ((of: number, to: number) => void) | null = null;
+  /** Something was undone, so whoever remembers what is in the file has to look again. */ undone: (() => void) | null = null;
 
   constructor(readonly home: string) {
     mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -170,9 +203,18 @@ export class Store {
     this.db.exec("pragma journal_mode=wal; pragma synchronous=full; pragma fullfsync=1; pragma busy_timeout=2000; pragma cache_size=-65536; pragma wal_autocheckpoint=2000;");
     const v = (this.db.query("pragma user_version").get() as { user_version: number }).user_version;
     if (v > 1) throw new Error(`These designs were saved by a newer version of Tackboard (format ${v}). Update the app to open them.`);
-    this.db.exec(SCHEMA);
+    const kept = !!this.db.query("select 1 from sqlite_master where name='told_of'").get(); this.db.exec(SCHEMA);
+    this.db.exec("insert into last_id select 'session', max(n) from (select cast(substr(who, 2) as integer) n from msg where who glob 's[0-9]*' union all select session_id from visit) where n is not null having count(*)>0 on conflict(kind) do update set n=max(n, excluded.n)"); // An older version gave them again.
     for (const [table, column, type] of ADDED) if (!this.db.query(`select 1 from pragma_table_info('${table}') where name='${column}'`).get()) this.db.exec(`alter table ${table} add column ${column} ${type}`);
-    this.db.exec("pragma user_version=1");
+    this.db.exec("pragma user_version=1; delete from visit where session_id not in (select id from session)"); // Up to 0.5.1 they stayed when two sessions became one.
+    if (!kept) this.readBefore();
+  }
+
+  /** An older version didn't keep what its agents were told. Whoever has a comment has read what it says now, other than a reply that still has to go out. */
+  private readBefore() {
+    this.db.transaction(() => { for (const c of this.all<Comment>("select * from comment where to_session is not null and to_session not in (select session_id from afar) and (state in ('working','asked','done','kept') or undo_to is not null or (state='sent' and handed_at is not null))")) {
+      if (this.hasRead(c.id, c.to_session!)) { this.tellsOf(c, c.to_session!); continue; } const mine = this.messages(c.id).filter(m => m.who === "you"), read = c.undo_to !== null && (c.handed_at === null || c.state === "waiting") ? mine.slice(0, -1) : mine; if (!read.length) continue; for (const m of read) this.run("insert or ignore into given(msg_id,session_id,comment_id,text) values(?,?,?,?)", m.id, c.to_session, c.id, m.text); this.tellsOf(c, c.to_session!);
+    } })();
   }
 
   close() { this.flushSeen(); this.db.exec("pragma wal_checkpoint(truncate)"); this.db.close(); }
@@ -180,7 +222,9 @@ export class Store {
   private s(sql: string): Statement { let q = this.stmts.get(sql); if (!q) this.stmts.set(sql, (q = this.db.prepare(sql))); return q; }
   get<T>(sql: string, ...a: any[]): T | null { return this.s(sql).get(...a) as T | null; }
   all<T>(sql: string, ...a: any[]): T[] { return this.s(sql).all(...a) as T[]; }
-  private run(sql: string, ...a: any[]): number { return Number(this.s(sql).run(...a).lastInsertRowid); }
+  run(sql: string, ...a: any[]): number { return Number(this.s(sql).run(...a).lastInsertRowid); }
+  /** A number for something new. What is gone takes its number along: a link, an agent or another Mac may still know it by that. */
+  fresh(table: "project" | "design" | "board" | "session" | "variant" | "build" | "decision" | "comment" | "msg"): number { return Math.max(this.get<{ n: number | null }>(`select max(id) n from ${table}`)!.n ?? 0, this.get<{ n: number }>("select n from last_id where kind=?", table)?.n ?? 0) + 1; }
   private changed(sql: string, ...a: any[]): number { return this.s(sql).run(...a).changes; }
 
   /* ---- writing ---- */
@@ -211,14 +255,16 @@ export class Store {
         } catch (e) {
           this.db.exec("rollback to job; release job");
           for (const b of this.touched) this.forget(b);
-          done.push(() => job.no(e));
+          this.undone?.(); done.push(() => job.no(e));
         }
       }
+      if (this.last) this.last();
       this.db.exec("commit");
     } catch (e) {
       try { this.db.exec("rollback"); } catch {}
       for (const b of all) this.forget(b);
       for (const b of this.touched) this.forget(b);
+      this.undone?.();
       for (const job of batch) job.no(new Error(`Nothing was saved: ${e instanceof Error ? e.message : e}`));
       return;
     }
@@ -228,12 +274,12 @@ export class Store {
     this.trim();
   }
 
-  private emit(e: Omit<Event, "seq">) { this.pending.push({ ...e, seq: ++this.seq }); }
+  emit(e: Omit<Event, "seq">) { this.pending.push({ ...e, seq: ++this.seq }); }
   onEvents(l: (e: Event[]) => void) { this.listeners.add(l); return () => { this.listeners.delete(l); }; }
 
   /* ---- boards in memory ---- */
 
-  private forget(board: number) { const h = this.heads.get(board); if (h) { this.headBytes -= h.bytes; this.heads.delete(board); } }
+  forget(board: number) { const h = this.heads.get(board); if (h) { this.headBytes -= h.bytes; this.heads.delete(board); } }
   private keep(board: number, h: Head) { this.forget(board); this.heads.set(board, h); this.headBytes += h.bytes; }
   private trim() { for (const [id] of this.heads) { if (this.headBytes <= HEAD_BYTES || this.heads.size <= 1) break; this.forget(id); } }
 
@@ -245,17 +291,20 @@ export class Store {
     const html = r?.hash ? this.blob(r.hash) : "";
     const marks = new Map<string, Mark>();
     for (const m of this.all<Mark & { el: string }>("select el, own, kids from mark where board_id=?", board)) marks.set(m.el, { own: m.own, kids: m.kids });
-    const h: Head = { rev: r?.rev ?? 0, hash: r?.hash ?? null, doc: index(html, next), marks, bytes: html.length * 4 + 2000 };
+    const h: Head = { rev: r?.rev ?? 0, hash: r?.hash ?? null, doc: index(html, next, this.tail), marks, bytes: html.length * 4 + 2000 };
     this.keep(board, h);
     return h;
   }
 
+  /** The other Mac that a board was last drawn on, or something was said on. Null: it was here. */
+  drawnOn(board: number): string | null { return this.get<{ name: string }>("select n.name from rev r join afar a on a.session_id=r.session_id join mac_name n on n.self=a.mac where r.board_id=?1 and r.rev=(select max(rev) from rev where board_id=?1)", board)?.name ?? null; }
+  saidOn(msg: number): string | null { return this.get<{ name: string }>("select n.name from said s join mac_name n on n.self=s.mac where s.msg_id=?", msg)?.name ?? null; }
   blob(hash: string): string {
     const b = this.get<{ body: Uint8Array }>("select body from blob where hash=?", hash);
-    if (!b) throw new Error(`Saved content ${hash} is missing.`);
+    if (!b) throw this.tail ? new UserError("This older version is still on its way from your other Mac. Try again in a while.") : new Error(`Saved content ${hash} is missing.`);
     return new TextDecoder().decode(Bun.gunzipSync(b.body as Uint8Array<ArrayBuffer>));
   }
-  private putBlob(html: string): string {
+  putBlob(html: string): string {
     const hash = new Bun.CryptoHasher("sha256").update(html).digest("hex").slice(0, 40);
     if (!this.get("select 1 from blob where hash=?", hash)) this.run("insert into blob values(?,?)", hash, Bun.gzipSync(Buffer.from(html), { level: 1 }));
     return hash;
@@ -267,34 +316,84 @@ export class Store {
 
   private freeSlug(want: string, taken: (s: string) => boolean): string { const base = want || "untitled"; for (let i = 1; ; i++) { const s = i === 1 ? base : `${base}-${i}`; if (!taken(s)) return s; } }
 
+  /** The project a folder belongs to. One that was put together from two copies of a repository has the folders of both. */
+  projectIn(key: string): Project | null { return this.get("select * from project where key=?", key) ?? this.get("select p.* from also_in a join project p on p.id=a.project_id where a.key=?", key); }
+  /** By its address, or one it had before it became one with another project. */
+  projectAt(slug: string): Project | null { return this.get("select * from project where slug=?", slug) ?? this.get("select p.* from once_called o join project p on p.id=o.id where o.kind='project' and o.slug=? order by p.id limit 1", slug); }
+  /** One more folder of it. The one that was opened last is where its files go. */
+  alsoIn(project: number, key: string) {
+    const had = this.get<Project>("select * from project where id=?", project)!.key; if (had === key) return;
+    this.run("delete from also_in where key=?", key); this.run("update project set key=? where id=?", key, project); if (!had.startsWith("mac:")) this.run("insert or replace into also_in values(?,?)", had, project);
+  }
+
   /** `was` is a key the same project may still be known by; it is taken over once, and never from a project that has its own. */
   project(key: string, name: string, was?: string): Project {
-    const p = this.get<Project>("select * from project where key=?", key); if (p) return p;
+    const p = this.projectIn(key); if (p) { this.alsoIn(p.id, key); return { ...p, key }; }
     const old = was && this.get<Project>("select * from project where key=?", was);
     if (old) { this.run("update project set key=? where id=?", key, old.id); return { ...old, key }; }
     const slug = this.freeSlug(slugOf(name), s => !!this.get("select 1 from project where slug=?", s));
-    const id = this.run("insert into project(key,slug,name,at) values(?,?,?,?)", key, slug, name.replace(/^./, c => c.toUpperCase()), Date.now());
+    const id = this.run("insert into project(id,key,slug,name,at) values(?,?,?,?,?)", this.fresh("project"), key, slug, name.replace(/^./, c => c.toUpperCase()), Date.now());
     this.emit({ type: "design", project: id });
     return this.get<Project>("select * from project where id=?", id)!;
   }
 
-  design(project: number, name: string): Design {
+  /**
+   * When things of two Macs want one address or number, the older one keeps it. An agent that worked on the other one here still knows
+   * that by it, and would change the wrong thing. So what it knew is noted, and when it says that address, it hears that there are two.
+   */
+  remember(ref: string, kind: "project" | "design" | "board" | "comment", id: number) {
+    const who = kind === "comment" ? "select to_session s from comment where id=?3 and (handed_at is not null or undo_to is not null or state in ('working','asked','done','kept')) union select session_id from passed where comment_id=?3 union select session_id from given where comment_id=?3"
+      : `select v.session_id s from visit v join design d on d.id=v.design_id left join board b on b.design_id=d.id where ${kind}.id=?3 union select r.session_id from rev r join board b on b.id=r.board_id join design d on d.id=b.design_id where ${kind}.id=?3 union select c.to_session from comment c join design d on d.id=c.design_id left join board b on b.id=c.board_id where ${kind}.id=?3 union select g.to_session from page g join board b on b.id=g.board_id join design d on d.id=b.design_id where ${kind}.id=?3`.replaceAll("project.id", "d.project_id").replaceAll("design.id", "d.id").replaceAll("board.id", "b.id");
+    this.run(`insert or ignore into knew select s, ?1, ?2, ?3 from (${who} union select session_id from named where kind=?2 and id=?3) where s is not null and s not in (select session_id from afar)`, ref, kind, id);
+  }
+  /** An agent said an address, and what it meant was found. So it knows it by that, also if it only read it. */
+  private names(by: number, f: Found): Found {
+    for (const [kind, id] of [["project", f.project.id], ["design", f.design.id], ["board", f.board?.id], ["comment", f.comment?.id]] as const) if (id && !this.get("select 1 from named where session_id=? and kind=? and id=?", by, kind, id)) this.run("insert into named values(?,?,?)", by, kind, id);
+    return f;
+  }
+  /** It isn't there any more. */
+  unknow(kind: "project" | "design" | "board" | "comment", id: number) { for (const t of ["knew", "named"]) this.run(`delete from ${t} where kind=? and id=?`, kind, id); this.run("delete from once_called where kind in (?1, ?1 || ' in') and id=?2", kind, id); if (kind === "board") this.forget(id); }
+  /** It was told that there are two, so from now on the address is what it says. */
+  heard(e: TwoOf) { this.run("delete from knew where session_id=? and ref=?", e.by, e.ref); }
+  /** What it is, by the address it has now. Null when it is gone. */
+  nowAt(kind: string, id: number): string | null {
+    return this.get<{ ref: string }>(kind === "project" ? "select slug ref from project where id=?" : kind === "design" ? "select p.slug||'/'||d.slug ref from design d join project p on p.id=d.project_id where d.id=?" : `select p.slug||'/'||d.slug||${kind === "board" ? "'/'||x.slug" : "'#c'||x.n"} ref from ${kind} x join design d on d.id=x.design_id join project p on p.id=d.project_id where x.id=?`, id)?.ref ?? null;
+  }
+
+  design(project: number, name: string, by?: number | null): Design {
+    // It opens the one it worked on, and hears where that is now.
+    const knew = by ? this.all<Design>("select distinct d.* from knew k join design d on d.id=k.id where k.session_id=? and k.kind='design' and d.project_id=? and substr(k.ref, instr(k.ref, '/')+1)=?", by, project, slugOf(name)) : []; if (knew.length === 1) return knew[0]!;
     // Asked for by the name the person gave it, or by the one it was made with, which is still its address.
     const d = this.called<Design>("design", "project_id", project, name); if (d) return d;
     const slug = slugOf(name); if (!slug) throw new UserError("The design needs a name.");
-    const id = this.run("insert into design(project_id,slug,name,at) values(?,?,?,?)", project, slug, name.trim(), Date.now());
-    this.run("insert into version(design_id,n,at) values(?,1,?)", id, Date.now());
+    const id = this.run("insert into design(id,project_id,slug,name,at) values(?,?,?,?,?)", this.fresh("design"), project, slug, name.trim(), Date.now());
+    this.run("insert into version(design_id,n,at) select id,1,at from design where id=?", id);
     this.emit({ type: "design", project, design: id });
     return this.get<Design>("select * from design where id=?", id)!;
   }
 
-  /** "loaf/order-page" → the design; "loaf/order-page/basket" → its board; "…/v4#c7" → a comment. */
-  resolve(ref: string): { project: Project; design: Design; board?: Board; version?: number; comment?: Comment } {
+  /** "loaf/order-page" → the design; "loaf/order-page/basket" → its board; "…/v4#c7" → a comment. `by`: the agent that says so, which may know something by an address it had before. */
+  resolve(ref: string, by?: number | null): Found {
+    const [path, hash] = ref.trim().split("#"), [p, d, last] = path!.split("/"), n = hash && /^c?(\d+)$/.exec(hash)?.[1], board = last && !/^v\d+$/.test(last) ? last : null;
+    const known = by ? [n && `${p}/${d}#c${Number(n)}`, board && `${p}/${d}/${board}`, `${p}/${d}`, p!].flatMap(at => (at ? this.all<{ ref: string; kind: string; id: number }>("select ref, kind, id from knew where session_id=? and ref=?", by, at) : [])).find(k => !k.ref.includes("#") || n) : undefined;
+    const now = known && this.nowAt(known.kind, known.id); if (!known || !now) return by ? this.names(by, this.find(ref)) : this.find(ref);
+    // The same words with the address that it has now.
+    const rest = known.kind === "project" ? `/${ref.trim().slice(p!.length + 1)}` : known.kind === "design" ? ref.trim().slice(known.ref.length) : known.kind === "board" && hash ? `#${hash}` : "", its = `${now}${rest}`; let said = null as Found | null, own = null as Found | null;
+    try { said = this.find(ref); } catch (e) { if (!(e instanceof UserError)) throw e; } try { own = this.find(its); } catch (e) { if (!(e instanceof UserError) || !said) throw e; }
+    const same = (x: Found | null, y: Found | null) => !!x && !!y && x.design.id === y.design.id && x.board?.id === y.board?.id && x.comment?.id === y.comment?.id; if (own && (!said || same(said, own))) return this.names(by!, own);
+    const words = (x: Found | null) => (x?.comment ? `“${(this.messages(x.comment.id)[0]?.text ?? "").slice(0, 80)}”` : "");
+    throw new TwoOf(known.kind === "comment" ? `There are two comments you may mean by #c${n}, because they were written on two Macs at the same time. ${words(own)}, which you were given as #c${n} before, is ${own!.project.slug}/${own!.design.slug}#c${own!.comment!.n} now, and #c${n} is ${words(said)}. Nothing was saved. Send it again with the number of the one you mean.`
+      : `${known.ref} is the address of something else now: the person's other Mac had ${known.kind === "project" ? "another project" : `an older ${known.kind}`} by that name. What you worked on is at ${now}. Nothing was saved or changed. Say ${its} if you mean that, or read ${known.ref} first if you mean the other one.`, by!, known.ref);
+  }
+  /** The same for anybody who doesn't know it from before, such as a link. */
+  private find(ref: string): Found {
     const [path, hash] = ref.trim().split("#"), [p, d, last, more] = path!.split("/");
     if (!p || !d || more !== undefined) throw new UserError(`"${ref}" isn't a reference. They look like project/design/board, or project/design#c7.`);
-    const project = this.get<Project>("select * from project where slug=?", p);
+    const project = this.projectAt(p);
     if (!project) throw new UserError(`There is no project "${p}". Known: ${this.all<Project>(`select * from project where ${here("project", "id")} order by at desc limit 12`).map(x => x.slug).join(", ") || "none yet"}.`);
-    let design = this.get<Design>("select * from design where project_id=? and slug=?", project.id, d);
+    // Said with the address its project had before that became one with another, it is the one that was there.
+    const once = (project.slug === p ? null : this.get<{ id: number }>("select id from once_called where kind='design in' and slug=? order by id limit 1", `${p}/${d}`)?.id);
+    let design = (once && this.get<Design>("select * from design where id=?", once)) || this.get<Design>("select * from design where project_id=? and slug=?", project.id, d);
     if (!design) throw new UserError(`${project.name} has no design "${d}". It has: ${this.designs(project.id).map(x => x.slug).join(", ") || "none yet"}.`);
     let board: Board | undefined, version: number | undefined, comment: Comment | undefined;
     if (last && /^v\d+$/.test(last)) {
@@ -307,7 +406,7 @@ export class Store {
     }
     if (hash) {
       const n = /^c?(\d+)$/.exec(hash)?.[1];
-      comment = (n && (this.get<Comment>("select * from comment where design_id=? and n=?", design.id, Number(n)) ?? this.get<Comment>("select c.* from moved_comment m join comment c on c.id=m.comment_id where m.design_id=? and m.n=?", design.id, Number(n)))) || undefined;
+      comment = (n && (this.get<Comment>("select * from comment where design_id=? and n=?", design.id, Number(n)) || this.get<Comment>("select c.* from moved_comment m join comment c on c.id=m.comment_id where m.design_id=? and m.n=?", design.id, Number(n)))) || undefined;
       if (comment && comment.design_id !== design.id) design = this.get<Design>("select * from design where id=?", comment.design_id)!; // It went along with its board.
       if (!comment) throw new UserError(`${design.name} has no comment #${hash}.`);
     }
@@ -325,6 +424,7 @@ export class Store {
   openVersion(design: number): number { return this.get<{ n: number }>("select max(n) n from version where design_id=?", design)!.n; }
   /** Boards that exist in a version (the open one if not given). A removed board has a last revision with no content. Archived ones are only in versions that were closed with them in. */
   boards(design: number, version = 1e9): (Board & { rev: number; hash: string; session_id: number | null; at: number })[] {
+    if (version < 1e9 && this.get("select 1 from held where design_id=? and n=?", design, version)) return this.all("select b.*, r.rev, r.hash, r.session_id, r.at from held h join board b on b.id=h.board_id join rev r on r.board_id=h.board_id and r.rev=h.rev where h.design_id=? and h.n=? and r.hash is not null order by b.sort, b.id", design, version);
     return this.all(`select b.*, r.rev, r.hash, r.session_id, r.at from board b join rev r on r.board_id=b.id
       and r.rev=(select max(rev) from rev where board_id=b.id and version<=?1) where b.design_id=?2 and r.hash is not null
       and case when ?1 < (select max(n) from version where design_id=?2) then b.id not in (select board_id from left_out where design_id=?2 and n=?1) else ${here("board", "b.id")} end order by b.sort, b.id`, version, design);
@@ -336,7 +436,7 @@ export class Store {
   session(harness: string, ext: string | null, dir?: string | null, task?: string | null): Session {
     if (ext !== null && !Store.HEX.test(ext)) throw new UserError("That session ID isn't one.");
     let s = ext === null ? null : this.get<Session>("select * from session where harness=? and ext_id=?", harness, ext);
-    if (!s) { const id = this.run("insert into session(harness,ext_id,task,dir,seen) values(?,?,?,?,?)", harness, ext, task ?? null, dir ?? null, Date.now()); this.emit({ type: "session", id }); return this.get<Session>("select * from session where id=?", id)!; }
+    if (!s) { const id = this.run("insert into session(id,harness,ext_id,task,dir,seen) values(?,?,?,?,?,?)", this.fresh("session"), harness, ext, task ?? null, dir ?? null, Date.now()); this.emit({ type: "session", id }); return this.get<Session>("select * from session where id=?", id)!; }
     if ((dir && dir !== s.dir) || (task && task !== s.task) || s.ended) {
       this.run("update session set dir=coalesce(?,dir), task=coalesce(?,task), ended=null, seen=? where id=?", dir ?? null, task ?? null, Date.now(), s.id);
       this.emit({ type: "session", id: s.id }); s = this.get<Session>("select * from session where id=?", s.id)!;
@@ -350,23 +450,30 @@ export class Store {
     if (s.ext_id === ext) return id;
     const other = this.get<Session>("select * from session where harness=? and ext_id=?", s.harness, ext);
     if (!other) { this.run("update session set ext_id=?, ended=null where id=?", ext, id); this.emit({ type: "session", id }); return id; }
-    this.run("update mcp set session_id=? where session_id=?", other.id, id);
-    this.run("update comment set to_session=? where to_session=?", other.id, id);
-    this.run("update or replace passed set session_id=? where session_id=?", other.id, id);
-    this.run("update rev set session_id=? where session_id=?", other.id, id);
-    this.run("update variant set session_id=? where session_id=?", other.id, id);
-    this.run("update page set to_session=? where to_session=?", other.id, id);
-    this.run("update or replace called_off set session_id=? where session_id=?", other.id, id);
-    this.run("update session set task=coalesce(?,task), dir=coalesce(?,dir), ended=null where id=?", s.task, s.dir, other.id);
-    this.run("delete from session where id=?", id);
+    this.became?.(id, other.id); this.isAlso(id, other.id);
+    this.run("update session set task=coalesce(?,task), dir=coalesce(?,dir), ended=null where id=?", s.task, s.dir, other.id); this.run("delete from session where id=?", id);
     this.emit({ type: "session", id: other.id });
     return other.id;
   }
+  /** Whatever the first was given, drew, said and took part in is the second one's: they are the same agent. */
+  isAlso(id: number, to: number) {
+    this.run("update mcp set session_id=? where session_id=?", to, id);
+    this.run("update comment set to_session=? where to_session=?", to, id);
+    this.run("update or replace passed set session_id=? where session_id=?", to, id);
+    this.run("update rev set session_id=? where session_id=?", to, id);
+    this.run("update variant set session_id=? where session_id=?", to, id);
+    this.run("update or replace given set session_id=? where session_id=?", to, id); this.run("update or replace told_of set session_id=? where session_id=?", to, id);
+    this.run("update page set to_session=? where to_session=?", to, id);
+    this.run("update or replace called_off set session_id=? where session_id=?", to, id);
+    const its = (q: string) => `replace(replace(${q}, '"to_session":${id},', '"to_session":${to},'), '"to_session":${id}}', '"to_session":${to}}')`; this.run("update msg set who=? where who=?", `s${to}`, `s${id}`); this.run("update build set to_session=? where to_session=?", to, id);
+    this.run(`update page set talk=replace(talk, '"who":"s${id}"', '"who":"s${to}"') where talk like '%"who":"s${id}"%'`); for (const [t, q] of [["comment", "undo_to"], ["page", "undo_to"], ["decision", "data"]] as const) this.run(`update ${t} set ${q}=${its(q)} where ${q} like '%"to_session":${id}%'`);
+    for (const t of ["knew", "named", "visit"]) { this.run(`update or ignore ${t} set session_id=? where session_id=?`, to, id); this.run(`delete from ${t} where session_id=?`, id); }
+  }
   endSession(id: number) { this.run("update session set ended=? where id=?", Date.now(), id); this.emit({ type: "session", id }); }
   /** Being seen is worth remembering but not worth a disk write each time. */
-  touch(id: number) { this.seenAt.set(id, Date.now()); }
+  touch(id: number, at = Date.now()) { if (at > (this.seenAt.get(id) ?? 0)) this.seenAt.set(id, at); }
   lastSeen(s: Session) { return Math.max(s.seen, this.seenAt.get(s.id) ?? 0); }
-  flushSeen() { if (!this.seenAt.size) return; const q = this.s("update session set seen=? where id=?"); this.db.transaction(() => { for (const [id, at] of this.seenAt) q.run(at, id); })(); this.seenAt.clear(); }
+  flushSeen() { if (!this.seenAt.size) return; const q = this.s("update session set seen=max(seen,?) where id=?"); this.db.transaction(() => { for (const [id, at] of this.seenAt) q.run(at, id); })(); this.seenAt.clear(); }
 
   addMcp(id: string, session: number, client: string) { this.run("insert or replace into mcp values(?,?,?,?)", id, session, client, Date.now()); }
   mcp(id: string) { return this.get<{ id: string; session_id: number; client: string }>("select * from mcp where id=?", id); }
@@ -382,7 +489,7 @@ export class Store {
         case when exists(select 1 from variant where board_id=b.id and state='open') then 'pick' when exists(select 1 from comment where board_id=b.id and state in ('done','asked') and state='asked') or exists(select 1 from page where board_id=b.id and state in ('asked','built') and state='asked') then 'asked'
           when not exists(select 1 from comment where board_id=b.id and state in ('done','asked')) then 'built'
           when not exists(select 1 from comment c where c.board_id=b.id and c.state in ('done','asked') and ((select hash from rev where board_id=b.id and rev<=coalesce(c.asked_rev, c.rev) order by rev desc limit 1) is not r.hash or c.built is not null)) then 'same' else 'done' end kind,
-        coalesce((select substr(m.text, 1, 200) from comment c join msg m on m.comment_id=c.id where c.board_id=b.id and c.state in ('done','asked') order by c.state='asked' desc, c.n, m.id desc limit 1),
+        coalesce((select substr(m.text, 1, 200) from comment c join msg m on m.comment_id=c.id ${inTurn} where c.board_id=b.id and c.state in ('done','asked') order by c.state='asked' desc, c.n, ${told.replaceAll(",", " desc,")} desc limit 1),
           (select substr(said, 1, 200) from page where board_id=b.id and state in ('asked','built'))) said,
         coalesce((select group_concat('c' || c.id || ' ' || c.state || ' ' || (select count(*) from msg where comment_id=c.id)) from comment c where c.board_id=b.id and c.state in ('done','asked')), '')
           || coalesce((select group_concat('v' || v.id) from variant v where v.board_id=b.id and v.state='open'), '')
@@ -415,19 +522,20 @@ export class Store {
 
   /** Runs again and again while agents draw, so it asks a fixed number of questions, however many designs there are. */
   overview() {
-    type Row = { d: number; slug: string; name: string; w: number; h: number; look: number | null; rev: number; hash: string; at: number; by: string | null; seen: number };
-    const boards = Map.groupBy(this.all<Row>(`select b.design_id d, b.slug, b.name, b.w, b.h, b.look, r.rev, r.hash, r.at, x.harness by, coalesce(s.rev, 0) seen
+    type Row = { d: number; slug: string; name: string; w: number; h: number; look: number | null; rev: number; hash: string; at: number; by: string | null; mac: string | null; seen: number };
+    const boards = Map.groupBy(this.all<Row>(`select b.design_id d, b.slug, b.name, b.w, b.h, b.look, r.rev, r.hash, r.at, x.harness by, (select n.name from afar a join mac_name n on n.self=a.mac where a.session_id=r.session_id) mac, coalesce(s.rev, 0) seen
       from board b join rev r on r.board_id=b.id and r.rev=(select max(rev) from rev where board_id=b.id) left join seen s on s.board_id=b.id left join session x on x.id=r.session_id
       where r.hash is not null and ${here("board", "b.id")} order by b.design_id, b.sort, b.id`), b => b.d);
     const yours = Map.groupBy(this.yours(), y => y.design), unsent = new Map(this.unsent().map(u => [u.design, u.n])), designs = Map.groupBy(this.all<Design>(`select * from design where ${here("design", "id")} order by at`).filter(d => boards.has(d.id) || d.at > Date.now() - EMPTY), d => d.project_id);
+    const only = new Set(this.all<{ project_id: number }>("select project_id from only_on").map(o => o.project_id));
     return this.projects().map(p => ({
-      slug: p.slug, name: p.name, designs: (designs.get(p.id) ?? []).map(d => {
+      slug: p.slug, name: p.name, /** It stays on this Mac. */ ...(only.has(p.id) && { only: true }), designs: (designs.get(p.id) ?? []).map(d => {
         const bs = boards.get(d.id) ?? [], b = bs[0], todo = yours.get(d.id) ?? [], look = inLook(bs), unseen = (b: Row) => isFresh(b, look.length > 0);
         return {
           id: d.id, slug: d.slug, name: d.name, about: d.about, done: d.done, /** The boards to look at first. */ look: look.map(b => b.slug), boards: bs.length, waiting: todo.length, /** Comments the person wrote and hasn't sent. */ unsent: unsent.get(d.id) ?? 0, first: todo[0]?.slug ?? null, at: bs.reduce((a, b) => Math.max(a, b.at), d.at), cover: b && { hash: b.hash, w: b.w, h: b.h }, names: bs.map(b => ({ slug: b.slug, name: b.name, hash: b.hash, w: b.w, h: b.h, /** What the person hasn't seen of it. */ news: !unseen(b) ? null : b.seen ? "updated" as const : "new" as const })),
           todo: todo.map(({ slug, kind, said }) => ({ slug, kind, said })), waits: todo.map(waits), unseen: bs.filter(unseen).length, /** Of those, the ones never opened. */ unopened: bs.filter(b => unseen(b) && !b.seen).length,
           /** What changed last, and by whom. */
-          latest: [...bs].sort((x, y) => y.at - x.at).slice(0, LATEST).map(b => ({ slug: b.slug, at: b.at, by: b.by })),
+          latest: [...bs].sort((x, y) => y.at - x.at).slice(0, LATEST).map(b => ({ slug: b.slug, at: b.at, by: b.by, /** The other Mac it was drawn on. */ ...(b.mac && { mac: b.mac }) }) as { slug: string; at: number; by: string | null; mac?: string }),
         };
       }),
     }));
@@ -437,7 +545,7 @@ export class Store {
 
   /** What an address leads to: "loaf", "loaf/order-page" or "loaf/order-page/basket". */
   thing(ref: string): { kind: Kind; id: number; project: Project; design?: Design; board?: Board } {
-    if (/^[a-z0-9-]+$/.test(ref)) { const project = this.get<Project>("select * from project where slug=?", ref); if (!project) throw new UserError(`There is no project "${ref}".`); return { kind: "project", id: project.id, project }; }
+    if (/^[a-z0-9-]+$/.test(ref)) { const project = this.projectAt(ref); if (!project) throw new UserError(`There is no project "${ref}".`); return { kind: "project", id: project.id, project }; }
     const { project, design, board, version, comment } = this.resolve(ref); if (version || comment) throw new UserError(`"${ref}" isn't a project, a design or a board.`);
     return board ? { kind: "board", id: board.id, project, design, board } : { kind: "design", id: design.id, project, design };
   }
@@ -518,40 +626,54 @@ export class Store {
       if (this.designs(project.id).some(d => sameName(d.name, name))) throw new UserError(`There is already a group called “${name}” in ${project.name}.`);
       const slug = slugOf(name); if (!slug) throw new UserError("Give it a name with letters in it.");
       // An archived one can still have that address.
-      const id = this.run("insert into design(project_id,slug,name,at) values(?,?,?,?)", project.id, this.freeSlug(slug, s => !!this.get("select 1 from design where project_id=? and slug=?", project.id, s)), name, Date.now());
-      this.run("insert into version(design_id,n,at) values(?,1,?)", id, Date.now()); this.run("insert into tidy(kind,id,named) values('design',?,?)", id, Date.now()); into = this.get<Design>("select * from design where id=?", id)!;
+      const id = this.run("insert into design(id,project_id,slug,name,at) values(?,?,?,?,?)", this.fresh("design"), project.id, this.freeSlug(slug, s => !!this.get("select 1 from design where project_id=? and slug=?", project.id, s)), name, Date.now());
+      this.run("insert into version(design_id,n,at) select id,1,at from design where id=?", id); this.run("insert into tidy(kind,id,named) values('design',?,?)", id, Date.now()); into = this.get<Design>("select * from design where id=?", id)!;
     } else { const t = this.thing(String(to.design)); if (t.kind !== "design" || t.project.id !== project.id) throw new UserError("Pick a group in the same project."); into = t.design!; this.mustBeHere(project.id, into.id); }
     if (into.id === from.id) return { ref, design: into.name };
     if (this.get("select 1 from page where board_id=? and state in ('sent','working','asked')", b.id)) throw new UserError(`An agent is building ${b.name} right now. Move it once that is done, or take it back first.`);
     if (this.clash("board", b, this.boards(into.id))) throw new UserError(`${into.name} already has a board called “${b.name}”. Rename one of them first.`);
-    const here = this.openVersion(from.id), there = this.openVersion(into.id), back = this.get<{ slug: string; was: string }>("select slug, was from moved where design_id=? and board_id=?", into.id, b.id), was = back && JSON.parse(back.was) as Was;
+    const here = this.openVersion(from.id), there = this.openVersion(into.id), back = this.get<{ slug: string; was: string }>("select slug, was from moved where design_id=? and board_id=?", into.id, b.id), was = back && JSON.parse(back.was) as Was, left = was?.ghost && !this.isThere(was.ghost) && !this.get("select 1 from rev g where g.board_id=?1 and g.hash is not null and not exists(select 1 from rev r where r.board_id=?2 and r.rev=g.rev and r.hash=g.hash)", was.ghost, b.id) ? was.ghost : null; // Going back to a version can have made what stayed for it a board of its own again, and that may have been drawn on.
     // Where it leaves: the closed versions still have it.
     let ghost: number | null = null; const slug = b.slug;
     if (this.get("select 1 from rev where board_id=? and version<?", b.id, here)) {
       this.run("update board set slug='' where id=?", b.id);
-      ghost = this.run("insert into board(design_id,slug,name,w,h,sort,next_el) values(?,?,?,?,?,?,?)", from.id, slug, b.name, b.w, b.h, b.sort, b.next_el);
+      ghost = this.run("insert into board(id,design_id,slug,name,w,h,sort,next_el) values(?,?,?,?,?,?,?,?)", this.fresh("board"), from.id, slug, b.name, b.w, b.h, b.sort, b.next_el);
       this.run("insert into rev select ?, rev, version, session_id, hash, op, at from rev where board_id=? and version<?", ghost, b.id, here); this.run("insert into rev values(?,?,?,null,null,null,?)", ghost, this.head(b.id).rev + 1, here, Date.now());
       this.run("update left_out set board_id=? where design_id=? and board_id=?", ghost, from.id, b.id);
+      this.run("insert or ignore into rev select ?, r.rev, r.version, r.session_id, r.hash, r.op, r.at from held h join rev r on r.board_id=h.board_id and r.rev=h.rev where h.design_id=? and h.board_id=?", ghost, from.id, b.id); this.run("update held set board_id=? where design_id=? and board_id=?", ghost, from.id, b.id);
     }
     this.run("insert or replace into moved values(?,?,?,?,?)", from.id, slug, b.id, JSON.stringify({ sort: b.sort, look: b.look, yours: b.look_yours, ghost, version: here } satisfies Was), Date.now());
     // Where it arrives: everything on it belongs to the version that is open there. Back where it was, each version has its own again.
     this.run("update rev set version=? where board_id=?", there, b.id);
-    if (was?.ghost) { for (const r of this.all<{ rev: number; version: number }>("select rev, version from rev where board_id=? and hash is not null", was.ghost)) this.run("update rev set version=? where board_id=? and rev=?", r.version, b.id, r.rev); this.run("update left_out set board_id=? where board_id=?", b.id, was.ghost); for (let n = was.version; n < there; n++) this.run("insert or ignore into left_out values(?,?,?)", into.id, n, b.id); this.run("delete from rev where board_id=?", was.ghost); this.run("delete from board where id=?", was.ghost); }
+    if (was && left) { for (const r of this.all<{ rev: number; version: number }>("select rev, version from rev where board_id=? and hash is not null", left)) this.run("update rev set version=? where board_id=? and rev=?", r.version, b.id, r.rev); this.run("update left_out set board_id=? where board_id=?", b.id, left); for (let n = was.version; n < there; n++) this.run("insert or ignore into left_out values(?,?,?)", into.id, n, b.id); this.run("update or replace held set board_id=? where board_id=?", b.id, left); this.run("update version set name=name where design_id=? and closed_at is not null", into.id); this.run("delete from rev where board_id=?", left); this.run("delete from board where id=?", left); }
     const free = (s: string) => this.freeSlug(s, s => !!this.get("select 1 from board where design_id=? and slug=?", into.id, s)), at = back ? free(back.slug) : free(slug);
+    const before = this.movedTo(into.id, at)?.board; if (before && before.id !== b.id) this.remember(`${project.slug}/${into.slug}/${at}`, "board", before.id); // That address led to another one until now.
     this.run("update board set design_id=?, slug=?, sort=?, look=?, look_yours=? where id=?", into.id, at, was ? was.sort : this.get<{ n: number }>("select coalesce(max(sort),0)+1 n from board where design_id=?", into.id)!.n, was?.look ?? null, was?.yours ?? null, b.id);
     if (back) this.run("delete from moved where design_id=? and board_id=?", into.id, b.id);
     this.run("update decision set design_id=? where design_id=? and board_id=?", into.id, from.id, b.id);
-    // What was said about several boards stays with the others, unless there are none.
-    for (const c of this.comments(from.id)) {
-      const about = c.boards ? this.about(c) : null, rest = about?.filter(a => a.id !== b.id); if (about ? rest!.length === about.length : c.board_id !== b.id) continue;
-      if (rest?.length) { this.run("update comment set boards=? where id=?", JSON.stringify(rest), c.id); continue; }
-      const old = this.get<{ n: number }>("select n from moved_comment where design_id=? and comment_id=?", into.id, c.id)?.n, n = old ?? this.get<{ n: number }>("select next_comment n from design where id=?", into.id)!.n;
-      if (old === undefined) this.run("update design set next_comment=? where id=?", n + 1, into.id); else this.run("delete from moved_comment where design_id=? and n=?", into.id, n);
-      this.run("insert or replace into moved_comment values(?,?,?)", from.id, c.n, c.id); this.run("update comment set design_id=?, n=?, version=? where id=?", into.id, n, there, c.id);
-    }
+    for (const c of this.comments(from.id)) this.goesAlong(c, b.id, into.id);
     this.run("update design set done=null where id=? and done is not null", into.id);
     for (const d of [from, into]) this.emit({ type: "design", project: project.id, design: d.id });
     return { ref: `${project.slug}/${into.slug}/${at}`, design: into.name };
+  }
+
+  /** A number that no comment has or had there. */
+  nextComment(design: number): number { return this.get<{ n: number }>("select max(next_comment, (select coalesce(max(n), 0) + 1 from comment where design_id=?1), (select coalesce(max(n), 0) + 1 from moved_comment where design_id=?1)) n from design where id=?1", design)!.n; }
+  /** What was said about a board goes along with it. What was said about several stays in the design while any of them is there. It stays about all of them: only a person chooses that. */
+  goesAlong(c: Comment, board: number, into: number) {
+    if (c.boards ? !this.about(c).some(a => a.id === board) || this.isIn(c.design_id, this.about(c)) : c.board_id !== board) return;
+    const old = this.get<{ n: number }>("select n from moved_comment m where design_id=? and comment_id=? and not exists(select 1 from comment where design_id=m.design_id and n=m.n)", into, c.id)?.n, n = old ?? this.nextComment(into);
+    this.run("update design set next_comment=max(next_comment,?) where id=?", n + 1, into); if (old !== undefined) this.run("delete from moved_comment where design_id=? and n=?", into, n);
+    this.run("insert or replace into moved_comment values(?,?,?)", c.design_id, c.n, c.id); this.run("update comment set design_id=?, n=?, version=? where id=?", into, n, this.openVersion(into), c.id);
+  }
+
+  private isIn(design: number, about: { id: number }[]) { return about.some(a => this.get("select 1 from board where id=? and design_id=?", a.id, design)); }
+  /** What a comment is about and is in its design. The others are elsewhere for now, and nothing is shown or said of them there. */
+  private aboutIn(c: Pick<Comment, "boards" | "design_id">): About[] { return this.about(c).filter(a => this.isIn(c.design_id, [a])); }
+  /** What was said and decided about a board is where the board is. It may have been moved while that was gone, or on another Mac. */
+  astray() {
+    for (const x of this.all<{ id: number; board: number; design: number }>("select c.id, b.id board, b.design_id design from comment c join board b on b.id=c.board_id where b.design_id<>c.design_id and c.n>0 union all select c.id, b.id, b.design_id from comment c, json_each(c.boards) a join board b on b.id=json_extract(a.value, '$.id') where c.boards is not null and b.design_id<>c.design_id and c.n>0")) { const c = this.get<Comment>("select * from comment where id=?", x.id)!; if (c.design_id !== x.design) this.goesAlong(c, x.board, x.design); }
+    this.run("update decision set design_id=(select design_id from board where id=board_id) where id in (select d.id from decision d join board b on b.id=d.board_id where b.design_id<>d.design_id)");
   }
 
   /** Takes it out of every list, or brings it back as it was. Nothing in it changes, and what is in it goes along. If something else took its name meanwhile, it needs a new one to come back. */
@@ -599,7 +721,7 @@ export class Store {
     const boards = this.boards(design.id, version && version < open ? version : undefined);
     const seen = new Map(this.all<{ board_id: number; rev: number }>("select s.* from seen s join board b on b.id=s.board_id where b.design_id=?", design.id).map(x => [x.board_id, x.rev]));
     const away = new Set(this.all<{ id: number }>("select b.id from board b join tidy t on t.kind='board' and t.id=b.id and t.away is not null where b.design_id=?", design.id).map(x => x.id));
-    const every = this.comments(design.id).filter(c => (c.boards ? this.about(c).some(a => !away.has(a.id)) : !away.has(c.board_id))), beside = this.openVariants(design.id), pages = this.pages(design.id), images = new Map(pages.map(p => [p.board_id, p.image])), hash = new Map(boards.map(b => [b.id, b.hash]));
+    const every = this.comments(design.id).filter(c => (c.boards ? this.aboutIn(c).some(a => !away.has(a.id)) : !away.has(c.board_id))), beside = this.openVariants(design.id), pages = this.pages(design.id), images = new Map(pages.map(p => [p.board_id, p.image])), hash = new Map(boards.map(b => [b.id, b.hash]));
     /** How much was decided on each board. `moves` goes up with every decision and every undo, so the page knows when to ask for the list again. */
     const decided: Record<number, { n: number; moves: number }> = {}, tally = (b: number, n: number, moves: number) => { const d = (decided[b] ??= { n: 0, moves: 0 }); d.n += n; d.moves += moves; };
     for (const c of every) if (c.state === "kept") tally(c.board_id, 1, 0);
@@ -624,7 +746,7 @@ export class Store {
       seq: this.seq, project: { slug: project.slug, name: project.name, root: project.key.replace(/\/\.(git|bare)$/, "") }, design: { id: design.id, slug: design.slug, name: design.name, about: design.about, done: design.done }, /** The others in this project, where a board can be moved to. */ groups: this.designs(project.id).filter(d => d.id !== design.id).sort((a, b) => Number(!!a.done) - Number(!!b.done) || b.at - a.at).map(d => ({ slug: d.slug, name: d.name })),
       /** Old addresses of boards that the person moved elsewhere. */ moved: Object.fromEntries(this.all<{ was: string; ref: string }>("select m.slug was, p.slug||'/'||d.slug||'/'||b.slug ref from moved m join board b on b.id=m.board_id join design d on d.id=b.design_id join project p on p.id=d.project_id where m.design_id=? and b.design_id<>m.design_id", design.id).map(x => [x.was, x.ref])), open, version: version && version < open ? version : open,
       boards: boards.map(b => ({ id: b.id, slug: b.slug, name: b.name, w: b.w, h: b.h, look: version && version < open ? null : b.look, /** Others are to be looked at first. */ rest: !(version && version < open) && b.look === null && boards.some(b => b.look !== null), why: b.why, rev: b.rev, hash: b.hash, by: b.session_id, at: b.at, seen: seen.get(b.id) ?? 0, since: changed.get(b.id) ?? null })),
-      versions: this.versions(design.id).map(v => ({ ...v, changes: this.get<{ n: number }>("select count(*) n from rev r join board b on b.id=r.board_id where b.design_id=? and r.version=?", design.id, v.n)!.n, asked: this.all<{ t: string }>("select (select text from msg where comment_id=c.id order by id limit 1) t from comment c where c.design_id=? and c.version=? and c.state in ('done','kept') and c.withdrawn is null order by c.n limit 4", design.id, v.n).map(x => x.t) })),
+      versions: this.versions(design.id).map(v => ({ ...v, changes: this.get<{ n: number }>("select count(*) n from rev r join board b on b.id=r.board_id where b.design_id=? and r.version=?", design.id, v.n)!.n, asked: this.all<{ t: string }>(`select (select m.text from msg m ${inTurn} where m.comment_id=c.id order by ${told} limit 1) t from comment c where c.design_id=? and c.version=? and c.state in ('done','kept') and c.withdrawn is null order by c.n limit 4`, design.id, v.n).map(x => x.t) })),
       comments, variants, sessions, pages: version && version < open ? [] : pages, decided, needing: this.needing(design.id, yours),
       elsewhere: this.elsewhere(design.id, yours), /** Other designs with comments that weren't sent. */ left: this.unsent().filter(u => u.design !== design.id), progress: this.progress(design.id), waits: yours.map(waits), archived: away.size,
     };
@@ -658,9 +780,23 @@ export class Store {
   }
 
   private addVariant(op: string | undefined, board: Board, design: Design, el: string | null, base: number, session: number | null, html: string, edits: Edit[] | null): number {
-    const id = this.run("insert into variant(op,board_id,el,base,head,session_id,hash,edits,state,at) values(?,?,?,?,?,?,?,?,'open',?)", op ?? null, board.id, el, base, this.head(board.id).rev, session, this.putBlob(html), edits && JSON.stringify(edits), Date.now());
+    const id = this.run("insert into variant(id,op,board_id,el,base,head,session_id,hash,edits,state,at) values(?,?,?,?,?,?,?,?,?,'open',?)", this.fresh("variant"), op ?? null, board.id, el, base, this.head(board.id).rev, session, this.putBlob(html), edits && JSON.stringify(edits), Date.now());
     this.emit({ type: "variant", project: design.project_id, design: design.id, board: board.id, id });
     return id;
+  }
+
+  /**
+   * An agent names a board within a design. If it knows another board by that address, wherever that is by now, it hears that there
+   * are two. The same as `resolve` does for a whole address.
+   */
+  means(design: Design, board: string, by: number) {
+    const slug = slugOf(board), now = this.get<{ id: number }>("select id from board where design_id=? and slug=?", design.id, slug); if (!now) return;
+    const its = (ref: string) => { try { return this.find(ref).design.id === design.id; } catch (e) { if (e instanceof UserError) return false; throw e; } };
+    for (const k of this.all<{ ref: string; id: number; design: number; slug: string }>("select k.ref, b.id, b.design_id design, b.slug from knew k join board b on b.id=k.id where k.session_id=? and k.kind='board' and b.id<>?", by, now.id)) {
+      const cut = k.ref.lastIndexOf("/"); if (k.ref.slice(cut + 1) !== slug || (k.design !== design.id && !its(k.ref.slice(0, cut)))) continue; const at = k.design === design.id ? k.slug : this.nowAt("board", k.id);
+      throw new TwoOf(`“${slug}” is another board now, which the person's other Mac had by that name. The one you worked on is “${at}”. Nothing was saved. Say “${at}” if you mean that, or read “${slug}” first if you mean the other one.`, by, k.ref);
+    }
+    this.run("insert or ignore into named values(?,'board',?)", by, now.id);
   }
 
   /** Puts a whole board down, new or replaced. A replacement must say which revision it was based on. */
@@ -671,20 +807,22 @@ export class Store {
     if (!a.html.trim()) throw new UserError("The board's HTML is empty.");
     for (const x of [a.w, a.h]) if (x !== undefined && !(Number.isInteger(x) && x >= 16 && x <= 20000)) throw new UserError("A board's width and height are whole numbers of pixels, 16 to 20000.");
     // Its exact address is that board and no other: an agent that read it holds its revision.
+    // Of two that were drawn on two Macs under this name, it says which one it means.
+    if (session) this.means(design, slug, session);
     let b = (a.board.trim() === slug && this.get<Board>("select * from board where design_id=? and slug=?", design.id, slug)) || this.called<Board>("board", "design_id", design.id, a.board) || null;
     this.mustBeHere(design.project_id, design.id, b?.id);
     const gone = b && this.isThere(b.id) ? null : this.movedTo(design.id, slug); if (gone) throw new UserError(`The person moved ${gone.board.name} to ${gone.design.name}, so nothing was saved. It is ${this.get<Project>("select * from project where id=?", design.project_id)!.slug}/${gone.design.slug}/${gone.board.slug} now, at revision ${this.head(gone.board.id).rev}. Draw it there, or give this one another name.`);
     this.goesOn(design);
     if (!b) {
       const sort = this.get<{ n: number }>("select coalesce(max(sort),0)+1 n from board where design_id=?", design.id)!.n;
-      const id = this.run("insert into board(design_id,slug,name,w,h,sort) values(?,?,?,?,?,?)", design.id, slug, a.name?.trim() || a.board.trim(), a.w ?? 1440, a.h ?? 900, sort);
+      const id = this.run("insert into board(id,design_id,slug,name,w,h,sort) values(?,?,?,?,?,?,?)", this.fresh("board"), design.id, slug, a.name?.trim() || a.board.trim(), a.w ?? 1440, a.h ?? 900, sort);
       b = this.get<Board>("select * from board where id=?", id)!;
     }
     this.touched.add(b.id);
     const head = this.head(b.id);
     if (head.hash !== null && a.base === undefined) throw new UserError(`${b.name} already exists, at revision ${head.rev}. To replace it, read it first and pass base. To change part of it, edit it.`);
     if (a.base !== undefined && a.base > head.rev) throw new UserError(`${b.name} is only at revision ${head.rev}, so base ${a.base} can't be right.`);
-    const doc = withIds(a.html, head.doc.next);
+    const doc = withIds(a.html, head.doc.next, this.tail);
     if (head.hash !== null && a.base! < head.rev) {
       const id = this.addVariant(a.op, b, design, null, a.base!, session, doc.html, null);
       return this.saveOp(a.op, { board: b.slug, rev: head.rev, variants: [id], applied: 0 });
@@ -740,7 +878,7 @@ export class Store {
     const variants: number[] = [];
     if (clash.length) {
       // Shown as the board would look with this agent's edits: on today's board, or on the one it read if the element is gone.
-      let alt = clash.every(e => doc.byId.has(e.el)) ? doc : index(this.blob(this.hashAt(b.id, a.base)!), doc.next);
+      let alt = clash.every(e => doc.byId.has(e.el)) ? doc : index(this.blob(this.hashAt(b.id, a.base)!), doc.next, this.tail);
       for (const e of clash) if (alt.byId.has(e.el)) alt = applyEdit(alt, e);
       variants.push(this.addVariant(a.op, b, design, clash.length === 1 ? clash[0]!.el : null, a.base, session, alt.html, clash));
     }
@@ -794,7 +932,7 @@ export class Store {
     if (take) {
       let doc: Doc | null = null;
       if (v.edits) { const edits = JSON.parse(v.edits) as Edit[]; if (edits.every(e => head.doc.byId.has(e.el))) { doc = head.doc; for (const e of edits) if (doc.byId.has(e.el)) doc = applyEdit(doc, e); } }
-      doc ??= withIds(this.blob(v.hash), head.doc.next);
+      doc ??= withIds(this.blob(v.hash), head.doc.next, this.tail);
       rev = this.replaceAll(b.id, design, doc, v.session_id);
     }
     this.markSeen(b.id, rev); // The person just looked at it.
@@ -803,19 +941,30 @@ export class Store {
   private setVariant(v: Variant, design: Design, state: Variant["state"]) { this.run("update variant set state=? where id=?", state, v.id); this.emit({ type: "variant", project: design.project_id, design: design.id, board: v.board_id, id: v.id }); }
 
   private replaceAll(board: number, design: Design, doc: Doc, session: number | null): number {
-    const head = this.head(board), rev = head.rev + 1, marks = new Map<string, Mark>(), changed: string[] = [];
+    const { marks, changed } = this.differ(board, doc, this.head(board).rev + 1); return this.addRev(board, doc, design, session, undefined, marks, changed);
+  }
+  /** Revisions of a board came from another Mac, and are in the table by now. This is what the last of them, or none, makes of it here. */
+  follow(board: number, rev: number, hash: string | null, was: Head) {
+    this.touched.add(board); this.keep(board, was); if (hash === null) return this.forget(board);
+    const doc = index(this.blob(hash), was.doc.next, this.tail), next = withIds(doc.html, was.doc.next).next, { marks, changed } = this.differ(board, doc, rev);
+    for (const el of changed) { const m = marks.get(el)!; this.run("insert into mark values(?,?,?,?) on conflict do update set own=excluded.own, kids=excluded.kids", board, el, m.own, m.kids); }
+    this.run("update board set next_el=max(next_el,?) where id=?", next, board); this.forget(board);
+  }
+  /** Which elements aren't as they were, from this revision on. */
+  private differ(board: number, doc: Doc, rev: number): { marks: Map<string, Mark>; changed: string[] } {
+    const head = this.head(board), marks = new Map<string, Mark>(), changed: string[] = [];
     for (const node of doc.nodes) {
       if (!node.id) continue;
       const w = head.doc.byId.get(node.id), o = w === undefined ? undefined : head.doc.nodes[w]!;
       if (o && head.doc.html.slice(o.start, o.end) === doc.html.slice(node.start, node.end)) marks.set(node.id, head.marks.get(node.id) ?? { own: 0, kids: 0 });
       else { marks.set(node.id, { own: rev, kids: rev }); changed.push(node.id); }
     }
-    return this.addRev(board, doc, design, session, undefined, marks, changed);
+    return { marks, changed };
   }
 
   /* ---- what the person decided, and taking it back ---- */
 
-  private decide(design: number, board: number, kind: Decision["kind"], data: object): number { return this.run("insert into decision(design_id,board_id,kind,data,at) values(?,?,?,?,?)", design, board, kind, JSON.stringify(data), Date.now()); }
+  private decide(design: number, board: number, kind: Decision["kind"], data: object): number { return this.run("insert into decision(id,design_id,board_id,kind,data,at) values(?,?,?,?,?,?)", this.fresh("decision"), design, board, kind, JSON.stringify(data), Date.now()); }
 
   /**
    * Takes back one decision, or the last one on a design that wasn't taken back yet, if it was made in the last hour:
@@ -823,7 +972,7 @@ export class Store {
    * on other parts of the board since stays. If that can't be, it says why and nothing changes.
    */
   undo(which: { id: number } | { design: number }): { ref: string; /** Null when it was about the whole design. */ board: string | null; kind: Decision["kind"]; n: number; neither: boolean; /** The comment went out again. */ again?: boolean; off?: CalledOff; /** Of what was sent: how many had an answer by then and stay, and whether an agent is told to leave the rest. */ stays?: number; told?: boolean } {
-    const d = "id" in which ? this.get<Decision>("select * from decision where id=?", which.id) : this.get<Decision>("select * from decision where design_id=? and undone is null and kind not in ('build','send') order by id desc limit 1", which.design); // A stray key never stops a build, or takes back what was sent.
+    const d = "id" in which ? this.get<Decision>("select * from decision where id=?", which.id) : this.get<Decision>("select * from decision where design_id=? and undone is null and kind not in ('build','send') and id not in (select decision_id from decided_on) order by id desc limit 1", which.design); // A stray key never stops a build, or takes back what was sent.
     if (!d) throw new UserError("There is nothing to undo.");
     if ("design" in which && d.at < Date.now() - RECENT) throw new UserError("Nothing was decided here lately. Older decisions can be undone under Decided, on their board.");
     if (d.undone) throw new UserError("That was already undone.");
@@ -836,19 +985,21 @@ export class Store {
     if (d.kind === "keep") {
       const cs = (data as Kept).ids.map(id => this.get<Comment>("select * from comment where id=?", id)); n = cs.length;
       if ((data as Kept).page) { const p = this.page(d.board_id); if (p?.state !== "kept" || p.image !== (data as Kept).page) throw new UserError("The built page went on since, so this can’t be undone."); this.putPage(p, { state: "built" }); }
-      for (const c of cs) { if (c?.state !== "kept") throw new UserError(`${c ? `Comment ${c.n}` : "A comment"} went on since, so this can’t be undone.`); this.put(c, { state: "done" }); }
+      for (const c of cs) { if (c?.state !== "kept") throw new UserError(`${c ? `Comment ${c.n}` : "A comment"} went on since, so this can’t be undone.`); this.put(c, { state: "done" }); this.catchUp(c.id); /* The person may have said more on another Mac while it was kept. */ }
     } else if (d.kind === "choose" && b) {
       const c = data as Chosen, v = this.get<Variant>("select * from variant where id=?", c.variant); neither = c.neither;
       if (!v || v.state === "open") throw new UserError("That choice is already open again.");
       if (c.became !== c.was) this.putBack(b, design, c);
       this.setVariant(v, design, "open");
     } else if (d.kind === "withdraw") again = this.giveBack(data as Withdrawn);
-    else {
+    else if (!this.isBack?.(d.id)) {
       const { comment: { id, ...rest }, msgs } = data as Deleted;
       if (rest.to_session && !this.get("select 1 from session where id=?", rest.to_session)) rest.to_session = null;
-      if (!this.get("select 1 from comment where id=?", id)) rest.id = id!; // Its number may have gone to a newer comment.
+      if (id && !this.get("select 1 from comment where id=?", id)) rest.id = id; else rest.id = this.fresh("comment"); // An older version may have given its number to a newer comment, and one from another Mac may never have had one here.
+      // On another Mac, its number may have gone to a comment as well.
+      if (this.get("select 1 from comment where design_id=? and n=?", rest.design_id, rest.n)) { rest.n = this.nextComment(Number(rest.design_id)); this.run("update design set next_comment=? where id=?", Number(rest.n) + 1, rest.design_id); }
       const keys = Object.keys(rest), back = this.run(`insert into comment(${keys.join(",")}) values(${keys.map(() => "?").join(",")})`, ...keys.map(k => rest[k]));
-      for (const m of msgs) this.run("insert into msg(comment_id,who,text,options,at) values(?,?,?,?,?)", back, m.who, m.text, m.options, m.at);
+      const said = msgs.map(m => this.run("insert into msg(id,comment_id,who,text,options,at) values(?,?,?,?,?,?)", this.fresh("msg"), back, m.who, m.text, m.options, m.at)); this.back?.(d.id, back, said); this.astray();
       this.emit({ type: "comment", project: design.project_id, design: design.id, board: b?.id, id: back });
       if (rest.state === "waiting") this.looked(this.get<Comment>("select * from comment where id=?", back)!);
     }
@@ -862,7 +1013,7 @@ export class Store {
     const head = this.head(b.id), at = (rev: number) => index(this.blob(this.hashAt(b.id, rev)!), head.doc.next), was = at(c.was), back = takeBack(was, at(c.became), head.doc);
     const no = (el: string | null) => new UserError(`${el === null ? b.name : `The ${nameOf(head.doc.byId.has(el) ? head.doc : was, el)}`} was changed again since, so this can’t be undone. Nothing was changed.`);
     if ("el" in back) throw no(back.el);
-    let doc: Doc; try { doc = withIds(back.html, head.doc.next); } catch { throw no(null); }
+    let doc: Doc; try { doc = withIds(back.html, head.doc.next, this.tail); } catch { throw no(null); }
     if (doc.html !== back.html) throw no(null); // An element is somewhere else now, so it would be there twice.
     if (doc.html === head.doc.html) return;
     const by = this.get<{ s: number | null }>("select session_id s from rev where board_id=? and rev=?", b.id, head.rev === c.became ? c.was : head.rev)!.s;
@@ -897,38 +1048,51 @@ export class Store {
     if (!name.trim()) throw new UserError("Give the version a name, so you can find it again.");
     const n = this.openVersion(design.id);
     if (!this.boards(design.id).length) throw new UserError("There is nothing to close yet: the design has no boards.");
-    this.run("update version set name=?, closed_at=? where design_id=? and n=?", name.trim(), Date.now(), design.id, n);
-    this.leaveOut(design.id, n);
-    this.run("insert into version(design_id,n,at) values(?,?,?)", design.id, n + 1, Date.now());
+    this.closes(design.id, n, name.trim());
     this.emit({ type: "version", project: design.project_id, design: design.id });
     return n + 1;
   }
 
+  /** Closes the open version, and opens the next one. What is on the boards now is what it closes with, also where something came from another Mac that had closed more of them. */
+  private closes(design: number, n: number, name: string, from: number | null = null) {
+    this.run("update rev set version=?1 where version>?1 and board_id in (select id from board where design_id=?2)", n, design);
+    this.run("update version set name=?, closed_at=? where design_id=? and n=?", name, Date.now(), design, n); this.leaveOut(design, n);
+    this.run("insert into version(design_id,n,from_n,at) values(?,?,?,?)", design, n + 1, from, Date.now());
+  }
   /** What was archived when a version closed was never in it, also once it is back. */
-  private leaveOut(design: number, n: number) { this.run("insert into left_out select b.design_id, ?, b.id from board b join tidy t on t.kind='board' and t.id=b.id and t.away is not null where b.design_id=?", n, design); }
+  private leaveOut(design: number, n: number) { this.run("delete from left_out where design_id=? and n=? and board_id in (select id from board where design_id=?)", design, n, design); this.run("insert or ignore into left_out select b.design_id, ?, b.id from board b join tidy t on t.kind='board' and t.id=b.id and t.away is not null where b.design_id=?", n, design); }
 
   /** Starts a new version that looks like an earlier one. Nothing that came between is lost. */
   goOnFrom(design: Design, from: number): number {
     const open = this.openVersion(design.id);
     if (from >= open) throw new UserError(from === open ? "That version is already open." : `There is no version ${from}.`);
-    const old = this.boards(design.id, from), now = this.boards(design.id), back = old.filter(b => this.isAway("board", b.id));
+    const old = this.boards(design.id, from), now = this.boards(design.id), back = old.filter(b => b.design_id === design.id && this.isAway("board", b.id));
     for (const b of back) if (this.clash("board", b, old)) throw new UserError(`Version ${from} has “${b.name}”, which is archived, and another of its boards has that name now. Bring it back from the archive under a new name first.`);
-    this.run("update version set name=coalesce(name,?), closed_at=? where design_id=? and n=?", `Before going back to ${from}`, Date.now(), design.id, open);
-    this.leaveOut(design.id, open);
-    this.run("insert into version(design_id,n,from_n,at) values(?,?,?,?)", design.id, open + 1, from, Date.now());
+    this.closes(design.id, open, this.get<{ name: string | null }>("select name from version where design_id=? and n=?", design.id, open)!.name ?? `Before going back to ${from}`, from);
     // It looks the way that version did, so a board archived since then is back.
     for (const b of back) this.setAway("board", b.id, false);
-    for (const b of old) { this.touched.add(b.id); if (this.head(b.id).hash !== b.hash) this.replaceAll(b.id, design, withIds(this.blob(b.hash), this.head(b.id).doc.next), null); }
-    for (const b of now) if (!old.some(o => o.id === b.id)) this.removeBoard(design, b, null);
+    const its = new Set<number>();
+    for (const b of old) { const id = this.hereAgain(design, b, old); its.add(id); this.touched.add(id); if (this.head(id).hash !== b.hash) this.replaceAll(id, design, withIds(this.blob(b.hash), this.head(id).doc.next, this.tail), null); }
+    for (const b of now) if (!its.has(b.id)) this.removeBoard(design, b, null);
     this.emit({ type: "version", project: design.project_id, design: design.id });
     return open + 1;
   }
 
+  /** The board of this design that shows what was in a version. One that belongs to another design by now stays what it is there, and this one gets its own again. */
+  private hereAgain(design: Design, b: Board, all: Board[]): number {
+    const slug = b.design_id === design.id ? b.slug : this.get<{ slug: string }>("select slug from moved where design_id=? and board_id=?", design.id, b.id)?.slug ?? b.slug, to = this.movedTo(design.id, slug)?.board;
+    // Its address led to the one that was moved until now.
+    if (to && !this.get("select 1 from board where design_id=? and slug=? and id in (select board_id from rev r where r.hash is not null and r.rev=(select max(rev) from rev where board_id=r.board_id))", design.id, slug)) this.remember(`${this.get<Project>("select * from project where id=?", design.project_id)!.slug}/${design.slug}/${slug}`, "board", to.id);
+    if (b.design_id === design.id) return b.id; const free = this.get<Board>("select * from board where design_id=? and slug=?", design.id, slug); if (free && !this.isThere(free.id) && !all.some(x => x.id === free.id) /* That one is in the version too. */) return free.id;
+    return this.run("insert into board(id,design_id,slug,name,w,h,sort) values(?,?,?,?,?,?,?)", this.fresh("board"), design.id, this.freeSlug(slug, s => !!this.get("select 1 from board where design_id=? and slug=?", design.id, s)), b.name, b.w, b.h, b.sort);
+  }
+
   /* ---- comments ---- */
 
-  messages(comment: number): Msg[] { return this.all("select * from msg where comment_id=? order by id", comment); }
+  messages(comment: number): Msg[] { return this.all(`select m.* from msg m ${inTurn} where m.comment_id=? order by ${told}`, comment); }
   comments(design: number): Comment[] { return this.all("select * from comment where design_id=? order by n", design); }
-  waitingFor(session: number): Told[] { return this.all(`select c.*, (select max(id) from msg where comment_id=c.id) last from comment c join design d on d.id=c.design_id where c.to_session=? and c.state='sent' and ${aboutHere} and ${here("design", "d.id")} and ${here("project", "d.project_id")} order by c.id`, session); }
+  /** What this agent still has to get. What is on a board that is just becoming one with another Mac’s waits until it is there, and so does one whose words are still on their way. */
+  waitingFor(session: number): Told[] { const all = this.all<Told>(`select c.*, (select max(id) from msg where comment_id=c.id) last from comment c join design d on d.id=c.design_id where c.to_session=? and c.state='sent' and exists (select 1 from msg where comment_id=c.id) and (c.board_id=0 or c.board_id in (select id from board)) and ${aboutHere} and ${here("design", "d.id")} and ${here("project", "d.project_id")} order by c.id`, session), short = all.length ? this.areShort?.() : null; return short ? all.filter(c => !short(c.id)) : all; }
   private put(c: Comment, set: Partial<Comment>) {
     const keys = Object.keys(set) as (keyof Comment)[];
     this.run(`update comment set ${keys.map(k => `${k}=?, `).join("")}updated=? where id=?`, ...keys.map(k => set[k]), Math.max(Date.now(), c.updated + 1), c.id); // Always later, so "the same as when it was read" can be told from it.
@@ -938,7 +1102,7 @@ export class Store {
   private about(c: Pick<Comment, "boards">): About[] { return c.boards ? JSON.parse(c.boards) : []; }
   /** The boards it is about that are still there, and how many the design has in all. */
   aboutNow(c: Pick<Comment, "boards" | "design_id">) { const all = this.boards(c.design_id), is = new Map(this.about(c).map(a => [a.id, a])); return { of: all.length, boards: all.flatMap(b => { const a = is.get(b.id); return a ? [{ slug: b.slug, name: b.name, rev: a.rev, changed: this.hashAt(b.id, a.asked) !== b.hash }] : []; }), others: all.filter(b => !is.has(b.id)).map(b => b.slug) }; }
-  private say(comment: number, who: string, text: string, options?: string[]) { this.run("insert into msg(comment_id,who,text,options,at) values(?,?,?,?,?)", comment, who, text, options?.length ? JSON.stringify(options) : null, Date.now()); }
+  private say(comment: number, who: string, text: string, options?: string[]): number { return this.run("insert into msg(id,comment_id,who,text,options,at) values(?,?,?,?,?,?)", this.fresh("msg"), comment, who, text, options?.length ? JSON.stringify(options) : null, Date.now()); }
 
   comment(design: Design, b: Board, a: { el?: string; rect?: Rect; text: string; to?: number | null; state: "note" | "waiting"; trail?: unknown; /** It is about the built page: `rect` is on its picture, and this is what the design has there. */ built?: { name: string; el?: string } }): Comment {
     if (!a.el === !a.rect) throw new UserError("A comment points at an element or an area.");
@@ -958,12 +1122,18 @@ export class Store {
     if (lost) throw new UserError(`The board ${lost} isn’t there any more. Pick the boards again.`); if (!on.length) throw new UserError("Pick a board to comment on.");
     return { label: on.length === all.length ? ALL : `${on.length} of ${all.length} boards`, boards: JSON.stringify(on.map((b): About => ({ id: b.id, rev: b.rev, asked: b.rev, answer: null }))) };
   }
+  /** The person chose these for it. The ones it shows already are no choice, so it stays about what is elsewhere or archived for now too. */
+  private chosen(c: Comment, slugs: string[]): Partial<Comment> { const now = this.aboutAll({ id: c.design_id }, slugs), its = this.about(now), seen = new Set(this.boards(c.design_id).map(b => b.id)), was = this.about(c).filter(a => seen.has(a.id)); return its.length === was.length && its.every(a => was.some(b => b.id === a.id)) ? { boards: JSON.stringify(this.about(c).map(a => its.find(b => b.id === a.id) ?? a)) } : now; }
+  /** A phone said it about these too, and they were moved to another design or archived before this Mac heard of it. */
+  isAlsoAbout(comment: number, boards: number[]) { const c = this.get<Comment>("select * from comment where id=?", comment); if (!c?.boards) return; const its = this.about(c), more = boards.filter(id => !its.some(a => a.id === id) && this.get("select 1 from board where id=?", id)); if (more.length) this.run("update comment set boards=? where id=?", JSON.stringify([...its, ...more.map((id): About => { const { rev } = this.head(id); return { id, rev, asked: rev, answer: null }; })]), comment); }
+  /** What a comment on the whole design is about. */
+  aboutEvery(design: number): string { return JSON.stringify(this.boards(design).map((b): About => ({ id: b.id, rev: b.rev, asked: b.rev, answer: null }))); }
   private addComment(design: Design, a: { text: string; to?: number | null; state: "note" | "waiting" }, on: Pick<Comment, "board_id" | "label" | "rev"> & Partial<Comment>): Comment {
     const text = a.text.trim(); if (!text) throw new UserError("The comment is empty.");
     if (a.to && !this.get("select 1 from session where id=?", a.to)) throw new UserError("That session isn't known here.");
-    const n = this.get<{ next_comment: number }>("select next_comment from design where id=?", design.id)!.next_comment, now = Date.now();
+    const n = this.nextComment(design.id), now = Date.now();
     this.run("update design set next_comment=? where id=?", n + 1, design.id);
-    const row: Partial<Comment> = { design_id: design.id, n, version: this.openVersion(design.id), to_session: a.to ?? null, state: a.state, at: now, updated: now, asked_at: now, ...on }, keys = Object.keys(row) as (keyof Comment)[];
+    const row: Partial<Comment> = { id: this.fresh("comment"), design_id: design.id, n, version: this.openVersion(design.id), to_session: a.to ?? null, state: a.state, at: now, updated: now, asked_at: now, ...on }, keys = Object.keys(row) as (keyof Comment)[];
     const id = this.run(`insert into comment(${keys.join(",")}) values(${keys.map(() => "?").join(",")})`, ...keys.map(k => row[k]));
     this.say(id, "you", text);
     this.emit({ type: "comment", project: design.project_id, design: design.id, board: on.board_id || undefined, id });
@@ -975,6 +1145,8 @@ export class Store {
   /** What the person said last, as long as nothing was answered to it, or else what they said first. */
   private lastWords(ms: { who: string }[], reply = false) { return reply ? Math.max(0, ms.findLastIndex(m => m.who === "you")) : ms[ms.length - 1]?.who === "you" ? ms.length - 1 : 0; }
 
+  /** The person may say it in other words, and about the same boards. An older page names those it shows along with the words. */
+  sameBoards(c: Comment, slugs: unknown) { if (!c.boards) return; const its = this.aboutNow(c).boards.map(b => b.slug), all = new Set(Array.isArray(slugs) ? slugs.map(String) : []); if (all.size !== its.length || its.some(s => !all.has(s))) throw new UserError(SAME_BOARDS); }
   /** Until an agent has it, its words can be changed. Before it is sent it can also go to somebody else, stay with the person as a note, be about other boards, or be thrown away. A reply that is thrown away leaves the comment as it was. */
   editDraft(c: Comment, a: { text?: string; to?: number | null; note?: boolean; boards?: string[]; delete?: boolean }): { decision: number } | undefined {
     const mine = c.state === "waiting" || c.state === "note", reply = c.undo_to !== null;
@@ -989,12 +1161,12 @@ export class Store {
     }
     if (a.boards && reply) throw new UserError("That is a reply to an agent, so it stays about the same boards.");
     if (a.note && reply) throw new UserError("That is a reply to an agent, so it can’t be a note.");
-    if (a.text !== undefined) { if (!a.text.trim()) throw new UserError("The comment is empty."); const ms = this.messages(c.id); this.run("update msg set text=? where id=?", a.text.trim(), ms[this.lastWords(ms, reply)]!.id); }
-    this.put(c, { ...(a.to !== undefined ? { to_session: a.to } : {}), ...(a.note !== undefined ? { state: a.note ? "note" as const : "waiting" as const } : {}), ...(a.boards && c.boards ? this.aboutAll({ id: c.design_id }, a.boards) : {}) });
+    if (a.text !== undefined) { if (!a.text.trim()) throw new UserError("The comment is empty."); const ms = this.messages(c.id); if (!ms.length) throw new UserError("Its words are still on their way from your other Mac. Try again in a moment."); this.run("update msg set text=? where id=?", a.text.trim(), ms[this.lastWords(ms, reply)]!.id); }
+    this.put(c, { ...(a.to !== undefined ? { to_session: a.to } : {}), ...(a.note !== undefined ? { state: a.note ? "note" as const : "waiting" as const } : {}), ...(a.boards && c.boards ? this.chosen(c, a.boards) : {}) }); /* From here on it is what a person made of it, and not only what a phone said. */ this.run("update had_comment set own=1 where comment_id=? and at>=?", c.id, c.at);
     if (a.note === true && c.state === "waiting") this.unlooked(c); else if (a.note === false) this.looked(c);
   }
   /** The person's last words go, and the comment is as it was before them. */
-  private dropReply(c: Comment) { this.run("delete from msg where id=(select max(id) from msg where comment_id=? and who='you')", c.id); this.put(c, JSON.parse(c.undo_to!)); }
+  private dropReply(c: Comment) { this.run("delete from msg where id=?", this.messages(c.id).findLast(m => m.who === "you")?.id ?? 0); this.putAsItWas(c, JSON.parse(c.undo_to!)); this.catchUp(c.id); /* It may not be all that its agent hasn't read. */ }
 
   /**
    * Takes back what the person said last. A reply that no agent has read yet goes, and the comment is as it was before it.
@@ -1004,7 +1176,7 @@ export class Store {
     if (c.withdrawn !== null) throw new UserError("You already took that comment back.");
     if (c.state !== "sent" && c.state !== "working" && c.state !== "asked") throw new UserError(c.state === "waiting" || c.state === "note" ? "That comment wasn’t sent." : "That one is finished.");
     if (c.undo_to !== null && this.editable(c)) { this.dropReply(c); return {}; }
-    if (!this.editable(c) && c.to_session) this.pass(c.id, c.to_session);
+    if (c.to_session && (!this.editable(c) || this.hasRead(c.id, c.to_session))) this.pass(c.id, c.to_session);
     this.put(c, { state: "kept", withdrawn: Date.now(), undo_to: null }); this.unlooked(c);
     return { decision: this.decide(c.design_id, c.board_id, "withdraw", { id: c.id, state: c.state, handed_at: c.handed_at } satisfies Withdrawn) };
   }
@@ -1013,8 +1185,19 @@ export class Store {
     const c = this.get<Comment>("select * from comment where id=?", w.id); if (!c || c.withdrawn === null) throw new UserError("That comment is already open again.");
     const told = !!this.get("select 1 from passed where comment_id=? and session_id=? and told is not null", c.id, c.to_session), again = w.state === "sent" && w.handed_at === null || (told && w.state !== "asked");
     this.run("delete from passed where comment_id=? and session_id=?", c.id, c.to_session);
-    this.put(c, { withdrawn: null, ...(again ? { state: "sent", handed_at: null } : { state: w.state, handed_at: w.handed_at }) }); this.looked(c); return again;
+    this.put(c, { withdrawn: null, ...(again ? { state: "sent", handed_at: null, ...this.round(c) } : { state: w.state, handed_at: w.handed_at }) }); if (!again) this.catchUp(c.id); /* The words may have changed on another Mac meanwhile. */ this.looked(c); return again;
   }
+
+  /** What it is about was chosen differently, on this Mac or another one, than its agent here was told. A board that only moved is still chosen, so it is nothing new. */
+  private otherBoards(c: Comment): boolean {
+    const was = this.get<{ boards: string }>("select boards from told_of where comment_id=? and session_id=?", c.id, c.to_session); if (!was) return false; const a = JSON.parse(was.boards) as number[] | { one: number }, b = this.about(c).map(x => x.id);
+    if (!Array.isArray(a)) return c.boards !== null && !(b.length === 1 && b[0] === a.one); if (!c.boards) return !(a.length === 1 && a[0] === c.board_id);
+    return b.some(x => !a.includes(x)) || a.some(x => !b.includes(x) && !!this.get("select 1 from board where id=?", x));
+  }
+  /** What this agent was told last that a comment is about. */
+  private tellsOf(c: Pick<Comment, "id" | "boards" | "board_id">, to: number) { this.run("insert or replace into told_of values(?,?,?)", c.id, to, JSON.stringify(c.boards ? this.about(c).map(a => a.id) : { one: c.board_id })); }
+  /** That was undone on another Mac, where nobody knew yet that its agent here had been told to leave it. */
+  stillOpen(c: Comment) { if (c.withdrawn === null && (c.state === "working" || (c.state === "sent" && c.handed_at !== null))) this.put(c, { state: "sent", handed_at: null, ...this.round(c) }); }
 
   send(ids: number[]): Comment[] {
     const out: Comment[] = [];
@@ -1063,28 +1246,41 @@ export class Store {
     for (const { id: of, ...was } of sent.was) {
       const c = this.get<Comment>("select * from comment where id=?", of); if (!c || c.withdrawn !== null || c.state === "waiting") continue;
       if (c.review !== id || (c.state !== "sent" && c.state !== "working")) { stays++; continue; }
-      if (c.to_session && (c.handed_at !== null || c.state === "working")) { this.pass(c.id, c.to_session); told = true; }
-      this.put(c, was); n++;
+      if (c.to_session && (c.handed_at !== null || c.state === "working" || this.hasRead(c.id, c.to_session))) { this.pass(c.id, c.to_session); told = true; }
+      this.putAsItWas(c, was); n++;
     }
     if (!n) throw new UserError(stays ? "The agent has answered already, so nothing was taken back." : "None of it is on its way any more.");
     return { n, stays, told };
   }
+  /** An agent has these words now, by whichever way they got to it, and knows what they are about. */
+  gave(comment: number) { const c = this.get<Comment>("select * from comment where id=?", comment); if (!c?.to_session) return; for (const m of this.messages(comment)) this.gaveWords(m.id, c.to_session, comment, m.text); this.tellsOf(c, c.to_session); this.askedAt.set(`${comment} ${c.to_session}`, ++this.asks_); }
+  private gaveWords(msg: number, to: number, comment: number, text: string) { this.run("insert or replace into given(msg_id,session_id,comment_id,text) values(?,?,?,?)", msg, to, comment, text); }
+  /** When an agent was given a comment last, counted and not by a clock. */ private askedAt = new Map<string, number>(); private asks_ = 0;
+  /** These are about to be handed over in a way that takes a while, as they are now. */
+  saying(told: Told[]): Saying { return { words: new Map(told.map(c => [c.id, this.messages(c.id)])), since: this.asks_ }; }
+  /** An agent that works here has read it, whatever became of it since on another Mac. */
+  hasRead(comment: number, session: number) { return !!this.get("select 1 from given where comment_id=? and session_id=?", comment, session); }
   /** An agent was told about these, as they were then. One that was replied to since has to be told again. If it was taken back meanwhile or somebody else has it by now, the agent has to hear that. */
-  handed(told: Told[]) {
+  handed(told: Told[], /** What they said then, if that was a while ago. What they were about is in `told`. */ said?: Saying) {
     for (const t of told) {
+      const had = said?.words.get(t.id); if (t.to_session && had && /* It may have asked for it meanwhile, and has what it got then. */ (this.askedAt.get(`${t.id} ${t.to_session}`) ?? 0) <= said!.since) { const now = new Set(this.messages(t.id).map(m => m.id)); for (const m of had) if (now.has(m.id)) this.gaveWords(m.id, t.to_session, t.id, m.text); this.tellsOf(t, t.to_session); }
       const c = this.get<Comment>("select * from comment where id=?", t.id); if (!c || !t.to_session) continue;
       if (c.withdrawn !== null || c.state === "waiting") this.pass(c.id, t.to_session);
       else if (c.to_session !== t.to_session) { if (c.state !== "kept") this.pass(c.id, t.to_session); }
-      else if (c.state === "sent" && c.updated === t.updated) this.put(c, { handed_at: Date.now(), undo_to: null });
+      else if (c.state === "sent" && c.updated === t.updated) { if (!had) this.gave(c.id); this.put(c, { handed_at: Date.now(), undo_to: null }); }
       else if (!this.get("select 1 from msg where id=? and comment_id=?", t.last, c.id)) this.pass(c.id, t.to_session);
     }
   }
+  /** It was given to another agent while nobody could say whether the first one had it. It did, so that one is told to leave it. */
+  hadIt(c: Comment, session: number) { if (c.to_session !== session) this.pass(c.id, session); }
+  /** Both Macs gave it to somebody else at the same time. Whoever read it here and has it no more is told to leave it, unless they were. */
+  passOn(comment: number) { this.run("insert or ignore into passed(comment_id,session_id,at) select distinct c.id, g.session_id, ? from given g join comment c on c.id=g.comment_id where c.id=? and c.state in ('sent','working','asked') and c.withdrawn is null and g.session_id is not c.to_session and g.session_id in (select id from session where id not in (select session_id from afar))", Date.now(), comment); }
   /** Gives it to another agent. One that already knew about it is told to leave it, so that two don't do the same work. */
-  giveTo(c: Comment, session: number) {
-    if (c.state === "done" || c.state === "kept") throw new UserError("That one is finished.");
-    if (c.to_session && c.to_session !== session && (c.handed_at !== null || c.undo_to !== null || c.state === "working" || c.state === "asked")) this.pass(c.id, c.to_session);
+  giveTo(c: Comment, session: number, /** An agent on another Mac may have it, though that isn't known here yet. */ had = false) {
+    if (c.state === "done" || c.state === "kept") throw new UserError("That one is finished."); if (!this.get("select 1 from session where id=?", session)) throw new UserError("That agent isn't known on this Mac.");
+    if (c.to_session && c.to_session !== session && (had || c.handed_at !== null || c.undo_to !== null || c.state === "working" || c.state === "asked" || this.hasRead(c.id, c.to_session))) this.pass(c.id, c.to_session);
     this.run("delete from passed where comment_id=? and session_id=?", c.id, session);
-    this.put(c, { to_session: session, state: "sent", handed_at: null, undo_to: null, ...(c.state === "note" || c.state === "waiting" ? this.asks(c) : {}) }); this.looked(c);
+    this.put(c, { to_session: session, state: "sent", handed_at: null, undo_to: null, ...(c.state === "note" || c.state === "waiting" ? this.asks(c) : { /* A new round, also for the same agent: the Mac where the person did this may have taken the last one. */ asked_at: Date.now() > (c.asked_at ?? 0) ? Date.now() : c.asked_at! + 1 + this.odd() }) }); this.looked(c);
   }
   private pass(comment: number, from: number) { this.run("insert or replace into passed(comment_id,session_id,at) values(?,?,?)", comment, from, Date.now()); }
   /** The comments a session had that it is to leave, and wasn't told so yet: the person took them back (`whole`, or only their last words), or they went to another agent. */
@@ -1097,20 +1293,47 @@ export class Store {
     if (!text.trim()) throw new UserError("The reply is empty.");
     if (!c.to_session) throw new UserError("Nobody has this comment yet.");
     if (c.withdrawn !== null) throw new UserError("You took that comment back.");
-    const { state, handed_at, asked_rev, asked_at, built, boards, undo_to } = c;
     // It waits already: these are its words now, and nothing goes out by itself.
     if (hold && c.state === "waiting") { this.editDraft(c, { text }); return; }
-    const waits = hold && c.state === "done";
-    this.say(c.id, "you", text.trim()); this.put(c, { state: waits ? "waiting" : "sent", handed_at: null, undo_to: JSON.stringify({ state, handed_at, asked_rev, asked_at, built, boards, undo_to } satisfies Partial<Comment>), ...(c.state === "done" && !waits ? this.asks(c) : {}) });
+    this.say(c.id, "you", text.trim()); this.goesOut(c, hold && c.state === "done");
   }
-  /** The person added something that this agent, which knows the comment, hasn't read. */
-  unread(c: Comment, session: number) { return c.state === "sent" && c.handed_at === null && c.undo_to !== null && c.to_session === session; }
+  /** Something was added to it, so it goes to its agent again. */
+  private goesOut(c: Comment, waits = false) {
+    const { state, handed_at, asked_rev, asked_at, built, boards, undo_to } = c; this.put(c, { state: waits ? "waiting" : "sent", handed_at: null, undo_to: JSON.stringify({ state, handed_at, asked_rev, asked_at, built, boards, undo_to } satisfies Partial<Comment>), ...(waits ? {} : c.state === "done" ? this.asks(c) : this.round(c)) });
+  }
+  /**
+   * Its agent has it, and on another Mac the person had changed the words before that was known there, or added some. What the agent
+   * was given stays as it was, and what it wasn't given goes out to it. What is finished isn't opened again for it. Returns the
+   * words that became a message of their own, and the message they came in.
+   */
+  catchUp(comment: number): { of: number; id: number }[] {
+    const c = this.get<Comment>("select * from comment where id=?", comment); if (!c || !c.to_session || !this.keepsWords(c)) return []; const out: { of: number; id: number }[] = [], got = (id: number) => this.get<{ text: string }>("select text from given where msg_id=? and session_id=?", id, c.to_session)?.text ?? null;
+    const ms = this.messages(comment).filter(m => m.who === "you"); /* Read by an agent before this was kept, or by one on another Mac. */ if (!this.hasRead(comment, c.to_session)) return out; let news = false;
+    for (const m of ms) {
+      const was = got(m.id); if (was === m.text) continue; news = true; if (was === null) continue;
+      // Both had changed it, and what the agent has is a message of its own already.
+      const same = ms.find(o => o.id !== m.id && o.text === was && got(o.id) === null); if (same) { this.run("insert or replace into given select ?,session_id,comment_id,text from given where msg_id=? and session_id=?", same.id, m.id, c.to_session); this.run("delete from given where msg_id=? and session_id=?", m.id, c.to_session); continue; }
+      this.run("update msg set text=? where id=?", was, m.id); if (!ms.some(o => o.id !== m.id && o.text === m.text)) out.push({ of: m.id, id: this.say(comment, "you", m.text) });
+    }
+    if (c.withdrawn === null && c.state !== "kept" && !this.editable(c)) { if (news && ms.some(m => got(m.id) !== m.text || out.some(o => o.of === m.id))) this.goesOut(c); else if (this.otherBoards(c)) this.put(c, { state: "sent", handed_at: null, ...this.round(c) }); } return out;
+  }
+  /** What its agent was given stays where it was said. While only a reply waits to go out, the person can change that one, and nothing before it. */
+  keepsWords(c: Pick<Comment, "state" | "handed_at" | "undo_to" | "to_session">) { return c.to_session !== null && (!this.editable(c) || c.undo_to !== null); }
+  /** The person sent it out again, and this agent hasn't read it since. What it answers is about what it read before, so it gets this first. */
+  unread(c: Comment, session: number) { return c.state === "sent" && c.handed_at === null && c.to_session === session && (c.undo_to !== null || this.hasRead(c.id, session)); }
   /** Kept together, so they are undone together too. */
   keepResult(...cs: Comment[]): { decision: number } {
     if (!cs.length) throw new UserError("There is no result to keep yet.");
     for (const c of cs) { if (c.state !== "done") throw new UserError("There is no result to keep yet."); this.put(c, { state: "kept" }); if (c.answer_rev) this.markSeen(c.board_id, c.answer_rev); for (const a of this.about(c)) if (a.answer) this.markSeen(a.id, a.answer); } // However quickly it was kept, it was looked at.
     return { decision: this.decide(cs[0]!.design_id, cs[0]!.board_id, "keep", { ids: cs.map(c => c.id) } satisfies Kept) };
   }
+  /** As it was before something that is undone. If it still has to go out, that is a new round too. It may be about several boards since, as another Mac had it. */
+  /** Which boards it is about isn't part of that: on another Mac the person may have chosen others since. */
+  private putAsItWas(c: Comment, was: Partial<Comment>) { const had = this.about({ boards: was.boards ?? null }); this.put(c, { ...was, ...("boards" in was && { boards: c.board_id ? null : c.boards ? JSON.stringify(this.about(c).map(a => had.find(b => b.id === a.id) ?? a)) : was.boards }), ...(was.state === "sent" && (was.handed_at ?? null) === null ? this.round({ ...c, ...was }) : {}) }); }
+  /** It goes out once more for what was asked before. That is a new round, as the Mac where the person does this may have taken the last one. When it was asked stays nearly what it was, never later, so what was drawn since still counts. */
+  private round(c: Comment): Partial<Comment> { return { asked_at: (c.asked_at ?? c.at) - 1 - this.odd() }; }
+  /** Less than a second, and no other round of this comment has the same, on whichever Mac. */
+  private odd(): number { return secondOf(crypto.randomUUID()); }
   private asks(c: Comment): Partial<Comment> { if (c.boards) return { asked_at: Date.now(), boards: JSON.stringify(this.about(c).map(a => ({ ...a, asked: this.head(a.id).rev }))) }; const image = c.built && this.page(c.board_id)?.image; return { asked_rev: this.head(c.board_id).rev, asked_at: Date.now(), ...(image ? { built: JSON.stringify({ ...JSON.parse(c.built!), image }) } : {}) }; }
   /** Saying what is off with a built page is having checked it, also before that is sent. From then on it is about the comment. */
   private looked(c: Comment) { const p = c.built && this.page(c.board_id); if (p && p.state === "built") this.putPage(p, { state: "kept" }); }
@@ -1123,7 +1346,7 @@ export class Store {
   /** Nothing on the board changed since the person asked. A change that waits beside the board for a choice does count. */
   private unchanged(c: Omit<Comment, "undo_to" | "withdrawn" | "review">, now: string | null, waiting: Variant[], image: string | null | undefined): boolean {
     if (c.built) return (JSON.parse(c.built) as Shown).image === image;
-    const on = c.boards ? this.about(c) : null;
+    const on = c.boards ? this.aboutIn(c) : null;
     if (on ? on.some(a => this.hashAt(a.id, a.asked) !== this.hashIn(a.id, 1e9)) : now !== this.hashAt(c.board_id, c.asked_rev ?? c.rev)) return false;
     const beside = waiting.filter(v => (on ? on.some(a => a.id === v.board_id) : v.board_id === c.board_id)); if (!beside.length) return true;
     const asked = c.asked_at ?? c.at; return !beside.some(v => v.at >= asked);
@@ -1140,7 +1363,7 @@ export class Store {
     if (a.picture && !c.built) throw new UserError(`#c${c.n} is about the design, not about the built page. Change the board with canvas_edit, and answer without a picture.`);
     if (a.picture) { const p = this.page(c.board_id)!; if (a.differs) this.arePlaced(c.board_id, p.built_rev ?? p.rev, a.differs); this.putPage(p, { image: a.picture.image, w: a.picture.w, h: a.picture.h, built_at: Date.now(), ...(a.differs ? { differs: JSON.stringify(a.differs) } : {}) }); }
     if (a.text.trim()) this.say(c.id, `s${session}`, a.text.trim(), a.options);
-    this.put(c, { state: a.state === "question" ? "asked" : a.state, to_session: session, undo_to: null, ...(a.state !== "done" ? {} : c.boards ? { boards: JSON.stringify(this.about(c).map(a => ({ ...a, answer: this.head(a.id).rev }))) } : { answer_rev: this.head(c.board_id).rev }) });
+    this.put(c, { state: a.state === "question" ? "asked" : a.state, to_session: session, undo_to: null, ...(a.state !== "done" ? {} : c.boards ? { boards: JSON.stringify(this.about(c).map(a => (this.isIn(c.design_id, [a]) ? { ...a, answer: this.head(a.id).rev } : a))) } : { answer_rev: this.head(c.board_id).rev }) });
     return { same: a.state === "done" && this.unchanged(c, c.boards ? null : this.head(c.board_id).hash, this.openVariants(c.design_id), this.page(c.board_id)?.image) };
   }
 
@@ -1167,7 +1390,7 @@ export class Store {
     if (!n || n < want.size) throw new UserError(n ? "One of those boards isn’t there any more. Look again, then send." : "Pick at least one board to build.");
     if (!this.get("select 1 from session where id=?", a.to)) throw new UserError("Choose who builds this first.");
     this.goesOn(design);
-    const out: number[] = [], build = this.run("insert into build(design_id,to_session,note,at) values(?,?,?,?)", design.id, a.to, (a.note ?? "").trim(), Date.now());
+    const out: number[] = [], build = this.run("insert into build(id,design_id,to_session,note,at) values(?,?,?,?,?)", this.fresh("build"), design.id, a.to, (a.note ?? "").trim(), Date.now());
     for (const b of all) {
       const p = this.page(b.id);
       if (!want.has(b.slug)) { if (!p) { this.addPage(b.id, "out", b.rev); out.push(b.id); } continue; }
@@ -1248,6 +1471,8 @@ export class Store {
 
 /** A comment on its way to an agent, with the last message that goes along. */
 export type Told = Comment & { last: number };
+/** What some comments said when they began to be handed over, and how often anything had been by then. */
+export type Saying = { words: Map<number, Msg[]>; since: number };
 /** `note`: what the person had written to go along, so it isn't lost. */
 export type CalledOff = { boards: number; /** How many of the same build are built, and stay. */ stays: number; /** An agent knew of them, and is told to stop. */ told: boolean; note: string };
 /** A picture from this Mac, brought in. */

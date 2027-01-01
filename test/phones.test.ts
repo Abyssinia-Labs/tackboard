@@ -40,6 +40,6 @@ test("something large comes through whole, with something small past it", async 
   let small = 0; const big = p.ask<Buffer>("image", { name }).then(b => { expect(small).toBeGreaterThan(0); return b; }); await p.ask("overview"); small = performance.now(); expect(Buffer.compare(await big, Buffer.from(await Bun.file(file).bytes()))).toBe(0);
 }, 15_000);
 test("agents get the phone's link once a phone is connected, and before that hear once where to connect one", async () => {
-  const b = await new Agent(x.s.at).join(), open = async () => (await b.call("open", { dir: x.dir, design: "Order page" })).text; expect(await open()).not.toContain("under Phones"); // The first agent heard it.
+  const b = await new Agent(x.s.at).join(), open = async () => (await b.call("open", { dir: x.dir, design: "Order page" })).text; expect(await open()).not.toContain("under Your other devices"); // The first agent heard it.
   await x.connect(); expect(await open()).toContain(`${x.r.at}/#${x.at}`);
 });

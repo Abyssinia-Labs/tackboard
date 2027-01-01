@@ -4,10 +4,10 @@
  */
 import { useEffect, useState } from "preact/hooks";
 import { copy } from "./app";
+import type { Phones } from "./devices";
 import { api } from "./lib";
-import type { Phones } from "./phones";
 
-const WHY = { archived: "That is archived, so no agent got it.", empty: "That has no boards any more, so no agent got it.", gone: "That isn’t on this Mac, so no agent got it." };
+const WHY = { archived: "That is archived, so no agent got it.", empty: "That has no boards any more, so no agent got it.", gone: "That isn’t on this Mac, so no agent got it.", away: "What it’s about hasn’t arrived from your other Mac yet. The comment goes there by itself once it has.", deleted: "It was changed on the phone after the comment was deleted here, so no agent got it.", late: "It was changed on the phone after the comment was sent or changed here, so no agent got these words." };
 export function Unplaced() {
   const [all, set] = useState<Phones["unplaced"]>([]), [did, copied] = useState<string | null>(null);
   useEffect(() => {

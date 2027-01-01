@@ -139,23 +139,23 @@ export function parse(html: string): Node[] {
   return nodes;
 }
 
-export type Doc = { html: string; nodes: Node[]; byId: Map<string, number>; next: number };
+export type Doc = { html: string; nodes: Node[]; byId: Map<string, number>; next: number; /** What the IDs made here end with, so two Macs that draw on the same board never give the same one. Empty while there is only one Mac. */ tail?: string };
 
-export function index(html: string, next: number): Doc {
+export function index(html: string, next: number, tail = ""): Doc {
   const nodes = parse(html), byId = new Map<string, number>();
   nodes.forEach((node, i) => { if (node.id !== null) byId.set(node.id, i); });
-  return { html, nodes, byId, next };
+  return { html, nodes, byId, next, tail };
 }
 
 /** Whether people can point at it, and so whether it needs an ID. The inside of a drawing counts as one thing. */
 const pointable = (node: Node, nodes: Node[]) => !NO_ID.has(node.tag) && !(node.svg && node.parent >= 0 && nodes[node.parent]!.svg);
 
 /** Gives every element an ID. IDs come from a counter that only goes up, so a new element never inherits an old one's comments. */
-export function withIds(html: string, next: number): Doc {
+export function withIds(html: string, next: number, tail = ""): Doc {
   const nodes = parse(html), seen = new Set<string>();
   let out = "", at = 0, changed = false;
   for (const node of nodes) {
-    const m = node.id && /^e(\d+)$/.exec(node.id);
+    const m = node.id && /^e(\d+)(-\w+)?$/.exec(node.id);
     if (m) next = Math.max(next, Number(m[1]) + 1);
   }
   for (const node of nodes) {
@@ -163,12 +163,12 @@ export function withIds(html: string, next: number): Doc {
     if (ok) { seen.add(node.id!); continue; }
     const old = node.attrs.find(a => a.name === "data-id");
     if (!old && !pointable(node, nodes)) continue;
-    const id = `e${next++}`;
+    const id = `e${next++}${tail}`;
     seen.add(id); changed = true;
     if (old) { out += html.slice(at, old.start) + `data-id="${id}"`; at = old.end; }
     else { out += html.slice(at, node.nameEnd) + ` data-id="${id}"`; at = node.nameEnd; }
   }
-  return changed ? index(out + html.slice(at), next) : index(html, next);
+  return changed ? index(out + html.slice(at), next, tail) : index(html, next, tail);
 }
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -228,7 +228,7 @@ export function applyEdit(doc: Doc, e: Edit): Doc {
       out = next; break;
     }
   }
-  return withIds(out, doc.next);
+  return withIds(out, doc.next, doc.tail);
 }
 
 function setAttr(h: string, node: Node, name: string, value: string | null): string {

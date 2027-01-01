@@ -209,6 +209,9 @@ a.row:hover, .with:hover > a.row { background: var(--hover); }
 .foot:empty { display: none; }
 /* It goes with the line about the agents above it. */
 .others { margin-top: -7px; }
+.sleeps { margin: 0 8px 6px; color: var(--soft); font-size: 14px; line-height: 19px; text-wrap: pretty; }
+.missing { margin: 6px 12px 0 8px; font-size: 14px; line-height: 19px; color: var(--soft); }
+.missing .btn { margin-top: 8px; background: var(--card); box-shadow: var(--ring); }
 .seen-all { margin: 0 0 -2px 8px; color: var(--soft); font-size: 14px; line-height: 19px; }
 .foot .form p { margin: 0 4px 6px 12px; font-size: 14px; line-height: 19px; color: var(--soft); }
 .foot .form p:last-child { margin-bottom: 0; }
@@ -316,7 +319,7 @@ strong.who { min-height: 0; padding: 0; font-size: inherit; }
 .of .by { align-self: center; }
 .which { display: block; overflow-wrap: anywhere; }
 .of time, .who small { color: var(--card-soft); }
-.who small { display: block; }
+.who small { display: block; white-space: normal; }
 button.who[aria-pressed="true"], button.who:hover { background: var(--fill); }
 .agents hr { margin: 6px 10px; border: 0; border-top: 1px solid var(--line); }
 .agents p { padding: 8px 10px; color: var(--card-soft); }
@@ -338,6 +341,7 @@ button.who[aria-pressed="true"], button.who:hover { background: var(--fill); }
 .strip .do kbd, .look kbd { font-size: 11px; line-height: 16px; padding: 0 5px; }
 .strip p { margin-left: 4px; }
 .again { flex: none; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border-radius: 9px; color: var(--soft); font-size: 14px; font-weight: 600; }
+.runs { flex: none; padding: 0 4px; color: var(--soft); font-size: 14px; white-space: nowrap; }
 .again:hover { background: var(--hover); color: var(--ink); }
 .ask { flex: none; width: 28px; height: 28px; border-radius: 9px; background: var(--hover); color: var(--soft); font-weight: 700; font-size: 14px; text-align: center; }
 .ask:hover, .strip .seg button:hover { color: var(--ink); }
@@ -433,6 +437,11 @@ body:has(.strip) .corner { bottom: calc(var(--strip) + 8px); }
 .two .about-it { min-height: 69px; }
 .two.alone .about-it { min-height: 50px; }
 /* What is done, and the archive: on one line, after everything that is open. */
+.now .btn { min-height: 30px; font-size: 14px; }
+.coming { display: flex; flex-direction: column; gap: 32px; margin-top: 56px; }
+.all-done + .coming { margin-top: 8px; }
+.coming p { color: var(--soft); text-wrap: pretty; }
+.coming .when { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 .ends { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 32px; margin-top: 60px; }
 .done-line { display: flex; align-items: center; gap: 9px; padding: 4px 0; color: var(--soft); font-weight: 600; }
 .done-line:hover { color: var(--ink); }
@@ -490,6 +499,7 @@ body:has(.strip) .corner { bottom: calc(var(--strip) + 8px); }
 .fly { position: absolute; z-index: 1; left: calc(100% + 8px); top: -6px; width: 264px; padding: 6px; border-radius: 12px; background: var(--card); box-shadow: var(--lift), 0 0 0 1px var(--line); }
 .fly .all { max-height: 40vh; overflow-y: auto; }
 /* Where there is no room beside it, the groups open below, in the menu itself. */
+.fly p { margin: 0; padding: 6px 8px; font-size: 14px; line-height: 20px; color: var(--card-soft); }
 .fly.within { position: static; width: auto; margin: 2px 0 4px 10px; padding: 0 0 0 4px; border-radius: 0; box-shadow: none; }
 .menu .form { padding: 8px; gap: 9px; }
 .menu .form p { font-size: 14px; color: var(--card-soft); }
@@ -512,6 +522,13 @@ body:has(.strip) .corner { bottom: calc(var(--strip) + 8px); }
 .corner { position: fixed; z-index: 40; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 8px; width: max-content; max-width: min(340px, calc(100vw - 40px)); }
 .slip { padding: 14px 16px; border-radius: 12px; background: var(--card); box-shadow: var(--lift); }
 .slip .does { margin-top: 10px; }
+.at-mac { white-space: nowrap; }
+body:has(.same-one) .view { padding-bottom: 200px; }
+.same-one { position: fixed; z-index: 39; bottom: 20px; width: 420px; max-width: calc(100vw - 24px); padding: 18px 20px; border-radius: 14px; }
+body:has(.strip) .same-one { bottom: calc(var(--strip) + 8px); }
+.same-one p { color: var(--card-soft); text-wrap: pretty; }
+.same-one .same-q { display: flex; align-items: center; gap: 9px; margin-bottom: 6px; color: var(--ink); font-size: 16px; line-height: 21px; }
+.same-one .does { margin-top: 14px; }
 .lone-words blockquote { max-height: 132px; margin: 8px 0 2px; padding: 8px 10px; border-radius: 8px; background: var(--fill); overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .slip.note { display: flex; align-items: center; gap: 14px; }
 .slip.note p { flex: 1; }
@@ -665,6 +682,29 @@ body:has(.give) .bar + .view { padding-bottom: 330px; }
 .scan .beneath .fine { flex: 1; margin: 0; }
 .scan .beneath .btn { flex: none; }
 .own.lone { margin: 0 30px; }
+.own.one { padding-top: 64px; }
+.one > .sheet { padding: 26px; }
+.one h1 { font-size: 24px; line-height: 29px; letter-spacing: -.5px; text-wrap: balance; }
+.one .say { margin: 10px 0 20px; font-size: 16px; line-height: 23px; color: var(--card-soft); text-wrap: pretty; }
+.one .end { display: flex; align-items: center; gap: 8px; margin-top: 18px; min-height: 34px; }
+.one .end .fine { flex: 1; margin: 0; color: var(--card-soft); }
+.one .end .fine.wrong { color: var(--ink); }
+.one .beneath { display: flex; gap: 8px; align-items: center; margin: 18px 2px 0; }
+.one .beneath .fine { flex: 1; margin: 0; padding-right: 24px; }
+.one .beneath .btn { flex: none; }
+.fours { position: relative; display: flex; gap: 10px; }
+.fours b { flex: 1; display: grid; place-items: center; height: 64px; border-radius: 12px; background: var(--fill); font-size: 25px; line-height: 1; font-weight: 700; letter-spacing: 2px; font-variant-numeric: tabular-nums; }
+.fours.type b { background: var(--card); box-shadow: 0 0 0 1.5px var(--line); }
+.fours.type b.at { box-shadow: 0 0 0 2px var(--ink); }
+/* The field itself lies over the boxes, which show what is in it. */
+.fours input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: text; }
+.one .grow { flex: 1; }
+.one .found { margin-top: 6px; margin-bottom: -16px; }
+.num { display: flex; justify-content: center; gap: 18px; min-height: 92px; padding: 20px 0; border-radius: 12px; background: var(--fill); font-size: 44px; line-height: 52px; font-weight: 700; letter-spacing: 5px; font-variant-numeric: tabular-nums; }
+.own.start .near-by { margin-top: 26px; }
+.own .prog { height: 6px; margin-top: 9px; border-radius: 3px; background: var(--fill); overflow: hidden; }
+.own .prog i { display: block; height: 100%; border-radius: 3px; background: var(--solid); transition: width .3s; }
+.own .line2 .prog + span { margin-top: 6px; }
 
 /* ---- on a phone ---- */
 .own.ph { display: flex; flex-direction: column; min-height: 100dvh; max-width: 480px; margin: 0 auto; padding: 22px 20px 24px; }

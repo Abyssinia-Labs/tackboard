@@ -35,11 +35,11 @@ export function rest(d: OneDesign, shown: string[]): string | null {
 
 /** Who is drawing right now, or null. */
 export function drawing(d: OneDesign, now = Date.now()): string | null {
-  const who = [...new Set(d.latest.filter(l => l.by && now - l.at < DRAWING).map(l => agentName(l.by!)))]; if (!who.length) return null;
-  return who.length === 1 ? `${who[0]} is drawing` : who.length === 2 ? `${who[0]} and ${who[1]} are drawing` : `${who.length} agents are drawing`;
+  const at = d.latest.filter(l => l.by && now - l.at < DRAWING), who = [...new Set(at.map(l => agentName(l.by!)))]; if (!who.length) return null;
+  return who.length === 1 ? `${who[0]} is drawing${at.every(l => l.mac && l.mac === at[0]!.mac) ? ` on ${at[0]!.mac}` : ""}` : who.length === 2 ? `${who[0]} and ${who[1]} are drawing` : `${who.length} agents are drawing`;
 }
-/** Who drew on it last, and when. */
-export function changed(d: OneDesign, now = Date.now()): string { const l = d.latest[0]; return drawing(d, now) ?? (!l ? "Nothing drawn yet" : `${l.by ? `${agentName(l.by)} · ` : ""}${ago(l.at)}`); }
+/** Who drew on it last, when, and on which Mac unless it is this one. */
+export function changed(d: OneDesign, now = Date.now()): string { const l = d.latest[0]; return drawing(d, now) ?? (!l ? "Nothing drawn yet" : `${l.by ? `${agentName(l.by)} · ` : ""}${l.mac ? `${ago(l.at).replace("just now", "now").replace(/^Y/, "y")}, on ${l.mac}` : ago(l.at)}`); }
 /** What you haven't seen of it. */
 export const news = (d: OneDesign) => newsOf(d.unopened, d.unseen - d.unopened, d.boards);
 export const WHY = { pick: "Two versions", asked: "Question", done: "Changed", same: "No change", built: "Built" } as const;

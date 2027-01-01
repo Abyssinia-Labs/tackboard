@@ -2,20 +2,20 @@
 import { mkdirSync } from "node:fs";
 import { random, toText } from "../src/wire/bytes";
 import { type Hello, type Me, Guest, type Line } from "../src/wire/guest";
-import { codeFrom, codeKeys, deviceKeys, hashOf, rootOf } from "../src/wire/keys";
+import { codeFrom, codeKeys, deviceKeys, hashOf, pskOf, rootOf } from "../src/wire/keys";
 import type { Event } from "../src/store";
 import { Agent, Service } from "./helper";
 import { Relay, until } from "./relay";
 
 export class Phone {
-  guest!: Guest; lines: Line[] = []; events: Event[] = []; reloads = 0; hello: Hello | null = null;
+  guest!: Guest; lines: Line[] = []; events: Event[] = []; reloads = 0; hello: Hello | null = null; /** How often its key was changed. */ gen = 0;
   constructor(readonly at: string, readonly me: Me, key: Uint8Array | null = null) { this.open(key); }
-  open(key: Uint8Array | null = null) { this.guest = new Guest(this.at, this.me, { line: l => this.lines.push(l), hello: h => { this.hello = h; }, events: es => this.events.push(...es), reload: () => this.reloads++ }, key as never); }
+  open(key: Uint8Array | null = null) { this.guest = new Guest(this.at, this.me, { line: l => this.lines.push(l), hello: h => { this.hello = h; }, events: es => this.events.push(...es), reload: () => this.reloads++, gen: n => { this.gen = n; } }, key as never); }
   /** Everything a phone does with a code: looks who it is, and connects. */
   static async with(at: string, url: string, o: { name?: string; was?: string } = {}) {
     const code = codeFrom(new URL(url).hash.slice(1))!, c = await codeKeys(code), first = new Phone(at, { group: code.group, me: c.id, host: null, psk: c.psk, token: c.token }); await until(() => first.guest.line === "open" || first.guest.line === "out"); if (first.guest.line === "out") throw new Error("out");
     const root = await rootOf(random(32)), keys = await deviceKeys(root), id = toText(random(16)), r = await first.guest.ask("join", { id, name: o.name ?? "iPhone", hash: await hashOf(keys.token), was: o.was }, keys.psk), said = JSON.parse(Buffer.from(r.body).toString()); first.guest.close(); if (r.ok !== 200) throw new Error(said.error);
-    const p = new Phone(at, { group: code.group, me: id, host: said.host, ...keys }); p.saw = first.hello; await until(() => p.guest.line === "open"); return p;
+    const p = new Phone(at, { group: code.group, me: id, host: said.host, ...keys, keys: { gen: 0, of: n => pskOf(root, n) } }); p.saw = first.hello; await until(() => p.guest.line === "open"); return p;
   }
   /** What the Mac said about itself before it was connected. */ saw: Hello | null = null;
   async ask<T = any>(what: string, b: object = {}): Promise<T> { const r = await this.guest.ask(what, b), t = Buffer.from(r.body); if (r.ok !== 200) throw new Error(JSON.parse(t.toString()).error); return (r.type === "application/json" ? JSON.parse(t.toString()) : t) as T; }

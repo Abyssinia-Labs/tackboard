@@ -49,7 +49,7 @@ test.skipIf(!hasChrome)("the switch in Settings turns it off and on", async () =
   const b = await browser(), tog = `document.querySelector('[aria-label="Open links in this app"]')`;
   try {
     await b.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `window.webkit={messageHandlers:{tackboard:{postMessage:async m=>m.prefs?{stay:true,others:false,blocked:false,notify:true,muted:false,updates:true}:null}}};new MutationObserver((_,o)=>{if(document.documentElement){document.documentElement.classList.add("app");o.disconnect()}}).observe(document,{childList:true})` });
-    await b.size(640, 939); await b.go(`${page}/-/settings`); await b.until(`${tog}?.ariaChecked==="true"`); if (shots) await b.shot(join(shots, "settings-links.png"));
+    await b.size(640, 1002); await b.go(`${page}/-/settings`); await b.until(`${tog}?.ariaChecked==="true"`); if (shots) await b.shot(join(shots, "settings-links.png"));
     await b.js(`${tog}.click()`); await b.until(`${tog}.ariaChecked==="false"`); expect((await get("/-/open/loaf/links")).status).toBe(302); await b.js(`${tog}.click()`); await b.until(`${tog}.ariaChecked==="true"`); expect(b.errs).toEqual([]);
   } finally { await b.end(); }
 });

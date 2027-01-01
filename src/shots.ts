@@ -95,6 +95,7 @@ const CSS_ESC = (s: string) => s.replace(/[^\w.:-]/g, "");
 export class Shots {
   private chrome: Promise<Chrome> | null = null; private running = 0; private line: (() => void)[] = [];
   private same = new Map<string, Promise<{ file: string; ran: Ran | null }>>(); private idle: Timer | null = null; drawn = 0; most = 0;
+  /** Whether something on a board isn't here yet. Its picture is shown then, and not kept. */ lacks: (hash: string) => boolean = () => false;
   constructor(private dir: string, private origin: string) { mkdirSync(dir, { recursive: true }); }
 
   /** The path of a PNG. */
@@ -127,8 +128,9 @@ export class Shots {
         let c: Chrome;
         try { c = await this.chrome; } catch (e) { this.chrome = null; throw e; }
         try {
+          const lacks = this.lacks(s.hash);
           const { png, whole, ran } = await Promise.race([c.shoot(`${this.origin}/${s.steps ? "use" : "render"}/${s.hash}`, s), Bun.sleep(TIMEOUT).then(() => { throw new Error("The picture took too long."); })]);
-          const to = whole ? file : `${file}.early`; // An unfinished one is shown but not kept, so the next look gets it right.
+          const to = whole && !lacks ? file : `${file}.early`; // An unfinished one is shown but not kept, so the next look gets it right.
           await Bun.write(`${file}.part`, png); renameSync(`${file}.part`, to); this.drawn++;
           return { file: to, ran };
         } catch (e) {

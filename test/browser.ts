@@ -5,11 +5,11 @@ import { join } from "node:path";
 
 export const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", hasChrome = existsSync(CHROME);
 const VK: Record<string, number> = { Escape: 27, Enter: 13, Tab: 9, " ": 32, ArrowDown: 40, ArrowUp: 38 };
-/** Whatever ends a test file early, its browsers go with it. */
+/** Whatever ends a test file early, its browsers go with it. A run that is killed never gets here: for that, Chrome holds a pipe from it, and quits once the other end is gone. */
 const OPEN = new Map<ReturnType<typeof Bun.spawn>, string>();
 process.on("exit", () => { for (const [p, dir] of OPEN) { p.kill(9); try { rmSync(dir, { recursive: true, force: true }); } catch {} } });
 export async function browser(more: string[] = []) {
-  const dir = mkdtempSync(join(tmpdir(), "tackboard-page-")), p = Bun.spawn([CHROME, "--headless=new", `--user-data-dir=${dir}`, "--remote-debugging-port=0", "--no-first-run", "--hide-scrollbars", ...more, "about:blank"], { stdout: "ignore", stderr: "ignore" });
+  const dir = mkdtempSync(join(tmpdir(), "tackboard-page-")), p = Bun.spawn([CHROME, "--headless=new", `--user-data-dir=${dir}`, "--remote-debugging-port=0", "--remote-debugging-pipe", "--no-first-run", "--hide-scrollbars", ...more, "about:blank"], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
   OPEN.set(p, dir); let port = ""; for (let i = 0; i < 300 && !port; i++) { try { port = (await Bun.file(join(dir, "DevToolsActivePort")).text()).split("\n")[0]!; } catch { await Bun.sleep(30); } }
   let t: any; for (let i = 0; i < 100 && !t; i++) { t = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as any[]).find(x => x.type === "page"); if (!t) await Bun.sleep(30); }
   const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise(r => (ws.onopen = r)); let n = 0; const wait = new Map<number, { ok: (v: any) => void; no: (e: Error) => void }>(), errs: string[] = [];

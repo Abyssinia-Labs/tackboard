@@ -18,6 +18,9 @@ const derive = async (root: CryptoKey, what: string, length: number): Promise<By
 export type Keys = { psk: Bytes; token: Bytes };
 export const deviceKeys = async (root: CryptoKey): Promise<Keys> => ({ psk: await derive(root, "device: both ends", 32), token: await derive(root, "device: relay", 32) });
 
+/** The key after `gen` others. A phone makes it when one of its Macs was disconnected, because that one knows those before. The passkey stays the same. */
+export const pskOf = (root: CryptoKey, gen: number): Promise<Bytes> => derive(root, gen ? `device: both ends, ${gen}` : "device: both ends", 32);
+
 /** What the QR code holds: which group, and a secret. */
 export type Code = { group: string; secret: Bytes };
 export const CODE_MS = 5 * 60_000;

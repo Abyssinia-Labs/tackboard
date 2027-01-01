@@ -11,9 +11,10 @@ export const freePort = () => new Promise<number>(ok => { const s = createServer
 export class Service {
   proc!: ReturnType<typeof Bun.spawn>; at = "";
   constructor(readonly home: string, readonly port: number, private env: Record<string, string> = {}) { this.at = `http://127.0.0.1:${port}`; }
-  static async start(env = {}) { const s = new Service(mkdtempSync(join(tmpdir(), "tackboard-svc-")), await freePort(), env); await s.up(); return s; }
+  /** A port that was free can be somebody else's a moment later, when many tests run. Then it takes another one. */
+  static async start(env = {}) { const home = mkdtempSync(join(tmpdir(), "tackboard-svc-")); for (let left = 4; ; left--) { const s = new Service(home, await freePort(), env); try { await s.up(); return s; } catch (e) { await s.kill(); if (!left) throw e; } } }
   get vars() { return { ...process.env, TACKBOARD_HOME: this.home, TACKBOARD_PORT: String(this.port), ...this.env } as Record<string, string>; }
-  async up() { const t = performance.now(); this.proc = Bun.spawn([process.execPath, CLI, "serve"], { env: this.vars, stdout: "ignore", stderr: "inherit" }); for (;;) { try { await fetch(`${this.at}/health`); return performance.now() - t; } catch { if (this.proc.exitCode !== null) throw new Error("The service stopped while starting."); await Bun.sleep(10); } } }
+  async up() { const t = performance.now(); this.proc = Bun.spawn([process.execPath, CLI, "serve"], { env: this.vars, stdout: "ignore", stderr: "inherit" }); for (;;) { const pid = await fetch(`${this.at}/health`, { signal: AbortSignal.timeout(2000) }).then(async r => ((await r.json()) as { pid?: number }).pid, () => null).catch(() => null); if (pid === this.proc.pid) return performance.now() - t; if (this.proc.exitCode !== null) throw new Error("The service stopped while starting."); await Bun.sleep(10); } }
   async kill(signal: number = 9) { this.proc.kill(signal); await this.proc.exited; }
   async end() { await this.kill(15); rmSync(this.home, { recursive: true, force: true, maxRetries: 5 }); }
   health(): Promise<any> { return fetch(`${this.at}/health`).then(r => r.json()); }

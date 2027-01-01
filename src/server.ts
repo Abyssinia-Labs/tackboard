@@ -10,6 +10,13 @@ import { usable } from "./inside";
 import { appHere, clicked, linksHere, openInApp, placeIn, setLinksHere } from "./links";
 import { Mcp } from "./mcp";
 import { allowed } from "./phones/allowed";
+import { Hub } from "./hub";
+import { NO_MOVE } from "./left-out";
+import { Macs } from "./macs/macs";
+import { markOf } from "./macs/mark";
+import { Shared } from "./macs/shared";
+import { Both } from "./phones/both";
+import { Numbers } from "./phones/numbers";
 import { Phones } from "./phones/phones";
 import { Shots, browserHere } from "./shots";
 import { Store, type Comment, type Event, type Session } from "./store";
@@ -28,12 +35,12 @@ export function page(html: string): string {
 
 export async function serve() {
   const ui = await screens();
-  const store = new Store(HOME), deliver = new Deliver(store), shots = new Shots(join(HOME, "pictures"), LOCAL), images = new Images(join(HOME, "images")), phones: Phones = new Phones({ store, name: macName, ask: (what, b) => forPhones(what, b), watch: (o, put, reload) => watch(o, put, reload), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "phones" }]); } }), mcp = new Mcp(store, deliver, shots, images, phones);
+  const store = new Store(HOME), deliver = new Deliver(store), shots = new Shots(join(HOME, "pictures"), LOCAL), images = new Images(join(HOME, "images")), hub = new Hub(), shared = new Shared(store, macName()), numbers = new Numbers(store, shared), phones: Phones = new Phones({ store, name: macName, numbers, ask: (what, b, own) => forPhones(what, b, own), watch: (o, put, reload) => watch({ ...o, design: numbers.in("design", o.design) ?? 0 }, es => put(numbers.events(es)), reload), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "phones" }]); } }, hub), macs = new Macs({ store, shared, name: macName, mark: await markOf(), images: join(HOME, "images"), came: hashes => { for (const v of viewers) v([{ seq: store.seq, type: "image", hashes }]); }, key: () => phones.book.key(), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, leave: g => phones.leave(g), takes: id => { const s = store.get<Session>("select * from session where id=?", id); return !!s && deliver.now(s); }, failed: id => deliver.failed.get(id) ?? null, told: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, again: ids => deliver.again(ids) }, hub), mcp = new Mcp(store, deliver, shots, images, phones);
   const flush = setInterval(() => { try { store.flushSeen(); } catch (e) { console.error(e); } }, 30_000);
   const started = Date.now();
   /** The last events, so a page that was away for a moment catches up instead of loading everything again. */
   const recent: Event[] = []; const viewers = new Set<(e: Event[]) => void>();
-  deliver.onReach = id => { for (const v of viewers) v([{ seq: store.seq, type: "session", id }]); };
+  deliver.onReach = id => { macs.reach.tell(); for (const v of viewers) v([{ seq: store.seq, type: "session", id }]); };
   store.onEvents(es => { for (const e of es) if (e.type === "board" && e.board) shots.soon(e.board, () => { const b = store.get<{ w: number; h: number; hash: string }>("select b.w, b.h, r.hash from board b join rev r on r.board_id=b.id where b.id=? order by r.rev desc limit 1", e.board!); return b && { hash: b.hash, w: b.w, h: b.h, scale: Math.min(2, 640 / b.w) }; }); });
   store.onEvents(es => { recent.push(...es); if (recent.length > 5000) recent.splice(0, recent.length - 4000); for (const v of viewers) v(es); });
 
@@ -48,19 +55,21 @@ export async function serve() {
     comment: async b => {
       if (Array.isArray(b.boards)) {
         const { design } = store.resolve(String(b.design));
-        const c = await store.tx(() => { const c = store.commentAll(design, b.boards.map(String), { text: String(b.text ?? ""), to: b.to, state: b.note ? "note" : "waiting" }); if (b.send) store.send([c.id]); return c; });
+        const c = await store.tx(() => { const c = store.commentAll(design, b.boards.map(String), { text: String(b.text ?? ""), to: b.to, state: b.note ? "note" : "waiting" }); if (typeof b.made === "function") b.made(c.id); if (b.send) store.send([c.id]); return c; });
         return { id: c.id, n: c.n };
       }
       const { design, board } = boardAt(b.board);
-      const c = await store.tx(() => { const c = store.comment(design, board, { el: b.el, rect: b.rect, text: String(b.text ?? ""), to: b.to, state: b.note ? "note" : "waiting", trail: b.trail, built: b.built ? { name: String(b.built.name ?? ""), el: typeof b.built.el === "string" ? b.built.el : undefined } : undefined }); if (b.send) store.send([c.id]); return c; });
+      const c = await store.tx(() => { const c = store.comment(design, board, { el: b.el, rect: b.rect, text: String(b.text ?? ""), to: b.to, state: b.note ? "note" : "waiting", trail: b.trail, built: b.built ? { name: String(b.built.name ?? ""), el: typeof b.built.el === "string" ? b.built.el : undefined } : undefined }); if (typeof b.made === "function") b.made(c.id); if (b.send) store.send([c.id]); return c; });
       return { id: c.id, n: c.n };
     },
-    draft: b => store.tx(() => store.editDraft(the(b.id), b)),
+    draft: b => store.tx(() => { const { boards, ...to } = b, c = the(b.id); if (boards !== undefined) store.sameBoards(c, boards); return store.editDraft(c, to); }),
     /** `to`: the whole review at once, as pairs of a comment and who gets it. */
     send: b => store.tx(() => (Array.isArray(b.to) ? store.sendReview(store.resolve(String(b.design)).design, b.to.map(([id, session]: unknown[]) => [Number(id), Number(session)])) : void store.send(b.ids))),
     reply: b => store.tx(() => store.reply(the(b.id), String(b.text ?? ""), !!b.hold)),
     "take-back": b => store.tx(() => store.takeBack(the(b.id))),
-    give: b => store.tx(() => store.giveTo(the(b.id), Number(b.to))),
+    give: async b => { const c = the(b.id), free = await macs.claims.take(c); return store.tx(() => store.giveTo(the(b.id), Number(b.to), !free)); },
+    /** The person doesn't want to wait until another Mac says whether it has this one. */
+    "give-now": async b => { const to = macs.claims.now(String(b.id)); if (to === null) throw new UserError("An agent has that comment now."); deliver.again([to]); return {}; },
     keep: b => store.tx(() => store.keepResult(...(b.ids as unknown[]).map(the))),
     build: b => store.tx(() => store.handOver(store.resolve(String(b.design)).design, { boards: (b.boards as unknown[]).map(String), to: Number(b.to), note: String(b.note ?? "") })),
     "stop-build": b => store.tx(() => store.callOff(store.resolve(String(b.design)).design)),
@@ -74,7 +83,7 @@ export async function serve() {
     finish: b => store.tx(() => store.finish(store.resolve(String(b.ref)).design, !!b.done)),
     look: b => store.tx(() => { const { design, board } = boardAt(b.ref); store.look(design, board, !!b.first); }),
     /** `to`: another design, by its address. `name`: a new one. */
-    move: b => store.tx(() => store.move(String(b.ref), typeof b.name === "string" ? { name: b.name } : { design: String(b.to) })),
+    move: b => store.tx(() => { if (shared.on) throw new UserError(NO_MOVE); return store.move(String(b.ref), typeof b.name === "string" ? { name: b.name } : { design: String(b.to) }); }),
     archive: b => store.tx(() => store.putAway(String(b.ref), true)),
     "bring-back": b => store.tx(() => store.putAway(String(b.ref), false, typeof b.name === "string" ? b.name : undefined)),
     /** One after the other: both of them may write to the same place. */
@@ -89,17 +98,31 @@ export async function serve() {
     "phone-code-over": async () => { phones.cancel(); return phones.view(); },
     "phone-out": async b => { phones.disconnect(String(b.id)); return phones.view(); },
     "phone-words-seen": async b => { phones.seenUnplaced(String(b.id)); return phones.view(); },
+    "mac-code": async () => { await macs.invite(); return macs.view(); },
+    "mac-type": async b => { await macs.type(String(b.code ?? "")); return macs.view(); },
+    "mac-over": async () => { macs.cancel(); return macs.view(); },
+    "mac-out": async b => { await macs.disconnect(String(b.id)); return macs.view(); },
+    /** From the Mac app: what it sees on the network. */
+    "near": async b => macs.near.heard(b),
+    "near-ask": async b => { macs.near.ask(String(b.id)); return macs.view(); },
+    "near-yes": async () => { await macs.near.yes(); return macs.view(); },
+    "near-no": async () => { macs.near.no(); return macs.view(); },
+    "near-over": async () => { macs.near.over(); return macs.view(); },
+    "mac-same": async b => { await macs.early.answer(Number(b.id), !!b.same); return macs.view(); },
+    "mac-without": async b => { await macs.without([String(b.design)]); return macs.view(); },
+    "only-here": b => store.tx(() => { const project = store.projectAt(String(b.ref)); if (!project) throw new UserError("There is no such project."); if (!shared.on) throw new UserError("There is no other Mac."); shared.apart(project.id, !!b.on); }),
+    "mac-seen": async () => { macs.seenJoined(); return macs.view(); },
     "keep-awake": async b => { phones.keepAwake(b.on === true); return phones.view(); },
   };
   /** One design, as a page shows it. */
   const designAt = (ref: string, version?: number) => {
     const { project, design } = store.resolve(ref), away = store.archived(project.id, design.id); if (away) throw new Archived(`The ${away.kind} ${away.name} is archived.`, away);
-    const d = store.view(design, version || undefined); return { ...d, sessions: d.sessions.map(x => ({ ...x, now: deliver.now(x), failed: deliver.failed.get(x.id) ?? null })) };
+    const d = store.view(design, version || undefined); return { ...d, /** This Mac's name, while there are others. */ mac: shared.on ? macs.name : null, sessions: d.sessions.map(x => { const far = macs.farFrom(x.id), r = far && macs.reach.of(x.id); return { ...x, now: far ? !!r?.now : deliver.now(x), failed: far ? (r?.failed ?? null) : (deliver.failed.get(x.id) ?? null), /** The other Mac it works on. `on`: it is awake. */ mac: far }; }), /** Comments that another Mac may have given away meanwhile. */ unsure: d.comments.filter(c => macs.claims.unsure.has(String(c.id))).map(c => c.id) };
   };
   const blob = (hash: string) => { if (!/^[0-9a-f]{40}$/.test(hash)) return null; try { return store.blob(hash); } catch { return null; } };
   const boardPage = (hash: string) => { const html = blob(hash); return html === null ? null : page(html); }, usePage = async (hash: string) => { const html = blob(hash); return html === null ? null : usable(html, await images.within(html), MOST_STEPS); };
   /** A board's picture by its name, such as "<hash>-390x844@640.png". */
-  const pictureAt = async (name: string) => {
+  const pictureAt = async (named: string) => { const name = named.split("?")[0]!;
     const m = /^([0-9a-f]{40})-(\d+)x(\d+)@(\d+)\.png$/.exec(name); if (!m) return null; const [w, h, to] = [Number(m[2]), Number(m[3]), Number(m[4])]; if (w > 20000 || h > 20000 || ![320, 640, 1280, 2560].includes(to)) return null;
     return { path: await shots.get({ hash: m[1]!, w, h, scale: Math.min(2, to / w) }), type: "image/png" };
   };
@@ -109,7 +132,7 @@ export async function serve() {
     viewers.add(send); if (from) { if (from < (recent[0]?.seq ?? store.seq)) reload(); else send(recent.filter(e => e.seq > from)); } return () => { viewers.delete(send); };
   };
   /** The same for a phone, and only what is on its list: it never gets to the addresses below. */
-  const forPhones = allowed({ store, acts, design: designAt, board: boardPage, use: usePage, picture: async n => (blob(n.slice(0, 40)) === null ? null : pictureAt(n)), image: n => images.file(n), get before() { return phones.book; } });
+  const forPhones = allowed({ store, acts, numbers, design: designAt, board: boardPage, use: usePage, picture: async n => (blob(n.slice(0, 40)) === null ? null : pictureAt(n)), image: n => images.file(n.split("?")[0]!), get before() { return phones.book; } });
 
   async function route(r: Request): Promise<Response> {
     const url = new URL(r.url), path = url.pathname;
@@ -131,7 +154,7 @@ export async function serve() {
       return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": usableCsp, "cache-control": "no-store", "referrer-policy": "no-referrer", "x-dns-prefetch-control": "off", "x-content-type-options": "nosniff" } });
     }
     if (path.startsWith("/image/")) {
-      const f = images.file(path.slice(7)); if (!f) return text("Not found", 404);
+      const f = images.file(path.slice(7)); if (!f) return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
       return new Response(Bun.file(f.path), { headers: { "content-type": f.type, "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox", "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff" } });
     }
     if (path === "/events") {
@@ -164,7 +187,7 @@ export async function serve() {
       const harness = typeof b.harness === "string" && /^[a-z0-9-]{1,40}$/.test(b.harness) ? b.harness : "terminal";
       const session = store.get<Session>("select * from session where harness=? and ext_id=? and ended is null", harness, ext) ?? await store.tx(() => store.session(harness, ext));
       store.touch(session.id);
-      return Response.json(await call(b.tool, b.args, { store, deliver, shots, images, phones, session, signal: r.signal }));
+      return Response.json(await call(b.tool, b.args, { store, deliver, shots, images, phones, macs, session, signal: r.signal }));
     }
     if (path === "/api/version") return Response.json({ build: ui.id, app: appHere() }, { headers: { "cache-control": "no-store" } });
     if (path === "/api/setup") return Response.json({ agents: agents(), browser: !!browserHere(), address: ADDRESS_FOR_AGENTS, designs: store.overview().reduce((n, p) => n + p.designs.length, 0), bytes: await sizeOf(HOME), version: VERSION, links: linksHere() });
@@ -173,6 +196,7 @@ export async function serve() {
     if (path === "/api/brief") return Response.json(store.brief(store.resolve(url.searchParams.get("ref") ?? "").design));
     if (path === "/api/archive" && r.method === "GET") return Response.json(store.archive());
     if (path === "/api/design") return Response.json(designAt(url.searchParams.get("ref") ?? "", Number(url.searchParams.get("version") ?? 0)));
+    if (path === "/api/macs") return Response.json(macs.view(), { headers: { "cache-control": "no-store" } });
     if (path === "/api/phones") return Response.json(phones.view(), { headers: { "cache-control": "no-store" } });
     if (path.startsWith("/picture/")) {
       const f = await pictureAt(path.slice(9)); if (!f) return text("Not found", 404);
@@ -204,11 +228,11 @@ export async function serve() {
     });
   } catch (e) { store.close(); throw e; }
 
-  phones.start();
+  mcp.macs = macs; deliver.may = (cs, ps) => macs.claims.may(cs, ps); shots.lacks = h => macs.pictures.lacks(h); phones.book.common = () => macs.circle.group; macs.common = () => phones.book.group; macs.host.phones = new Both(phones, macs); phones.start(); void macs.start();
   let stopping = false;
   async function stop(code: number) {
     if (stopping) return; stopping = true;
-    clearInterval(flush); phones.stop(); deliver.stop(); shots.stop();
+    clearInterval(flush); macs.stop(); phones.stop(); hub.stop(); deliver.stop(); shots.stop();
     await Promise.race([server.stop(false), Bun.sleep(800)]);
     try { store.close(); } catch {}
     process.exit(code);
@@ -231,7 +255,7 @@ async function sizeOf(dir: string): Promise<number> {
 async function exportTo(store: Store, images: Images, design: number, version: number, dir: string): Promise<string[]> {
   const out: string[] = [], root = resolve(dir);
   for (const b of store.boards(design, version)) {
-    const file = join(root, `${b.slug}.html`), html = page(images.beside(store.blob(b.hash), root).replace(/ data-id="e\d+"/g, "")) + "\n";
+    const file = join(root, `${b.slug}.html`), html = page(images.beside(store.blob(b.hash), root).replace(/ data-id="e\d+(-\w+)?"/g, "")) + "\n";
     if (existsSync(file) && readFileSync(file, "utf8") === html) { out.push(file); continue; }
     if (existsSync(file) && !readFileSync(file, "utf8").includes("<!-- tackboard version ")) { /* Not ours: never written over. */ throw new UserError(`${file} already exists and wasn't made by Tackboard. Move it, or export to another folder.`); }
     await Bun.write(file, html.replace("</head>", `<!-- tackboard version ${version} --></head>`)); out.push(file);

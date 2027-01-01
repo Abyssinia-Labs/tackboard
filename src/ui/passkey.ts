@@ -5,7 +5,7 @@
 import { type Bytes, random } from "../wire/bytes";
 import { type Card, PRF_INPUT, cardBytes, cardFrom, rootOf } from "../wire/keys";
 
-export type Kept = Card & { root: CryptoKey; /** What to lock mail with. */ key: Bytes | null; /** What the Mac is called. */ name: string; /** Other apps can get to the key, too. */ pass: boolean };
+export type Kept = Card & { root: CryptoKey; /** What to lock mail with. */ key: Bytes | null; /** What the Mac is called. */ name: string; /** The one it talked to last, if it isn't the one it was connected with. */ last?: string; /** How many keys it had before. */ gen?: number; /** Other apps can get to the key, too. */ pass: boolean };
 /** `no`: you closed it. `never`: this app or browser can't do it, and said so before you could have. */
 export type Not = "no" | "never";
 /** Nobody closes a sheet that fast. */

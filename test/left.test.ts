@@ -3,16 +3,19 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Hub } from "../src/hub";
 import { AGAIN, Phones } from "../src/phones/phones";
 import { type Design, Store } from "../src/store";
 import { random, toText } from "../src/wire/bytes";
 import { Phone, Studio } from "./phone";
 import { Relay, until } from "./relay";
+import { Shared } from "../src/macs/shared";
+import { Numbers } from "../src/phones/numbers";
 
 /** The Mac is in this process, so that its disk can be full. */
 let home: string, s: Store, d: Design, me: number, r: Relay, mac: Phones, phone: Phone; const shut: string[] = [], AT = "loaf/order-page", WAS = AGAIN.ms, loud = console.error;
 const HTML = "<h1>Loaf</h1>", draw = (board: string, design = d) => s.tx(() => s.write(design, { board, name: board, w: 390, h: 600, html: HTML } as never, null));
-const start = () => { mac = new Phones({ store: s, ask: async () => { throw new Error("Nobody asks here."); }, name: () => "Studio Mac", watch: () => () => {}, changed() {} }, r.at); mac.start(); };
+const start = () => { mac = new Phones({ store: s, numbers: new Numbers(s, new Shared(s, "Studio Mac")), ask: async () => { throw new Error("Nobody asks here."); }, name: () => "Studio Mac", watch: () => () => {}, changed() {} }, new Hub(r.at)); mac.start(); };
 beforeEach(async () => {
   console.error = (e: unknown) => { shut.push(String(e)); }; home = mkdtempSync(join(tmpdir(), "tackboard-left-")); s = new Store(home); d = await s.tx(() => s.design(s.project("/k", "loaf").id, "Order page")); me = (await s.tx(() => s.session("claude", "one"))).id; await draw("basket"); await draw("menu");
   r = new Relay(); start(); await mac.invite(); let url: string | null = null; await until(() => (url = mac.view().code?.url ?? null)); phone = await Phone.with(r.at, url!); mac.cancel();
@@ -84,11 +87,11 @@ test("without any place its words are kept for the person, and the others are ta
 });
 /** What a phone does while the Mac is there, and the Mac's answer never reaches it. */
 const taken = async (text: string) => { const x = await Studio.up(); const p = await x.connect(), once = toText(random(16)), say = { board: `${x.at}/basket`, el: "e1", text, once }; await p.ask("comment", { ...say, to: null, send: false }); const v = await x.get(`design?ref=${x.at}`), id = v.comments[0].id; return { x, p, say, id, to: v.sessions[0].id as number, now: async () => (await x.get(`design?ref=${x.at}`)).comments.map((c: { id: number; state: string; msgs: { text: string }[] }) => [c.id, c.state, c.msgs[0]!.text]) }; };
-test("one the Mac took just before it fell asleep is still sent, once, with the words it has on the phone by then", async () => {
+test("one the Mac took just before it fell asleep is still sent, once, and other words are shown to the person", async () => {
   const t = await taken("Rounder"), leave = (text: string, to: number | null) => t.p.guest.leave({ at: Date.now(), ref: t.x.at, to: null, say: [{ ...t.say, text, to }], send: [] });
   try {
-    await leave("Rounder", null); await leave("Rounder buns", null); await until(async () => (await t.now())[0][2] === "Rounder buns"); expect(await t.now()).toEqual([[t.id, "waiting", "Rounder buns"]]);
-    await leave("Rounder buns", t.to); await until(async () => (await t.now())[0][1] === "sent"); await leave("Too late", t.to); await Bun.sleep(300); expect(await t.now()).toEqual([[t.id, "sent", "Rounder buns"]]);
+    await leave("Rounder", null); expect(await t.now()).toEqual([[t.id, "waiting", "Rounder"]]);
+    await leave("Rounder", t.to); await until(async () => (await t.now())[0][1] === "sent"); /* A page from before this lets it be changed meanwhile. */ await leave("Too late", t.to); await until(async () => (await t.x.get("phones")).unplaced.length === 1); expect(await t.now()).toEqual([[t.id, "sent", "Rounder"]]); expect((await t.x.get("phones")).unplaced).toMatchObject([{ why: "late", text: "Too late" }]);
   } finally { await t.x.end(); }
 }, 20_000);
 test("words that were changed on the Mac meanwhile stay", async () => {

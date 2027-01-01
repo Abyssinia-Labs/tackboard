@@ -1,6 +1,7 @@
 /** From the design to the real page: what is being built, what is there, and what can be built next. Pure, so it is tested without a browser. */
 import { createContext } from "preact";
 import type { CalledOff } from "../store";
+import { again } from "./came";
 import { type Board, type Comment, type Line, type Sessions, type View, DRAWING, count, defaultTo, fateOf, kindsOf, nameOf, reachLine, reachOf, reachable, when } from "./lib";
 
 export type Page = View["pages"][number];
@@ -12,7 +13,7 @@ export const LookCtx = createContext<Look>({ face: "design", picked: null, verb:
 
 type Pages = Pick<View, "pages">;
 export const pageOf = (v: Pages, b: { id: number } | null): Page | null => (b && v.pages.find(p => p.board_id === b.id)) ?? null;
-export const pictureOf = (p: Page | null) => (p?.image ? `/image/${p.image}` : null);
+export const pictureOf = (p: Page | null) => (p?.image ? `/image/${p.image}${again(p.image)}` : null);
 /** An agent is on it, or gets it when it next looks. Once that agent is gone it isn't, and the board is offered again. */
 export const building = (v: Sessions, p: Page, at = Date.now()): boolean => (p.state === "sent" || p.state === "working") && !fateOf({ state: p.state, handed_at: p.handed_at }, v.sessions.find(s => s.id === p.to_session), at).stuck;
 /** It needs the person. */
@@ -75,6 +76,10 @@ export function differLine(own: number, found: number | null | undefined): strin
   return found === 0 ? "It looks the same as the design." : "It says nothing differs from the design.";
 }
 
+/** The other Mac that a page runs on, when its address only leads somewhere there. */
+export function runsOn(v: Pick<View, "sessions">, p: Pick<Page, "url" | "to_session">): string | null {
+  if (!p.url || !URL.canParse(p.url) || !/^(localhost|.+\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1?\])$/.test(new URL(p.url).hostname)) return null; return v.sessions.find(s => s.id === p.to_session)?.mac?.name ?? null;
+}
 /** Who a remark about a built page goes to: whoever built it, as long as it's there. */
 export const builderOf = (v: Sessions, p: Page, b: Pick<Board, "by">): number | null => (reachOf(v.sessions.find(s => s.id === p.to_session)) === "gone" ? defaultTo(v, b) : p.to_session);
 /** Whoever drew most of the boards. */

@@ -6,6 +6,7 @@ import { createContext } from "preact";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Kind } from "../store";
 import { type App, HOME, readRoute } from "./lib";
+import { NO_MOVE } from "../left-out";
 import { Icon, Key, Panel } from "./parts";
 import { may } from "./wire";
 
@@ -14,7 +15,7 @@ const WIDE = 264;
 
 /** Nothing where none of it may be done. */
 export const More = (p: Parameters<typeof Menu>[0]) => (may("rename") ? <Menu {...p} /> : null);
-function Menu({ kind, at, name, done, first, groups }: { kind: Kind; /** Its address, such as "loaf/order-page". */ at: string; name: string; /** Whether a design is finished. */ done?: boolean; /** Whether a board is one to look at first. */ first?: boolean; /** Where a board can be moved to. */ groups?: { slug: string; name: string }[] }) {
+function Menu({ kind, at, name, done, first, groups, stays, only }: { /** It can't be moved for now, because other Macs are connected. */ stays?: boolean; kind: Kind; /** Whether a project stays on this Mac. Undefined where there is no other. */ only?: boolean; /** Its address, such as "loaf/order-page". */ at: string; name: string; /** Whether a design is finished. */ done?: boolean; /** Whether a board is one to look at first. */ first?: boolean; /** Where a board can be moved to. */ groups?: { slug: string; name: string }[] }) {
   const { go, act, say } = useContext(Does), [open, set] = useState<{ x: number; y: number } | null>(null), [text, setText] = useState<string | null>(null), [busy, setBusy] = useState(false), /** A name is being given: to this, or to a new group for it. */ [anew, setAnew] = useState(false), [moving, setMoving] = useState(false);
   const me = useRef<HTMLButtonElement>(null), field = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => { if (text === null) return; field.current?.focus(); field.current?.select(); }, [text === null]);
@@ -32,6 +33,7 @@ function Menu({ kind, at, name, done, first, groups }: { kind: Kind; /** Its add
   }, [!!open, moving, text === null]);
   const said = name.split(" · ").join(", ");
   const finish = async () => { if (busy) return; setBusy(true); const ok = await act("finish", { ref: at, done: !done }); setBusy(false); if (!ok) return; set(null); if (!done) say(`${name} is done. It stays under its project.`, () => void act("finish", { ref: at, done: false })); };
+  const stay = async () => { if (busy) return; setBusy(true); const ok = await act("only-here", { ref: at, on: !only }); setBusy(false); if (!ok) return; set(null); say(only ? `${name} goes to your other Mac again.` : `${name} stays on this Mac from now on. What your other Mac has of it already stays there.`, () => void act("only-here", { ref: at, on: only })); };
   const look = async () => { if (busy) return; setBusy(true); const ok = await act("look", { ref: at, first: !first }); setBusy(false); if (ok) set(null); };
   /** Into another group, or a new one. */
   const move = async (to: { to: string } | { name: string }) => {
@@ -59,8 +61,10 @@ function Menu({ kind, at, name, done, first, groups }: { kind: Kind; /** Its add
     {open && <div class="menu-at" style={{ left: open.x, top: open.y, width: WIDE }} onKeyDown={step}><Panel label={name} cls="menu" close={() => set(null)}>
       {text === null ? <div role="menu" aria-label={name}>{first !== undefined && <button type="button" role="menuitem" onClick={() => void look()}>{first ? "Not one to look at first" : "Look at this first"}</button>}{done !== undefined && <button type="button" role="menuitem" onClick={() => void finish()}>{done ? "Open it again" : "Mark as done"}</button>}
           <button type="button" role="menuitem" data-first onClick={() => setText(name)}>Rename…</button>
+          {only !== undefined && <button type="button" role="menuitem" onClick={() => void stay()}>{only ? "Share with my other Mac" : "Only on this Mac"}</button>}
           {groups && <div class="opens"><button type="button" role="menuitem" aria-haspopup="menu" aria-expanded={moving} class={moving ? "on" : ""} onClick={() => setMoving(!moving)}><span class="n">Move to another group</span><Icon i="right" s={15} /></button>
-            {moving && <div class={`fly${open.x + WIDE * 2 + 6 > innerWidth ? " within" : ""}`} role="menu" aria-label="Groups"><div class="all">{groups.map(g => <button key={g.slug} type="button" role="menuitem" onClick={() => void move({ to: `${at.split("/")[0]}/${g.slug}` })}>{g.name}</button>)}</div>{groups.length > 0 && <hr />}<button type="button" role="menuitem" onClick={() => { setAnew(true); setText(""); }}>A new group…</button></div>}</div>}
+            {moving && stays && <div class={`fly${open.x + WIDE * 2 + 6 > innerWidth ? " within" : ""}`} role="status"><p>{NO_MOVE}</p></div>}
+            {moving && !stays && <div class={`fly${open.x + WIDE * 2 + 6 > innerWidth ? " within" : ""}`} role="menu" aria-label="Groups"><div class="all">{groups.map(g => <button key={g.slug} type="button" role="menuitem" onClick={() => void move({ to: `${at.split("/")[0]}/${g.slug}` })}>{g.name}</button>)}</div>{groups.length > 0 && <hr />}<button type="button" role="menuitem" onClick={() => { setAnew(true); setText(""); }}>A new group…</button></div>}</div>}
           <button type="button" role="menuitem" onClick={() => void archive()}>Archive</button></div>
         : <form class="form" onSubmit={e => { e.preventDefault(); void (anew ? move({ name: text }) : rename()); }}><label>{anew ? "A name for the new group" : "A new name"}<input ref={field} value={text} maxLength={80} onInput={e => setText(e.currentTarget.value)} /></label><p>{anew ? `${said} is the first screen in it.` : "Its address stays the same."}</p>
           <div class="does"><button class="btn main" disabled={!text.trim() || busy}>{anew ? "Move" : "Rename"} <Key>⏎</Key></button><button type="button" class="btn quiet" onClick={() => show(false)}>Cancel</button></div></form>}

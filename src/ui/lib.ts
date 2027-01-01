@@ -1,13 +1,14 @@
 import { createContext } from "preact";
 import type { Store } from "../store";
+import { again } from "./came";
 import { type Unsent, way } from "./wire";
 import { KIND, type Paint, type Seen, kindOf, tidy } from "../two";
 
 type Raw = ReturnType<Store["view"]>;
-export type Who = Raw["sessions"][number] & { now: boolean; failed: string | null };
-export type View = Omit<Raw, "sessions"> & { sessions: Who[] };
+export type Who = Raw["sessions"][number] & { now: boolean; failed: string | null; /** The other Mac it works on. `on`: it is awake. */ mac?: { name: string; on: boolean; ours: boolean } | null };
+export type View = Omit<Raw, "sessions"> & { sessions: Who[]; /** The name of the Mac this comes from, while there are others. */ mac?: string | null; /** Comments that may have gone to an agent on another Mac meanwhile. */ unsure?: number[] };
 export type Board = View["boards"][number];
-export type Comment = View["comments"][number] & { /** Written on this phone a moment ago, and its Mac hasn't answered yet. */ going?: boolean };
+export type Comment = View["comments"][number] & { /** Written on this phone a moment ago, and its Mac hasn't answered yet. */ going?: boolean; /** And it may have it, so it can only be sent until then. */ fixed?: boolean };
 export type Variant = View["variants"][number];
 export type Overview = ReturnType<Store["overview"]>;
 export type Box = { x: number; y: number; w: number; h: number };
@@ -31,7 +32,11 @@ const NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex", c
 /** Whose agent it is. Some say more than their name when they connect, such as "cursor-vscode" or "gemini-cli-mcp-client". */
 export const makerOf = (h: string) => /(?:^|-)(claude|codex|cursor|gemini|windsurf|t3-code)(?:-|$)/.exec(h)?.[1] ?? h;
 export const agentName = (h: string) => NAMES[makerOf(h)] ?? h.replace(/-/g, " ").replace(/^./, c => c.toUpperCase());
-export type Sessions = Pick<View, "sessions">;
+export type Sessions = Pick<View, "sessions" | "mac">;
+/** The Mac an agent works on, in words. Null while there is only one. A phone is at neither of them. */
+export const macOf = (v: Sessions, id: number | null): string | null => { const s = v.sessions.find(s => s.id === id); return !s ? null : s.mac ? s.mac.name : v.mac ? (way.may ? v.mac : "this Mac") : null; };
+/** The other Mac an agent works on, while that is asleep. */
+export const asleepOn = (s: Who | undefined): string | null => (s?.mac?.ours && !s.mac.on ? s.mac.name : null);
 /**
  * Who a session is, and what tells it from another one of the same agent: its task, then its folder, then its number.
  * `beside` are sessions it is shown next to, which count even if they left long ago.
@@ -41,13 +46,15 @@ export function whoIs(v: Sessions, id: number | null, beside: (number | null)[] 
   const twins = v.sessions.filter(o => o.id !== s.id && o.harness === s.harness && (reachOf(o) !== "gone" || beside.includes(o.id)));
   if (!twins.length) return { agent: agentName(s.harness), which: null };
   const like = twins.filter(o => o.task === s.task), alike = like.filter(o => o.folder === s.folder);
+  // Two that are the same but for where they work.
+  if (alike.length && alike.every(o => macOf(v, o.id) !== macOf(v, s.id))) return { agent: agentName(s.harness), which: [s.task, macOf(v, s.id) ?? `session ${s.id}`].filter(Boolean).join(", ") };
   return { agent: agentName(s.harness), which: [s.task, like.length && s.folder ? `in ${s.folder}` : null, alike.length || (!s.task && !(like.length && s.folder)) ? `session ${s.id}` : null].filter(Boolean).join(", ") };
 }
 /** "Codex", or "Codex, Phone layout" when two Codex sessions are on this design. */
 export const nameOf = (v: Sessions, id: number | null, beside?: (number | null)[]) => { const w = whoIs(v, id, beside); return w.agent + (w.which ? `, ${w.which}` : ""); };
 /** One of two sessions side by side, with no more than it takes to tell those two apart. */
 export const inPair = (v: Sessions, id: number | null, pair: (number | null)[]) => nameOf({ sessions: v.sessions.filter(s => pair.includes(s.id)) }, id, pair);
-export const picture = (b: { hash: string; w: number; h: number }, to: 320 | 640 | 1280 | 2560) => `/picture/${b.hash}-${b.w}x${b.h}@${to}.png`;
+export const picture = (b: { hash: string; w: number; h: number }, to: 320 | 640 | 1280 | 2560) => `/picture/${b.hash}-${b.w}x${b.h}@${to}.png${again(b.hash)}`;
 export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 export function when(at: number): string {
   const d = new Date(at), today = new Date(); today.setHours(0, 0, 0, 0); const days = Math.ceil((today.getTime() - at) / 864e5);
@@ -63,7 +70,7 @@ export type Reach = "now" | "soon" | "later" | "failed" | "gone";
  * A Codex thread takes a message however old it is, so for Codex only a recent visit says that somebody is there.
  */
 export function reachOf(s: Who | undefined, at = Date.now()): Reach {
-  if (!s || s.ended) return "gone"; const away = at - s.seen;
+  if (!s || s.ended || (s.mac && !s.mac.ours)) return "gone"; const away = at - s.seen;
   if (s.now && (s.harness !== "codex" || away < GONE)) return "now";
   return away >= GONE ? "gone" : s.failed ? "failed" : away < HERE ? "soon" : "later";
 }
@@ -144,7 +151,7 @@ export function crewOf(sessions: Who[], now = Date.now()): Mate[] {
   return sessions.map((s): Mate => {
     const r = reachOf(s, now);
     // Codex can be handed a comment at any time, so for Codex `now` doesn't mean that it's here.
-    return { id: s.id, kind: makerOf(s.harness), name: agentName(s.harness).replace(/^./, c => c.toUpperCase()), task: s.task, seen: s.seen, lost: r === "gone" || r === "failed", here: r !== "gone" && (now - s.seen < HERE || (s.now && s.harness !== "codex")), reach: REACH[r] };
+    return { id: s.id, kind: makerOf(s.harness), name: agentName(s.harness).replace(/^./, c => c.toUpperCase()), task: s.task, seen: s.seen, lost: r === "gone" || r === "failed", here: r !== "gone" && !asleepOn(s) && (now - s.seen < HERE || (s.now && s.harness !== "codex")), reach: asleepOn(s) ? `${asleepOn(s)} is asleep` : s.mac && r !== "gone" ? `${REACH[r]}, on ${s.mac.name}` : REACH[r] };
   }).filter(m => m.here || now - m.seen < GONE).sort((a, b) => Number(b.here) - Number(a.here) || b.seen - a.seen);
 }
 /** Agents in a few words, and whose they are, for their logos. */
@@ -160,7 +167,8 @@ export function crewLine(crew: Mate[]): Line | null {
 /** What the composer says about who gets this, before it is sent. Null when they get it at once. */
 export function reachLine(v: Sessions, to: number | null, at = Date.now()): string | null {
   const live = reachable(v, at); if (to === null) return live.length ? "Only you see this." : "No agent is here to get this. It’s kept as a note, and you can give it to one later.";
-  switch (reachOf(v.sessions.find(s => s.id === to), at)) {
+  const s = v.sessions.find(s => s.id === to), r = reachOf(s, at), off = asleepOn(s); if (off && r !== "gone") return `${off} is asleep. It gets this when that Mac is awake.`;
+  switch (r) {
     case "now": return null;
     case "soon": return "It’s here, and sees this when it next looks.";
     case "later": return `${NEAR[reachOf(live[0], at)] > NEAR.soon ? "No agent can get this right now. " : ""}It sees this when it next looks.`;
@@ -172,6 +180,7 @@ export function reachLine(v: Sessions, to: number | null, at = Date.now()): stri
 export function fateOf(c: Pick<Comment, "state" | "handed_at">, s: Who | undefined, at = Date.now()): { says: string; stuck: boolean } {
   const r = reachOf(s, at), safe = "Your comment is safe here.", took = c.state === "working";
   if (r === "gone") return { stuck: true, says: !s ? `isn’t here any more. ${safe}` : s.ended ? (took ? `closed before it finished. ${safe}` : `is closed. ${safe}`) : `${took ? "was on it, but " : ""}hasn’t been here since ${when(s.seen)}. ${safe}` };
+  const off = asleepOn(s); if (off) return { stuck: true, says: took || c.handed_at ? `has this, and ${off} is asleep. ${safe}` : `gets this when ${off} is awake.` };
   if (took) return { says: "is on it.", stuck: false };
   if (c.handed_at) return { says: "has this.", stuck: false };
   return r === "failed" ? { says: "couldn’t be reached. It gets this when it next uses Tackboard.", stuck: true } : { says: r === "now" ? "is getting this." : "sees this when it next looks.", stuck: false };
@@ -262,7 +271,7 @@ export function boxOf(e: Element): Box { const r = e.getBoundingClientRect(); re
 
 export type App = { v: View; /** The same as soon as anything you did is in it, for what goes on after that. */ now: () => View; route: Route; go: (r: Partial<Route>, replace?: boolean) => void; /** `said` is what the page says when it worked. A decision can be undone from there. */ act: (path: string, body: object, said?: string | ((r: any) => string), /** Gives its own answer to a refusal, and then returns true. */ refused?: (e: Error & { taken?: boolean }) => boolean) => Promise<boolean>; say: Say; undo: (id?: number) => void; /** What isn’t sent yet, for the corner. */ offerSend: (u: Unsent | null) => void };
 /** Says something in the corner. What it is about can be taken back from there: a decision, by its number, or something only this page knows of. */
-export type Say = (text: string, undo?: number | (() => void)) => void;
+export type Say = (text: string, undo?: number | (() => void), /** Also while the Mac is away. */ always?: boolean) => void;
 /** Shows a board, or all of them for null, unless it is what you are looking at. */
 export function show(go: App["go"], ref: string, board: string | null) { const to = { ...HOME, ref, board }; if (urlOf(readRoute()) !== urlOf(to)) go(to); }
 export const Ctx = createContext<App>(null!);

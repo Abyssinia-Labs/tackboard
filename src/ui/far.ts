@@ -3,11 +3,12 @@
  * What one page of the service would load from an address is asked for by name instead, and shown from there.
  */
 import { useEffect, useState } from "preact/hooks";
+import { SAME_BOARDS } from "../left-out";
 import { ASKS } from "../phones/list";
 import { random, toText } from "../wire/bytes";
 import { type Got, type Guest, type Hello, type Line, NoAnswer } from "../wire/guest";
 import type { Overview, View } from "./lib";
-import { Outbox, type Words, refOf } from "./outbox";
+import { Outbox, type Words, refOf, fits } from "./outbox";
 import { type Heard, type Way, newest, refusal } from "./wire";
 
 const words = new TextDecoder(), wait = (ms: number) => new Promise<void>(ok => setTimeout(ok, ms)), IMAGE = /\/image\/([0-9a-f]{40}\.[a-z]{3,4})/g;
@@ -30,7 +31,7 @@ export class Far implements Way {
   /** There is something on the page already. */
   get shown() { return !!this.all || this.views.size > 0; }
   greeted(h: Hello) { this.name = h.name; this.tell(); }
-  get since() { return this.guest.since; }
+  get since() { return this.guest.since; } get several() { return this.guest.several; }
   turned(l: Line) {
     this.line = l; clearTimeout(this.late);
     if (l === "open") { const back = this.gone; this.gone = false; void this.flush(); for (const e of this.ears) e.change(); if (back) dispatchEvent(new Event("reconnected")); }
@@ -55,8 +56,9 @@ export class Far implements Way {
       try { await Promise.race([asked, written]); } catch (e) { if (!(e instanceof NoAnswer) || !this.views.has(at)) throw e; } finally { off(); asked.catch(() => {}); }
       return here();
     }
-    if (what === "comment") return this.comment(b as Words);
-    if (what === "draft" && b.id < 0) { if (!this.box.change(b as { id: number })) throw refusal({ error: "This is on its way already." }); return {}; }
+    if (what === "comment") return this.comment({ ...(b as Words), on: this.meant(refOf(b as Words), b as Words) });
+    if (what === "draft" && b.boards) throw refusal({ error: SAME_BOARDS });
+    if (what === "draft" && b.id < 0) { const had = this.box.words(b.id); if (had && !b.delete) this.mustFit({ ...had, ...(typeof b.text === "string" && { text: b.text }) }); if (!this.box.change(b as { id: number })) throw refusal({ error: `${this.name} may have this already. You can change it once it’s there.` }); return {}; }
     if (what === "send") return this.send(b as { design: string; to: [number, number][] });
     if (b.id < 0) throw refusal({ error: `This is on its way already. You can change it once ${this.name} is back.` });
     if (what === "seen" && this.line !== "open") return {};
@@ -64,13 +66,16 @@ export class Far implements Way {
   }
   /** What was just written on, as in `views`. That design is shown from here once, without asking the Mac, which may be asleep. */
   private wrote: string | null = null; private pens = new Set<() => void>(); private n = 0; private shownTo = new Map<string, number>();
+  /** Which boards these are on the screen now. */
+  private meant(ref: string, b: Pick<Words, "board" | "boards">): Words["on"] { const all = this.views.get(`${ref} `)?.boards, id = (slug?: string) => all?.find(x => x.slug === slug)?.id; if (!b.boards) return id(b.board?.split("/")[2]); const ids = b.boards.map(id); return ids.includes(undefined) ? undefined : (ids as number[]); }
+  private mustFit(b: Words) { if (!fits(b)) throw refusal({ error: "That is too long to send. Say it in two comments." }); }
   /** It shows at once. Whether the Mac fell asleep is only known after some seconds, and until then it would look lost. */
   private async comment(b: Words): Promise<unknown> {
-    const once = toText(random(16)), ref = refOf(b), had = (this.views.get(`${ref} `)?.comments ?? []).filter(c => c.msgs[0]?.text === b.text.trim()).map(c => c.id), s = this.box.add(b, once, { going: this.gone ? undefined : "asked", had }); if (this.gone) return {};
+    this.mustFit(b); const once = toText(random(16)), ref = refOf(b), had = (this.views.get(`${ref} `)?.comments ?? []).filter(c => c.msgs[0]?.text === b.text.trim()).map(c => c.id), s = this.box.add(b, once, { going: this.gone ? undefined : "asked", had }); if (this.gone) return {};
     this.wrote = `${ref} `; for (const f of [...this.pens]) f(); this.changed();
     // Once it is known, only the Mac says what is there: what is sent next goes by that.
     const known = () => { if (this.wrote === `${ref} ` && !this.box.asked(ref)) this.wrote = null; };
-    try { const r = await this.json("comment", { ...b, once }); this.box.went(s, true); known(); return r; } catch (e) {
+    try { const r = await this.json("comment", { ...b, once, at: s.at }); this.box.went(s, true); known(); return r; } catch (e) {
       if (!(e instanceof NoAnswer)) { this.box.drop([s]); known(); this.changed(); throw e; }
       this.box.went(s, false); known(); if (this.line === "open") void this.flush(); return {}; // It is back already, so nothing else would take it along.
     }
@@ -78,16 +83,23 @@ export class Far implements Way {
   /** Over the line while the Mac is there. Otherwise the relay keeps it, locked, and this phone needn't be there when the Mac is back. */
   private async send(b: { design: string; to: [number, number][] }): Promise<unknown> {
     if (this.line === "open" && b.to.every(([id]) => id > 0)) try { return await this.json("send", b); } catch (e) { if (!(e instanceof NoAnswer)) throw e; }
-    const p = this.box.parcel(b.design, b.to); await this.guest.leave(p.b, p.id); this.box.sent(b.to); if (this.line === "open") void this.settle(); return {};
+    // All of them are held until the last has gone, or what goes along by itself meanwhile would take some away from here.
+    this.box.sending(b.to, true); try { for (const to of this.box.apart(b.to, ([id]) => this.box.words(id))) { const p = this.box.parcel(b.design, to); this.box.fix(to); await this.guest.leave(p.b, p.id); this.box.sent(to); } } catch (e) { this.box.sending(b.to, false); throw e; } if (this.line === "open") void this.settle(); return {};
   }
   private flushing = false;
   /** The Mac is back. What wasn't sent goes there as it is, and what the relay kept is there already. */
   private async flush() {
     if (this.flushing) return; this.flushing = true;
-    try { for (const s of this.box.left().values()) { const p = this.box.unsent(s); await this.guest.leave(p.b, p.id); } await this.settle(); } catch {} finally { this.flushing = false; }
+    try {
+      for (let first = true; this.line === "open"; first = false) {
+        const next = () => [...this.box.left().values()].map(s => s.filter(s => !this.box.isOut(s))).filter(s => s.length).flatMap(s => this.box.apart(s, s => s.body))[0]; let s = next(); if (!s && !first) break;
+        // What is still here can be changed or thrown away until it is its turn.
+        for (; s; s = next()) { const p = this.box.unsent(s); this.box.leaving(s); await this.guest.leave(p.b, p.id); this.box.leftIt(s); } await this.settle(); // What was written meanwhile goes after it.
+      }
+    } catch {} finally { this.flushing = false; }
   }
   /** Until the Mac shows them itself, they are shown from here. */
-  private async settle() { const had = this.box.left(), ids = new Set([...had.values()].flat().map(s => s.id)); if (!this.box.empty) await wait(700); this.box.over(s => s.to !== null || s.going === "taken" || ids.has(s.id)); this.changed(); }
+  private async settle() { if (!this.box.empty) await wait(700); this.box.over(s => this.box.isOut(s) && s.going !== "asked"); this.changed(); }
 
   hear(on: Heard) { this.ears.add(on); if (this.line === "open") on.change(); return () => { this.ears.delete(on); }; }
   watching(design: number) { this.guest.watch(design); }

@@ -88,9 +88,9 @@ describe("undoing in general", () => {
     await s.tx(() => s.keepResult(...ids.map(now))); await expect(answer(ids[0]!)).rejects.toThrow("closed for now"); expect(s.needing(d.id).length).toBe(0);
     expect(await undo()).toMatchObject({ kind: "keep", n: 2 }); expect(ids.map(i => now(i).state)).toEqual(["done", "done"]); await answer(ids[0]!);
   });
-  test("a deleted comment comes back as it was, even if its number in the file was used again", async () => {
+  test("a deleted comment comes back as it was, and its number in the file isn't given again", async () => {
     const c = await comment(), was = now(c.id), said = s.messages(c.id).map(m => m.text); const gone = await s.tx(() => s.editDraft(now(c.id), { delete: true })), other = await comment("note");
-    expect(other.id).toBe(c.id); await undo(gone!.decision);
+    expect(other.id).toBeGreaterThan(c.id); await undo(gone!.decision);
     const back = s.comments(d.id).find(x => x.n === was.n)!; expect({ ...back, id: 0 }).toEqual({ ...was, id: 0 }); expect(s.messages(back.id).map(m => m.text)).toEqual(said); expect(s.comments(d.id)).toHaveLength(2);
   });
   test("decisions of another design are left alone", async () => { const c = await comment("note"); await s.tx(() => s.editDraft(now(c.id), { delete: true })); const o = await s.tx(() => s.design(d.project_id, "Other")); await expect(s.tx(() => s.undo({ design: o.id }))).rejects.toThrow("nothing to undo"); });

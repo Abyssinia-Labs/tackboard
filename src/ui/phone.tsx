@@ -1,9 +1,10 @@
 /** The page on a phone: from the code on the Mac's screen, or a link in a chat, to the design. Then the same pages as on the Mac. */
+import { came } from "./came";
 import { type ComponentChildren, render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { fromText, random, toText } from "../wire/bytes";
 import { Guest, type Hello, type Line } from "../wire/guest";
-import { type Card, type Code, codeFrom, codeKeys, deviceKeys, hashOf } from "../wire/keys";
+import { type Card, type Code, codeFrom, codeKeys, deviceKeys, hashOf, pskOf } from "../wire/keys";
 import { TALK } from "../wire/session";
 import { Far, hashHere } from "./far";
 import { ago, count, readRoute, when } from "./lib";
@@ -29,7 +30,7 @@ const Page = ({ title, lead, children, end }: { title: string; lead: string; chi
   <h1>{title}</h1><p class="lead">{lead}</p>{children}{end && <div class="base">{end}</div>}</main>;
 const Big = ({ calm, off, does, children }: { calm?: boolean; off?: boolean; does: () => void; children: ComponentChildren }) => <button type="button" class={`big${calm ? " calm" : ""}`} disabled={off} onClick={does}>{children}</button>;
 const Mac = ({ name, says }: { name: string; says: string }) => <div class="sheet"><div class="line2"><Icon i="monitor" s={22} /><div><b>{name}</b><span>{says}</span></div></div></div>;
-const Steps = () => <div class="sheet steps">{["On the Mac, open Tackboard and its Settings", "Under Phones, choose Connect a phone", "Point this phone’s camera at the code"].map((s, i) => <div class="line2" key={s}><i>{i + 1}</i><div>{s}</div></div>)}</div>;
+const Steps = () => <div class="sheet steps">{["On the Mac, open Tackboard and its Settings", "Under Your other devices, connect a phone", "Point this phone’s camera at the code"].map((s, i) => <div class="line2" key={s}><i>{i + 1}</i><div>{s}</div></div>)}</div>;
 
 const NotConnected = ({ over }: { over?: boolean }) => <Page title={over ? "This code has run out" : "This design is on a Mac"} lead={over ? "A code works once, for 5 minutes. Show a new one on the Mac, and point this phone at it." : "Connect this phone to it once, and every link opens here."}
   end={!over && <p class="fine"><b>Did someone send you this link?</b> Only phones connected to their Mac can open it. Ask them for a picture instead.</p>}><Steps /></Page>;
@@ -84,7 +85,7 @@ function Nothing() {
   const f = useFar(), [slow, set] = useState(false), what = named(); useEffect(() => { const t = setTimeout(() => set(true), 900); return () => clearTimeout(t); }, []);
   if (!f.gone) return slow ? <Page title={what ?? "Your designs"} lead={`Coming from ${f.name}…`} /> : null;
   if (f.line === "offline") return <Page title="Your phone isn’t online" lead={`${what ? `“${what}” opens` : "Your designs open"} here by ${what ? "itself" : "themselves"} once it is.`} />;
-  const at = f.since && when(f.since), today = at && /^\d/.test(at) && f.since! > new Date().setHours(0, 0, 0, 0); return <Page title={`${f.name} isn’t answering`} lead={`It’s probably asleep. ${what ? `“${what}” opens here by itself` : "Your designs open here by themselves"} as soon as the Mac is back.`} end={<p class="fine"><b>For next time:</b> in Tackboard’s settings, under Phones, you can keep the Mac awake while it’s plugged in.</p>}>
+  const at = f.since && when(f.since), today = at && /^\d/.test(at) && f.since! > new Date().setHours(0, 0, 0, 0); return <Page title={f.several ? "Your Macs aren’t answering" : `${f.name} isn’t answering`} lead={`${f.several ? "They’re" : "It’s"} probably asleep. ${what ? `“${what}” opens here by itself` : "Your designs open here by themselves"} as soon as ${f.several ? "one of them" : "the Mac"} is back.`} end={<p class="fine"><b>For next time:</b> in Tackboard’s settings, under Your other devices, you can keep a Mac awake while it’s plugged in.</p>}>
     <Mac name={at ? `Last seen ${today ? "today, " : ""}${today ? at : at.replace(/^Y/, "y")}` : f.name} says="Waiting for it to come back" /></Page>;
 }
 /** The note, and how tall it is, so that the page makes room for it instead of lying under it. `calm`: there is nothing to do about it. */
@@ -100,19 +101,19 @@ function Corner({ unsent: now }: { unsent: Unsent | null }) {
   const f = useFar(), [seen, see] = useState(!fresh), [sent, set] = useState(false); useEffect(() => { if (unsent) set(false); }, [!!unsent]); useEffect(() => { if (!f.gone) set(false); }, [f.gone]);
   if (!f.shown) return null;
   if (f.gone && f.line === "offline") return <Note calm><b>Your phone isn’t online</b><p>What you write is kept here until it is.</p></Note>;
-  if (f.gone) return <Note calm={!unsent}><b>{f.name} fell asleep</b><p>{unsent ? `You can send now. ${unsent.who ?? "Your agent"} gets your comments when the Mac wakes, also if you close this page.` : sent ? "Your comments are on their way. They get there when the Mac wakes, also if you close this page." : "You can still look around here, and comment."}</p>{unsent && <button type="button" class="big send" onClick={() => { set(true); unsent.send(); }}>Send {count(unsent.n, "comment")}</button>}</Note>;
-  return seen ? null : <Note brief><div><b>This phone is connected</b><p>{`It works while ${f.name} is awake.`}</p></div><button type="button" class="btn" onClick={() => { fresh = false; see(true); }}>Got it</button></Note>;
+  if (f.gone) return <Note calm={!unsent}><b>{f.several ? "Your Macs" : f.name} fell asleep</b><p>{unsent ? `You can send now. ${unsent.who ?? "Your agent"} gets your comments when ${f.several ? f.name : "the Mac"} wakes, also if you close this page.` : sent ? `Your comments are on their way. They get there when ${f.several ? f.name : "the Mac"} wakes, also if you close this page.` : "You can still look around here, and comment."}</p>{unsent && <button type="button" class="big send" onClick={() => { set(true); unsent.send(); }}>Send {count(unsent.n, "comment")}</button>}</Note>;
+  return seen ? null : <Note brief><div><b>This phone is connected</b><p>{`It works while ${f.several ? "one of your Macs" : f.name} is awake.`}</p></div><button type="button" class="btn" onClick={() => { fresh = false; see(true); }}>Got it</button></Note>;
 }
 
 function Open({ k, out }: { k: Kept; out: () => void }) {
   const [ready, set] = useState(false), [old, tell] = useState<Hello | null | undefined>();
   useEffect(() => {
     let on = true, g: Guest | null = null; const wake = () => { if (document.visibilityState === "visible") g?.wake(); }, back = () => g?.wake();
-    void deviceKeys(k.root).then(keys => {
+    void Promise.all([deviceKeys(k.root), pskOf(k.root, k.gen ?? 0)]).then(([{ token }, psk]) => {
       if (!on) return; let f: Far | null = null;
-      g = new Guest(location.origin, { group: k.group, me: k.me, host: k.host, ...keys }, {
+      g = new Guest(location.origin, { group: k.group, me: k.me, host: k.last ?? k.host, token, psk, keys: { gen: k.gen ?? 0, of: n => pskOf(k.root, n) } }, {
         line: l => { f?.turned(l); if (l === "out") { on = false; void forget(k).then(out); } else if (l === "old") tell(g!.hello); },
-        hello: h => { f?.greeted(h); void keepKey((k = { ...k, name: h.name, key: g!.mailKey })); }, events: () => f?.changed(), reload: () => f?.changed(),
+        hello: h => { f?.greeted(h); void keepKey((k = { ...k, name: h.name, key: g!.mailKey, last: g!.host ?? undefined })); }, gen: gen => void keepKey((k = { ...k, gen })), events: es => { came(es); f?.changed(); }, reload: () => f?.changed(),
       }, k.key);
       far = f = new Far(g, k.name); f.Nothing = Nothing; f.Corner = Corner; goBy(f); set(true);
     });

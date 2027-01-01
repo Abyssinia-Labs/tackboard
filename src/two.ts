@@ -75,20 +75,20 @@ function byWords(a: string[], b: string[]): Pair | null {
 
 /** All that is said about two versions, before and after the choice. In each pair, the first is the version that is on the board. */
 export type Told = { intro: string; titles: [string, string]; /** On the button. */ does: [string, string]; /** Right after. */ did: [string, string]; /** Later, in the list of what was decided. */ said: [string, string]; neither: string };
-/** Null is a version without it. `whole`: the whole board is in question, not one part. `same`: one agent made both. */
-export function tell(a: Seen | null, b: Seen | null, { whole = false, same = false } = {}): Told {
+/** Null is a version without it. `whole`: the whole board is in question, not one part. `same`: one agent made both. `apart`: each was made on another Mac. */
+export function tell(a: Seen | null, b: Seen | null, { whole = false, same = false, apart = false } = {}): Told {
   const x = a ?? b, kind = !x ? "part" : a && b && a.kind !== b.kind ? "part" : x.kind, line = x?.lines[0], alike = !a || !b || a.lines.join("\n") === b.lines.join("\n");
   /** By its own words only when they are the same in both. `its` is the word before it when it has none. */
   const thing = (its: "this" | "a") => (whole ? `${its === "this" ? "this" : "the"} board` : line && alike ? `the ${kind}${kind === "part" || x!.lines.length > 1 ? " with" : ""} ${quote(line)}` : kind === "part" ? `${its} part of the board` : its === "this" ? `this ${kind}` : an(kind));
   if (!whole && !a !== !b) {
     const it = line ? quote(line) : kind === "part" ? "this part" : `the ${kind}`, what = line ? it : kind === "part" ? "a part of the board" : an(kind), turned = <T>(kept: T, gone: T): [T, T] => (a ? [kept, gone] : [gone, kept]), full = line ? thing("this") : what;
-    return { intro: same ? `One version has ${full}, the other doesn’t.` : `One agent changed ${full}, and the other removed it.`, titles: turned(big(it), "Left out"), does: turned(`Keep ${it}`, `Leave out ${it}`), did: turned(end(`Kept ${it}`), end(`Left out ${it}`)), said: turned(`You kept ${what}, which the other version left out.`, end(`You left out ${what}`)), neither: `You wanted neither to keep ${what} nor to leave it out.` };
+    return { intro: apart ? `${big(full)} was changed on one Mac and removed on the other while they were apart.` : same ? `One version has ${full}, the other doesn’t.` : `One agent changed ${full}, and the other removed it.`, titles: turned(big(it), "Left out"), does: turned(`Keep ${it}`, `Leave out ${it}`), did: turned(end(`Kept ${it}`), end(`Left out ${it}`)), said: turned(`You kept ${what}, which the other version left out.`, end(`You left out ${what}`)), neither: `You wanted neither to keep ${what} nor to leave it out.` };
   }
   const words = a && b ? byWords(a.lines, b.lines) : null, look = !words && a?.look && b?.look ? byLook(a.look, b.look, a.lines.length) : null, pair = words ?? look, [p, q] = pair ?? [named("The first", "the first"), named("The second", "the second")];
   // Words say by themselves what it was about. "The green one" doesn't.
   const said = (yes: Name, no: Name) => end(words ? `You kept ${yes.keep}, not ${no.keep}` : `Of two versions of ${thing("a")}, you kept ${yes.keep}${look ? `, not ${no.keep}` : ""}`);
   return {
-    intro: same ? `There are two versions of ${thing("this")}.` : `Two agents changed ${thing("this")} at the same time.`, titles: [p.title, q.title], does: [`Keep ${p.keep}`, `Keep ${q.keep}`], did: [end(`Kept ${p.keep}`), end(`Kept ${q.keep}`)], said: [said(p, q), said(q, p)],
+    intro: apart ? `${big(thing("this"))} was changed on both Macs while they were apart.` : same ? `There are two versions of ${thing("this")}.` : `Two agents changed ${thing("this")} at the same time.`, titles: [p.title, q.title], does: [`Keep ${p.keep}`, `Keep ${q.keep}`], did: [end(`Kept ${p.keep}`), end(`Kept ${q.keep}`)], said: [said(p, q), said(q, p)],
     neither: pair ? end(`You wanted neither ${p.keep} nor ${q.keep}`) : `You wanted neither of two versions of ${thing("a")}.`,
   };
 }

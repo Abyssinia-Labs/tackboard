@@ -3,6 +3,7 @@
  * nothing the page needs has an address of its own there: see far.ts. Everything else in here is the same for both.
  */
 import type { ComponentType } from "preact";
+import { came } from "./came";
 
 export type Heard = { /** Something may be different. */ change(): void; /** It is back after it was gone. */ up(): void; down(): void };
 /** What hasn't been sent on the open design, and how to send it. */
@@ -35,7 +36,7 @@ const mac: Way = {
     let es: EventSource, away = 0, again = 0, gone = false;
     const open = () => {
       es = new EventSource("/events");
-      es.onmessage = () => { on.change(); dispatchEvent(new Event("changed")); }; es.addEventListener("reload", () => on.change());
+      es.onmessage = e => { try { came(JSON.parse(e.data)); } catch {} on.change(); dispatchEvent(new Event("changed")); }; es.addEventListener("reload", () => on.change());
       es.onopen = () => { clearTimeout(away); away = 0; if (gone) { gone = false; on.up(); } on.change(); };
       es.onerror = () => {
         away ||= window.setTimeout(() => { gone = true; on.down(); }, 1500);

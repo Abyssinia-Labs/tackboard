@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { fromText, join, random, sha256, toText, utf8 } from "../src/wire/bytes";
 import { CLOSED, KIND, LIMITS, credentials, frame } from "../src/wire/relay";
+import { counted, standsFor } from "../relay/meter";
 import { Plain, Relay, until } from "./relay";
 
 let r: Relay, group = ""; beforeEach(() => { r = new Relay(); group = toText(random(16)); }); afterEach(() => r.stop());
@@ -62,8 +63,21 @@ test("a Mac that fell asleep with its line open counts as away, and a group nobo
   await r.later((LIMITS.idleDays + 1) * 864e5); await until(() => b.closed !== null); expect((await enter(mac)).closed).toBe(CLOSED.ended);
 });
 test("the Worker lets no other website in, nor a page without an address", async () => {
-  const { default: worker } = await import("../relay/worker"), ok = { limit: async () => ({ success: true }) }, env = { CALLS: ok, MAKES: ok, GROUPS: { idFromName: (n: string) => n, get: () => ({ fetch: async () => new Response("in") }) } };
+  const { default: worker } = await import("../relay/worker"), ok = { limit: async () => ({ success: true }) }, env = { CALLS: ok, MAKES: ok, METERS: null!, GROUPS: { idFromName: (n: string) => n, get: () => ({ fetch: async () => new Response("in") }) } };
   const ask = async (origin: string | null, path = "/g/AAAAAAAAAAAAAAAAAAAAAA", upgrade = "websocket") => (await worker.fetch(new Request(`https://go.example${path}`, { headers: { host: "go.example", upgrade, ...(origin === null ? {} : { origin }) } }), env)).status;
   for (const o of ["https://evil.example", "null", "", "https://go.example.evil.example", "nonsense"]) expect([o, await ask(o)]).toEqual([o, 403]);
   expect(await ask("https://go.example")).toBe(200); expect(await ask(null)).toBe(200); expect(await ask(null, "/g/short")).toBe(404); expect(await ask(null, "/other")).toBe(404); expect(await ask(null, undefined, "no")).toBe(426);
+});
+test("an address counts as itself, and an IPv6 one with everything that one connection has around it", async () => {
+  for (const [said, is] of [
+    ["192.0.2.1", "192.0.2.1"], ["::ffff:192.0.2.1", "192.0.2.1"], ["::FFFF:c000:0201", "192.0.2.1"], ["0:0:0:0:0:ffff:192.0.2.1", "192.0.2.1"], ["0000:0000:0000:0000:0000:ffff:c000:201", "192.0.2.1"],
+    ["2001:db8:1:2:3:4:5:6", "2001:db8:1:2::/64"], ["2001:0DB8:0001:0002::1", "2001:db8:1:2::/64"], ["2001:db8:1:2::", "2001:db8:1:2::/64"], ["2001:db8::1", "2001:db8:0:0::/64"], ["2001:db8:0:0:ffff:ffff:ffff:ffff", "2001:db8:0:0::/64"], ["2001:db8:0:1::1", "2001:db8:0:1::/64"], ["2001:db8::2:0:0:0:1", "2001:db8:0:2::/64"], ["2001:db8:1:2:3:4:192.0.2.1", "2001:db8:1:2::/64"], ["::1", "0:0:0:0::/64"], ["::", "0:0:0:0::/64"],
+    ["local", "local"], ["", ""], ["1:2:3", "1:2:3"], ["1::2::3", "1::2::3"], ["1:2:3:4:5:6:7:8:9", "1:2:3:4:5:6:7:8:9"], ["1:2:3:4::5:6:7:8", "1:2:3:4::5:6:7:8"], ["2001:db8::12345", "2001:db8::12345"], ["::ffff:300.0.2.1", "::ffff:300.0.2.1"],
+  ] as const) expect([said, counted(said)]).toEqual([said, is]);
+  const one = await standsFor("a", "2001:db8:1:2::1"); expect(await standsFor("a", "2001:0db8:1:2:ffff::9")).toBe(one); expect(await standsFor("a", "2001:db8:1:3::1")).not.toBe(one); expect(await standsFor("a", "::ffff:192.0.2.1")).toBe(await standsFor("a", "192.0.2.1"));
+});
+test("the Worker counts calls and new groups that way", async () => {
+  const { default: worker } = await import("../relay/worker"), calls: string[] = [], makes: string[] = [], to = (all: string[]) => ({ limit: async ({ key }: { key: string }) => { all.push(key); return { success: true }; } }), env = { CALLS: to(calls), MAKES: to(makes), METERS: null!, GROUPS: { idFromName: (n: string) => n, get: () => ({ fetch: async () => new Response("in") }) } };
+  for (const ip of ["2001:db8:1:2::1", "2001:db8:1:2:9:9:9:9", "::ffff:192.0.2.1", "192.0.2.1"]) await worker.fetch(new Request("https://go.example/g/AAAAAAAAAAAAAAAAAAAAAA", { headers: { host: "go.example", upgrade: "websocket", "sec-websocket-protocol": "tackboard, new.x", "cf-connecting-ip": ip } }), env);
+  const want = ["2001:db8:1:2::/64", "2001:db8:1:2::/64", "192.0.2.1", "192.0.2.1"]; expect(calls).toEqual(want); expect(makes).toEqual(want);
 });

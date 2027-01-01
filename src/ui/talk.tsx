@@ -2,7 +2,7 @@
 import type { ComponentChildren } from "preact";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Store } from "../store";
-import { type Board, type Box, type Comment, type Variant, Ctx, agentName, ago, api, boxOf, differs, elementName, fateOf, find, inPair, lookOf, makerOf, nameOf, reachOf, reachable, seenIn, show, when, whoIs, within } from "./lib";
+import { type Board, type Box, type Comment, type Variant, Ctx, agentName, ago, api, boxOf, asleepOn, differs, elementName, fateOf, find, inPair, lookOf, macOf, makerOf, nameOf, reachOf, reachable, seenIn, show, when, whoIs, within } from "./lib";
 import { type Told, tell } from "../two";
 import { type Page, turn } from "./built";
 import { ReviewCtx, type Writing, drewLine, writings, yourWords, sendWord } from "./review";
@@ -55,12 +55,12 @@ export function Talk(p: Props) {
 const UNTOLD = tell(null, null);
 /** Two agents changed the same thing. Each is shown close up here, named by what differs, and the picked one full size on the board. */
 function Two({ b, x, side, setSide, neither, more, under, onName }: Props & { b: Board; x: Variant }) {
-  const { v, act } = useContext(Ctx), pair = [x.other, x.by], who = pair.map(id => inPair(v, id, pair)), same = x.by === x.other || who[0] === who[1], me = useRef<HTMLParagraphElement>(null);
+  const { v, act } = useContext(Ctx), pair = [x.other, x.by], at = pair.map(id => macOf(v, id)), apart = !!at[0] && !!at[1] && at[0] !== at[1], who = pair.map((id, i) => (apart ? `${agentName(v.sessions.find(s => s.id === id)!.harness)}, ${at[i]}` : inPair(v, id, pair))), same = x.by === x.other || who[0] === who[1], me = useRef<HTMLParagraphElement>(null);
   const [docs, setDocs] = useState<[Document | null, Document | null]>([null, null]), [{ els, told, from }, set] = useState<{ els: [string[], string[]]; /** Null until both are drawn. */ told: Told | null; from: Box | null }>({ els: x.el ? [[x.el], [x.el]] : [[], []], told: null, from: null });
   useEffect(() => {
     const [a, c] = docs; if (!a || !c) return;
-    const els = differs(lookOf(a), lookOf(c), x.el), [m, n] = els, alone = m.length === 1 && n.length === 1 && m[0] === n[0], it = alone ? m[0]! : x.el, only = x.el && !find(a, x.el) ? find(c, x.el) : null; if (only) onName(elementName(only)); set({ els, from: only && within(boxOf(only), b), told: tell(seenIn(a, it, alone), seenIn(c, it, alone), { whole: it === null, same }) });
-  }, [docs, same]);
+    const els = differs(lookOf(a), lookOf(c), x.el), [m, n] = els, alone = m.length === 1 && n.length === 1 && m[0] === n[0], it = alone ? m[0]! : x.el, only = x.el && !find(a, x.el) ? find(c, x.el) : null; if (only) onName(elementName(only)); set({ els, from: only && within(boxOf(only), b), told: tell(seenIn(a, it, alone), seenIn(c, it, alone), { whole: it === null, same, apart }) });
+  }, [docs, same, apart]);
   // In a small window the choice lies over the end of the board, so what differs may have to come out from under it.
   useEffect(() => {
     const card = me.current?.closest(".choice"), stage = document.querySelector(".stage")?.getBoundingClientRect(), doc = docs[side - 1], e = told && doc && els[side - 1]![0] ? find(doc, els[side - 1]![0]!) : null; if (!card || !stage || !e) return;
@@ -70,7 +70,7 @@ function Two({ b, x, side, setSide, neither, more, under, onName }: Props & { b:
   const t = told ?? UNTOLD, wait = told ? undefined : { visibility: "hidden" }, i = side - 1;
   return <>
     <p ref={me} style={wait}>{t.intro} Pick one to see it on the board.</p>
-    <div class="two">{([1, 2] as const).map((n, i) => <button key={n} type="button" class="tile" aria-pressed={side === n} aria-label={`Show ${[t.titles[i], !same && `by ${who[i]}`].filter(Boolean).join(", ")} on the board`} onClick={() => setSide(n)}><Part b={b} hash={i ? x.hash : b.hash} els={els[i]!} most={under ? 120 : 150} onDoc={on(i as 0 | 1)} /><span><em style={wait}>{t.titles[i]}{!same && <small>{who[i]}</small>}</em>{side === n && <small class="shows">On the board</small>}<Key>{n}</Key></span></button>)}</div>
+    <div class="two">{([1, 2] as const).map((n, i) => <button key={n} type="button" class="tile" aria-pressed={side === n} aria-label={`Show ${[t.titles[i], !same && `by ${who[i]}`].filter(Boolean).join(", ")} on the board`} onClick={() => setSide(n)}><Part b={b} hash={i ? x.hash : b.hash} els={els[i]!} most={under ? 120 : 150} onDoc={on(i as 0 | 1)} /><span><em style={wait}>{t.titles[i]}{!same && <small class={apart ? "at-mac" : undefined}>{who[i]}</small>}</em>{side === n && <small class="shows">On the board</small>}<Key>{n}</Key></span></button>)}</div>
     {!may("choose") ? <OnMac>Choose one</OnMac> : <div class="does"><button type="button" {...lead(true)} onClick={() => act("choose", { id: x.id, take: side === 2, said: told?.said[i] }, t.did[i])}><span style={wait}>{t.does[i]}</span> <Key>⏎</Key></button><button type="button" class="btn" onClick={() => neither(from)}>Neither</button></div>}
     {more > 0 && <p class="soft">{more} more to choose on this board</p>}
   </>;
@@ -106,7 +106,7 @@ function Said({ b, c, here, bring, gone, hot, setHot, main = false, keys, group,
   }, take = <button type="button" class="btn quiet" onClick={() => void takeBack()}>{c.reply ? "Take back reply" : "Take back"}</button>;
   let now = null, does = null;
   switch (c.state) {
-    case "sent": case "working": { const f = fateOf(c, s); now = <p><strong>{name}</strong> {f.says}</p>; does = <>{f.stuck && give("Choose another", false)}{c.edits !== null ? <button type="button" class="btn" onClick={() => setWrite("edit")}>Edit</button> : !f.stuck && <button type="button" class="btn" onClick={() => setWrite("reply")}>Add to it</button>}{take}{!f.stuck && c.state === "sent" && give("Give it to another", true)}</>; break; }
+    case "sent": case "working": { const f = fateOf(c, s), unsure = v.unsure?.includes(c.id); now = unsure ? <p>Waiting to hear from your other Mac.</p> : <p><strong>{name}</strong> {f.says}</p>; does = <>{unsure && may("give-now") && <button type="button" class="btn" title="Your other Mac may have given it to an agent already" onClick={() => void act("give-now", { id: c.id })}>Give it now</button>}{f.stuck && give("Choose another", false)}{c.edits !== null ? <button type="button" class="btn" onClick={() => setWrite("edit")}>Edit</button> : !f.stuck && <button type="button" class="btn" onClick={() => setWrite("reply")}>Add to it</button>}{take}{!f.stuck && c.state === "sent" && give("Give it to another", true)}</>; break; }
     case "asked": { const o = last?.options ?? []; does = <>{o.map((o, i) => <button key={o} type="button" data-answer={keys ? i + 1 : undefined} class={`btn${i || !main ? "" : " main"}`} onClick={async () => { if (await act("reply", { id: c.id, text: o })) setWrite(null); }}>{o} {keys && <Key>{i + 1}</Key>}</button>)}{o.length ? <button type="button" class="btn quiet" onClick={() => setWrite("reply")}>Say something else</button> : <button type="button" {...lead(main)} onClick={() => setWrite("reply")}>Answer {enter}</button>}{take}</>; break; }
     case "done":
       now = !c.same ? !may("keep") && <OnMac>You can keep it</OnMac> : <p class="soft">{c.boards ? "None of these boards has changed since you asked." : c.built ? "The picture of the page is the same as when you asked." : "Nothing on this board has changed since you asked."}</p>;
@@ -177,9 +177,9 @@ function Write({ c, mode, close, away, late, send, ask, to, joins = mode === "re
 }
 
 export function Agents({ to, not, close, pick, title, children, cls = "" }: { to: number | null; not?: number | null; close: () => void; pick: (id: number) => void; /** Said above them. */ title?: string; /** What else can be done with it. */ children?: ComponentChildren; cls?: string }) {
-  const { v } = useContext(Ctx), live = reachable(v).filter(s => s.id !== not), ids = live.map(s => s.id);
+  const { v } = useContext(Ctx), live = reachable(v).filter(s => s.id !== not), ids = live.map(s => s.id), at = (s: (typeof live)[number]) => (macOf(v, s.id) ? `, on ${macOf(v, s.id)}` : "");
   return <Panel label="Who gets this" cls={`agents ${cls}`} fit={!title} close={close}>{title && <h2>{title}</h2>}
-    <div class="these">{live.map(s => { const r = reachOf(s), which = whoIs(v, s.id, ids).which ?? s.task, drew = title && drewLine(v, s.id); return <button key={s.id} type="button" class="who" aria-pressed={s.id === to} data-first={s.id === to ? "" : undefined} onClick={() => pick(s.id)}><i>{s.id === to && <Icon i="check" s={17} />}</i><span><span class="of"><By of={[makerOf(s.harness)]} /><strong>{agentName(s.harness)}</strong>{r !== "now" && <time>{ago(s.seen)}</time>}</span>{(drew || which) && <span class="which">{drew || which}</span>}<small>{r === "failed" ? "Couldn’t be reached last time" : r === "now" ? "Gets it now" : "Sees it when it next looks"}</small></span></button>; })}</div>
+    <div class="these">{live.map(s => { const r = reachOf(s), which = whoIs(v, s.id, ids).which ?? s.task, drew = title && drewLine(v, s.id); return <button key={s.id} type="button" class="who" aria-pressed={s.id === to} data-first={s.id === to ? "" : undefined} onClick={() => pick(s.id)}><i>{s.id === to && <Icon i="check" s={17} />}</i><span><span class="of"><By of={[makerOf(s.harness)]} /><strong>{agentName(s.harness)}</strong>{r !== "now" && <time>{ago(s.seen)}</time>}</span>{(drew || which) && <span class="which">{drew || which}</span>}<small>{asleepOn(s) ? `Waits until ${asleepOn(s)} is awake` : `${r === "failed" ? "Couldn’t be reached last time" : r === "now" ? "Gets it now" : "Sees it when it next looks"}${at(s)}`}</small></span></button>; })}</div>
     {!live.length && <p>{not ? "No other agent is here to get this." : "No agent is here to get this."}</p>}{children}
   </Panel>;
 }
