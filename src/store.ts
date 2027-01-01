@@ -99,7 +99,7 @@ create table if not exists session(id integer primary key, harness text not null
 /* The T3 Code thread that an agent of this Mac works in. Only its newest agent has it. Other Macs don't get this. */
 create table if not exists thread(session_id integer primary key, id text not null unique, pid integer not null, since integer not null);
 /* What is on its way to a T3 Code thread, as it was said. After a crash nobody knows whether it arrived, so it isn't sent again by itself. */
-create table if not exists going(kind text not null, id integer not null, session_id integer not null, said text not null, try text not null, unsure integer not null default 0, primary key(kind, id)) without rowid;
+create table if not exists going(kind text not null, id integer not null, session_id integer not null, said text not null, try text not null, unsure integer not null default 0, primary key(kind, id, session_id, said)) without rowid;
 create table if not exists mcp(id text primary key, session_id integer not null, client text not null, at integer not null) without rowid;
 create table if not exists comment(id integer primary key, design_id integer not null, n integer not null, version integer not null, board_id integer not null, el text, rect text, label text not null, rev integer not null, answer_rev integer, to_session integer, state text not null, handed_at integer, at integer not null, updated integer not null, unique(design_id, n));
 create index if not exists comment_to on comment(to_session, state);
@@ -491,7 +491,7 @@ export class Store {
   private saidIn(x: Comment | Page): string { return "board_id" in x && "talk" in x ? JSON.stringify([x.build_id, x.rev, x.talk]) : JSON.stringify([(x as Comment).asked_at, this.messages((x as Comment).id).map(m => [m.id, m.text])]); }
   /** It is being sent to a thread. Said before that begins, and returns which try this is. */
   going(session: number, cs: Comment[], ps: Page[]): string {
-    this.run("delete from going where (kind='comment' and id not in (select id from comment where state='sent')) or (kind='page' and id not in (select board_id from page where state='sent'))"); const mine = crypto.randomUUID();
+    this.run("delete from going where (kind='comment' and id not in (select id from comment)) or (kind='page' and id not in (select board_id from page))"); /* What is taken back or answered can be undone, and then it is as unsure as before. */ const mine = crypto.randomUUID();
     for (const c of cs) this.run("insert or replace into going values('comment',?,?,?,?,0)", c.id, session, this.saidIn(c), mine); for (const p of ps) this.run("insert or replace into going values('page',?,?,?,?,0)", p.board_id, session, this.saidIn(p), mine); return mine;
   }
   /** It is known what came of that try. */
@@ -499,8 +499,10 @@ export class Store {
   /** Nobody will know. It counts as handed over, as its agent may be at work on it, and only the page says that it may not be. */
   unsure(mine: string) { this.run("update going set unsure=1 where try=?", mine); }
   /** That thread may have it already, just so, and it isn't to go there again. */
-  isGoing(x: Comment | Page, session: number): boolean { return this.tryOf(x, session) !== undefined; }
-  private tryOf(x: Comment | Page, session: number) { const page = "talk" in x, had = this.get<{ said: string; unsure: number }>("select said, unsure from going where kind=? and id=? and session_id=?", page ? "page" : "comment", page ? x.board_id : (x as Comment).id, session); return had?.said === this.saidIn(x) ? had : undefined; }
+  isGoing(x: Comment | Page, session: number): boolean { return !!this.tryOf(x, session); }
+  private tryOf(x: Comment | Page, session: number) { const page = "talk" in x; return this.get<{ unsure: number }>("select unsure from going where kind=? and id=? and session_id=? and said=?", page ? "page" : "comment", page ? x.board_id : (x as Comment).id, session, this.saidIn(x)); }
+  /** What came of that try is here, and nothing that it says is different by now, though it may have been for a moment. So it was handed over as it is. */
+  asSent<T extends Comment | Page>(xs: T[], session: number): T[] { return xs.map(t => { const x = "talk" in t ? this.page(t.board_id) : this.things("comment", t.id); return x && x.state === "sent" && x.to_session === session && this.isGoing(x, session) ? { ...t, updated: x.updated } : t; }); }
   isMaybe(x: Comment | Page): boolean { return x.state === "sent" && x.handed_at !== null && x.to_session !== null && !!this.tryOf(x, x.to_session)?.unsure; }
   private things(kind: string, id: number) { return kind === "page" ? this.page(id) : this.get<Comment>("select * from comment where id=?", id); }
   maybes(session: number): { kind: "comment" | "page"; id: number }[] { return this.all<{ kind: "comment" | "page"; id: number }>("select kind, id from going where session_id=? and unsure=1", session).filter(g => { const x = this.things(g.kind, g.id); return !!x && x.to_session === session && this.isMaybe(x); }); }
@@ -511,7 +513,7 @@ export class Store {
       const x = this.things(g.kind, g.id), same = !!x && x.state === "sent" && x.to_session === g.session_id && g.said === this.saidIn(x), as = { to_session: g.session_id, updated: same ? x.updated : -1 };
       if (g.kind === "page") this.gotPages([{ ...x, board_id: g.id, build_id: JSON.parse(g.said)[0], ...as } as Page]);
       else if (x) { const then = new Map(JSON.parse(g.said)[1] as [number, string][]), ms = this.messages(g.id).flatMap(m => (then.has(m.id) ? [{ ...m, text: then.get(m.id)! }] : [])); this.handed([{ ...(x as Comment), ...as, last: Math.max(0, ...then.keys()) }], { words: new Map([[g.id, ms]]), since: this.asks_ }); }
-      if (same) this.unsure(g.try); else this.run("delete from going where kind=? and id=?", g.kind, g.id);
+      this.unsure(g.try);
     }
   }
   /** What goes out this time, the same on every Mac. */
@@ -1210,7 +1212,7 @@ export class Store {
     }
     if (a.boards && reply) throw new UserError("That is a reply to an agent, so it stays about the same boards.");
     if (a.note && reply) throw new UserError("That is a reply to an agent, so it can’t be a note.");
-    if (a.text !== undefined) { if (!a.text.trim()) throw new UserError("The comment is empty."); const ms = this.messages(c.id); if (!ms.length) throw new UserError("Its words are still on their way from your other Mac. Try again in a moment."); /* It may be on its way to its agent just now, and the same words again are nothing new. */ if (!mine && ms[this.lastWords(ms, reply)]!.text === a.text.trim()) return; this.run("update msg set text=? where id=?", a.text.trim(), ms[this.lastWords(ms, reply)]!.id); }
+    if (a.text !== undefined) { if (!a.text.trim()) throw new UserError("The comment is empty."); const ms = this.messages(c.id); if (!ms.length) throw new UserError("Its words are still on their way from your other Mac. Try again in a moment."); this.run("update msg set text=? where id=?", a.text.trim(), ms[this.lastWords(ms, reply)]!.id); }
     this.put(c, { ...(a.to !== undefined ? { to_session: a.to } : {}), ...(a.note !== undefined ? { state: a.note ? "note" as const : "waiting" as const } : {}), ...(a.boards && c.boards ? this.chosen(c, a.boards) : {}) }); /* From here on it is what a person made of it, and not only what a phone said. */ this.run("update had_comment set own=1 where comment_id=? and at>=?", c.id, c.at);
     if (a.note === true && c.state === "waiting") this.unlooked(c); else if (a.note === false) this.looked(c);
   }
@@ -1446,7 +1448,7 @@ export class Store {
       const p = this.page(b.id);
       if (!want.has(b.slug)) { if (!p) { this.addPage(b.id, "out", b.rev); out.push(b.id); } continue; }
       this.run("delete from called_off where board_id=? and session_id=?", b.id, a.to);
-      if (p) this.putPage(p, { build_id: build, to_session: a.to, state: "sent", rev: b.rev, talk: "[]", said: null, handed_at: null, undo_to: JSON.stringify({ ...p, undo_to: null } satisfies Page) });
+      if (p) this.putPage(p, { build_id: build, to_session: a.to, state: "sent", rev: b.rev, talk: /* Its agent may not have what the person answered, so that goes along again. */ this.isMaybe(p) ? p.talk : "[]", said: null, handed_at: null, undo_to: JSON.stringify({ ...p, undo_to: null } satisfies Page) });
       else this.putPage(this.addPage(b.id, "sent", b.rev, build, a.to), { undo_to: "null" });
     }
     return { boards: n, decision: this.decide(design.id, all.find(b => want.has(b.slug))!.id, "build", { build, out } satisfies Built) };
@@ -1504,6 +1506,8 @@ export class Store {
   /** What is pointed at has to be in the design the page was built from. */
   private arePlaced(board: number, rev: number, ds: Differs[]) { for (const d of ds) if (d.el && !this.wasAt(board, rev, d.el)) throw new UserError(`Revision ${rev} of the board has no element ${d.el}, for “${d.what}”. Read the board for its elements, or give an area.`); }
   /** The person's answer to what the agent asked before it could go on. */
+  /** It was handed over and nothing was said since, though something may have been before. */
+  isAnew(p: Page): boolean { return p.talk === "[]" || (p.undo_to !== null && (JSON.parse(p.undo_to) as Page | null)?.talk === p.talk); }
   answerPage(b: Board, text: string) {
     const p = this.page(b.id), said = text.trim(); if (!said) throw new UserError("The answer is empty."); if (p?.state !== "asked") throw new UserError("That was already answered.");
     this.putPage(p, { talk: JSON.stringify([...JSON.parse(p.talk) as Said[], { who: "you", text: said }]), state: "sent", handed_at: null });

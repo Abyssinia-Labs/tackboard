@@ -10,7 +10,7 @@ export class Reach {
   private far = new Map<string, Map<number, Far>>(); private told = "";
   constructor(private m: Macs) {}
   /** A comment or a page as every Mac calls it, and which time that it goes out. */
-  private name(kind: "comment" | "page", id: number): string[] { return this.m.store.all<{ n: string }>(kind === "page" ? "select g.gid||' '||p.rev n from page p join gid g on g.kind='page' and g.id=cast(p.board_id as text) where p.board_id=?" : "select g.gid||' '||c.asked_at n from comment c join gid g on g.kind='comment' and g.id=cast(c.id as text) where c.id=? and c.asked_at is not null", id).map(x => x.n); }
+  private name(kind: "comment" | "page", id: number): string[] { return this.m.store.all<{ n: string }>(kind === "page" ? "select g.gid||' '||h.gid||' '||json_array_length(p.talk) n from page p join gid g on g.kind='page' and g.id=cast(p.board_id as text) join gid h on h.kind='build' and h.id=cast(p.build_id as text) where p.board_id=?" : "select g.gid||' '||c.asked_at n from comment c join gid g on g.kind='comment' and g.id=cast(c.id as text) where c.id=? and c.asked_at is not null", id).map(x => x.n); }
   isMaybe(session: number, kind: "comment" | "page", id: number): boolean { const all = this.of(session)?.maybe; return !!all?.size && this.name(kind, id).some(n => all.has(n)); }
   /** What this Mac says about its own. */
   private own(): Said {
