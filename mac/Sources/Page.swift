@@ -25,7 +25,7 @@ final class Web: WKWebView {
     web.navigationDelegate = self; web.uiDelegate = self; web.allowsBackForwardNavigationGestures = least != nil; web.isInspectable = true
     web.underPageBackgroundColor = Page.ground
     window.title = title; window.titleVisibility = .hidden; window.titlebarAppearsTransparent = true; window.isReleasedWhenClosed = false; window.backgroundColor = Page.ground; window.tabbingMode = .disallowed; window.delegate = self
-    if let least { window.minSize = least; window.toolbar = NSToolbar(); window.titlebarSeparatorStyle = .none; window.toolbarStyle = .unified }
+    if let least { window.minSize = least; window.titlebarSeparatorStyle = .none; window.toolbarStyle = .unified; slim(false) }
     window.contentView = web; window.center(); window.setFrameAutosaveName(name)
   }
   static let ground = NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(red: 0.137, green: 0.153, blue: 0.145, alpha: 1) : NSColor(red: 0.776, green: 0.792, blue: 0.780, alpha: 1) }
@@ -79,8 +79,13 @@ final class Web: WKWebView {
   func windowWillClose(_ n: Notification) { run("dispatchEvent(new Event('shut'))") }
   /// The page goes up to the edge there too. Otherwise macOS keeps an empty bar over the top of it. It comes with the menu bar, when the pointer is at the top.
   func window(_ w: NSWindow, willUseFullScreenPresentationOptions o: NSApplication.PresentationOptions) -> NSApplication.PresentationOptions { [.fullScreen, .autoHideMenuBar, .autoHideDock, .autoHideToolbar] }
+  /// The empty toolbar gives the three buttons their place beside the page. In full screen it would only make the bar that comes with the menu bar twice as tall, so there it is an ordinary one, with the name.
+  private func slim(_ on: Bool) { window.toolbar = on ? nil : NSToolbar(); window.titleVisibility = on ? .visible : .hidden }
+  func windowWillEnterFullScreen(_ n: Notification) { slim(true) }
+  func windowDidFailToEnterFullScreen(_ w: NSWindow) { slim(false) }
   func windowDidEnterFullScreen(_ n: Notification) { run("document.documentElement.classList.add('whole')") }
-  func windowDidExitFullScreen(_ n: Notification) { run("document.documentElement.classList.remove('whole')") }
+  /// Only now: given back any earlier, the toolbar leaves the buttons where full screen had them.
+  func windowDidExitFullScreen(_ n: Notification) { slim(false); run("document.documentElement.classList.remove('whole')") }
 }
 
 final class Press: NSButton {
