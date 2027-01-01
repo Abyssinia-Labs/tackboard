@@ -85,11 +85,7 @@ export class Deliver {
   /** Why the last try failed, for the person to see. */
   private readonly failed = new Map<number, string>();
   /** The same, also when a thread may have something and nobody knows. That stays so until its agent took it, whatever else gets there. */
-  why(session: number): string | null { return this.failed.get(session) ?? (!this.sending.has(session) && this.store.unsure(session) ? "T3 Code may have the message, and nobody knows." : null); }
-  /** This one is such a thing. It isn't sent again unless the person says so. */
-  maybe(comment: number): boolean { const c = this.store.get<Comment>("select * from comment where id=? and state='sent' and handed_at is null", comment); return !!c?.to_session && !this.sending.has(c.to_session) && this.store.isGoing(c, c.to_session); }
-  /** Those of an agent. */
-  maybes(session: number): number[] { return this.store.goingTo(session).filter(id => this.maybe(id)); }
+  why(session: number): string | null { return this.failed.get(session) ?? (this.store.maybes(session).length ? "T3 Code may have the message, and nobody knows." : null); }
   /** Told when a session turns out to be reachable or not, which nothing in the store shows. */
   onReach: (session: number) => void = () => {};
   constructor(private store: Store, private codex = process.env.TACKBOARD_CODEX, private t3 = new T3(), /** How soon a thread that can't take anything now is looked at again, at first. */ private every = 4000) {
@@ -99,6 +95,7 @@ export class Deliver {
       this.look();
     });
     for (const r of store.all<{ s: number }>("select distinct to_session s from comment where state='sent' and handed_at is null and to_session is not null union select to_session from page where state='sent' and handed_at is null and to_session is not null union select session_id from called_off where told is null union select x.session_id from passed x join comment c on c.id=x.comment_id where x.told is null and c.withdrawn is not null")) this.soon(r.s); this.look();
+    if (store.isUnsettled(null)) void store.tx(() => store.settle(null)).catch(e => { if (!this.stopping) console.error(e); });
   }
 
   /** What waited for an agent at the last look. */ private knew = new Set<string>();
@@ -146,15 +143,14 @@ export class Deliver {
   /** The T3 Code thread it works in, if a comment can go there. */
   private thread(session: number) { const s = this.store.get<Session>("select * from session where id=?", session); return s && Date.now() - this.store.lastSeen(s) < LATELY ? this.store.threadOf(session) : null; }
   /** Why something waits for an agent in T3 Code, and how often that was looked at. */ private held = new Map<number, { is: Held; times: number }>(); private later = new Map<number, Timer>();
-  private sending = new Set<number>();
   /**
    * To its thread, when nothing goes on there. While it asks the person something, a message would be taken for the answer, so nothing
    * is ever sent then. That it is to leave something isn't worth a turn of its own: it hears that when it next calls.
    */
   private async toThread(session: number, thread: string) {
-    if (this.busy.has(session)) { this.missed.add(session); return; } if (!this.fresh(session).length && !this.build(session).length) { this.holds(session, null); return; }
-    this.busy.add(session); let again = false; try { again = await this.sends(session, thread); } catch (e) { if (!this.stopping) { console.error(e); this.failed.set(session, "Tackboard couldn’t send it."); } } finally { this.busy.delete(session); if (!this.stopping) this.onReach(session); }
-    if (this.stopping) return; if (!this.failed.has(session)) this.tries.delete(session); if (this.missed.delete(session) || again) this.soon(session); else if (this.failed.has(session) && !this.held.has(session) && this.has(session)) this.retry(session);
+    if (this.busy.has(session)) { this.missed.add(session); return; } const lost = this.store.isUnsettled(session); if (!lost && !this.fresh(session).length && !this.build(session).length) { this.holds(session, null); return; }
+    this.busy.add(session); let again = false; try { if (lost) { await this.store.tx(() => this.store.settle(session)); this.failed.delete(session); again = true; } else again = await this.sends(session, thread); } catch (e) { if (!this.stopping) { console.error(e); this.failed.set(session, "Tackboard couldn’t send it."); } } finally { this.busy.delete(session); if (!this.stopping) this.onReach(session); }
+    if (this.stopping) return; if (!this.failed.has(session)) this.tries.delete(session); if (this.missed.delete(session) || again) this.soon(session); else if (this.failed.has(session) && !this.held.has(session) && (this.has(session) || this.store.isUnsettled(session))) this.retry(session);
   }
   /** It may have been a moment's trouble, and nobody may call for hours. So it is tried again, after longer each time: at most a quarter of an hour. */
   private retry(session: number) { const n = this.tries.get(session) ?? 0; this.tries.set(session, n + 1); clearTimeout(this.later.get(session)); this.later.set(session, setTimeout(() => { this.later.delete(session); this.soon(session); }, Math.min(this.every * 4 * 2 ** n, this.every * 225))); }
@@ -169,9 +165,9 @@ export class Deliver {
     // That it is on its way is written down first, so that it never goes out twice. What changed until then is looked at again.
     const mine = await this.store.tx(() => this.store.going(session, cs, ps)), now = new Map(this.store.waitingFor(session).map(c => [c.id, c])), built = new Map(this.store.toBuild(session).map(p => [p.board_id, p])), still = (x: { updated: number; handed_at: number | null }, y?: { updated: number; handed_at: number | null }) => y?.updated === x.updated && y.handed_at === null, late = Date.now() - began > FRESH;
     if (this.stopping || late || this.thread(session) !== thread || !cs.every(c => still(c, now.get(c.id))) || !ps.every(p => still(p, built.get(p.board_id)))) { await this.store.tx(() => this.store.went(mine)); if (!late) return true; this.holds(session, "busy"); return false; } // What took so long is quicker the next time.
-    const said = this.store.saying(cs), off = this.stops(session) ? this.leave(session) : null; this.sending.add(session); let sent: Sent;
-    try { sent = await this.t3.send(thread, [this.words(cs, ps), off?.text].filter(Boolean).join("\n\n")); if (sent !== "unsure") await this.store.tx(() => { this.store.went(mine); if (sent === "sent") { this.store.handed(cs, said); this.store.gotPages(ps); } }); } finally { this.sending.delete(session); }
-    if (sent !== "sent") { if (sent === "not") this.failed.set(session, "T3 Code’s command couldn’t be started."); else this.failed.delete(session); /* What went wrong before is over. */ return false; } this.failed.delete(session); await off?.told(); return true;
+    const said = this.store.saying(cs), off = this.stops(session) ? this.leave(session) : null, sent: Sent = await this.t3.send(thread, [this.words(cs, ps), off?.text].filter(Boolean).join("\n\n"));
+    await this.store.tx(() => { if (sent === "unsure") this.store.unsure(mine); else this.store.went(mine); if (sent !== "not") { this.store.handed(cs, said); this.store.gotPages(ps); } });
+    if (sent === "not") { this.failed.set(session, "T3 Code’s command couldn’t be started."); return false; } this.failed.delete(session); if (sent === "sent") await off?.told(); return true;
   }
   private holds(session: number, is: Held | null) {
     const was = this.held.get(session); clearTimeout(this.later.get(session)); this.later.delete(session); if (!is) { if (this.held.delete(session)) this.onReach(session); return; } if (this.stopping) return;
@@ -227,7 +223,7 @@ export class Deliver {
 
   /** Said at the end of another answer when comments are waiting that this agent hasn't been told about lately. */
   reminder(session: number): string {
-    const due = (x: { handed_at: number | null }) => x.handed_at === null || Date.now() - x.handed_at > REMIND_AFTER, cs = this.store.waitingFor(session).filter(due), ps = this.store.toBuild(session).filter(due);
+    const due = (x: Comment | Page) => x.handed_at === null || this.store.isMaybe(x) || Date.now() - x.handed_at > REMIND_AFTER, cs = this.store.waitingFor(session).filter(due), ps = this.store.toBuild(session).filter(due);
     const passed = this.passed(session);
     return `${passed && `\n\n${passed}`}${cs.length ? `\n\n${cs.length === 1 ? "A comment is" : `${cs.length} comments are`} waiting for you. Call canvas_comments.` : ""}${ps.length ? `\n\n${ps.some(p => p.talk === "[]") ? "The person handed you a design to build" : "The person answered your question about a page you build"}. Call canvas_comments to get it.` : ""}`;
   }

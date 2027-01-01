@@ -99,7 +99,7 @@ create table if not exists session(id integer primary key, harness text not null
 /* The T3 Code thread that an agent of this Mac works in. Only its newest agent has it. Other Macs don't get this. */
 create table if not exists thread(session_id integer primary key, id text not null unique, pid integer not null, since integer not null);
 /* What is on its way to a T3 Code thread, as it was said. After a crash nobody knows whether it arrived, so it isn't sent again by itself. */
-create table if not exists going(kind text not null, id integer not null, session_id integer not null, said text not null, try text not null, primary key(kind, id)) without rowid;
+create table if not exists going(kind text not null, id integer not null, session_id integer not null, said text not null, try text not null, unsure integer not null default 0, primary key(kind, id)) without rowid;
 create table if not exists mcp(id text primary key, session_id integer not null, client text not null, at integer not null) without rowid;
 create table if not exists comment(id integer primary key, design_id integer not null, n integer not null, version integer not null, board_id integer not null, el text, rect text, label text not null, rev integer not null, answer_rev integer, to_session integer, state text not null, handed_at integer, at integer not null, updated integer not null, unique(design_id, n));
 create index if not exists comment_to on comment(to_session, state);
@@ -491,24 +491,33 @@ export class Store {
   private saidIn(x: Comment | Page): string { return "board_id" in x && "talk" in x ? JSON.stringify([x.build_id, x.rev, x.talk]) : JSON.stringify([(x as Comment).asked_at, this.messages((x as Comment).id).map(m => [m.id, m.text])]); }
   /** It is being sent to a thread. Said before that begins, and returns which try this is. */
   going(session: number, cs: Comment[], ps: Page[]): string {
-    this.run("delete from going where (kind='comment' and id not in (select id from comment where state='sent' and handed_at is null)) or (kind='page' and id not in (select board_id from page where state='sent' and handed_at is null))"); const mine = crypto.randomUUID();
-    for (const c of cs) this.run("insert or replace into going values('comment',?,?,?,?)", c.id, session, this.saidIn(c), mine); for (const p of ps) this.run("insert or replace into going values('page',?,?,?,?)", p.board_id, session, this.saidIn(p), mine); return mine;
+    this.run("delete from going where (kind='comment' and id not in (select id from comment where state='sent')) or (kind='page' and id not in (select board_id from page where state='sent'))"); const mine = crypto.randomUUID();
+    for (const c of cs) this.run("insert or replace into going values('comment',?,?,?,?,0)", c.id, session, this.saidIn(c), mine); for (const p of ps) this.run("insert or replace into going values('page',?,?,?,?,0)", p.board_id, session, this.saidIn(p), mine); return mine;
   }
   /** It is known what came of that try. */
   went(mine: string) { this.run("delete from going where try=?", mine); }
-  /** That thread may have it already, just so. */
-  isGoing(x: Comment | Page, session: number): boolean { const page = "talk" in x; return this.get<{ said: string }>("select said from going where kind=? and id=? and session_id=?", page ? "page" : "comment", page ? x.board_id : (x as Comment).id, session)?.said === this.saidIn(x); }
-  /** What is on its way to a thread, or may be there: nobody knows which, once nothing sends it any more. Null: to any of them. */
-  unsure(session: number | null): boolean { return !!this.get("select 1 from going g where (?1 is null or g.session_id=?1) and ((g.kind='comment' and g.id in (select id from comment where state='sent' and handed_at is null and to_session=g.session_id)) or (g.kind='page' and g.id in (select board_id from page where state='sent' and handed_at is null and to_session=g.session_id)))", session); }
-  goingTo(session: number): number[] { return this.all<{ id: number }>("select id from going where kind='comment' and session_id=?", session).map(x => x.id); }
-  /** It was sent to the thread of whoever it is for, which may have it, in these words or in others. */
-  private mayHave(c: Comment) { return c.to_session !== null && !!this.get("select 1 from going where kind='comment' and id=? and session_id=?", c.id, c.to_session); }
-  /** A thread may have it, but as it was before the person changed it. */
-  private isOlder(c: Comment, session: number) { return c.to_session === session && this.mayHave(c) && !this.isGoing(c, session); }
+  /** Nobody will know. It counts as handed over, as its agent may be at work on it, and only the page says that it may not be. */
+  unsure(mine: string) { this.run("update going set unsure=1 where try=?", mine); }
+  /** That thread may have it already, just so, and it isn't to go there again. */
+  isGoing(x: Comment | Page, session: number): boolean { return this.tryOf(x, session) !== undefined; }
+  private tryOf(x: Comment | Page, session: number) { const page = "talk" in x, had = this.get<{ said: string; unsure: number }>("select said, unsure from going where kind=? and id=? and session_id=?", page ? "page" : "comment", page ? x.board_id : (x as Comment).id, session); return had?.said === this.saidIn(x) ? had : undefined; }
+  isMaybe(x: Comment | Page): boolean { return x.state === "sent" && x.handed_at !== null && x.to_session !== null && !!this.tryOf(x, x.to_session)?.unsure; }
+  private things(kind: string, id: number) { return kind === "page" ? this.page(id) : this.get<Comment>("select * from comment where id=?", id); }
+  maybes(session: number): { kind: "comment" | "page"; id: number }[] { return this.all<{ kind: "comment" | "page"; id: number }>("select kind, id from going where session_id=? and unsure=1", session).filter(g => { const x = this.things(g.kind, g.id); return !!x && x.to_session === session && this.isMaybe(x); }); }
+  isUnsettled(session: number | null): boolean { return !!this.get("select 1 from going where unsure=0 and (?1 is null or session_id=?1)", session); }
+  /** What was being sent when this service stopped, or couldn't save what came of it. Its agent may have it, as it was then. */
+  settle(session: number | null) {
+    for (const g of this.all<{ kind: string; id: number; session_id: number; said: string; try: string }>("select * from going where unsure=0 and (?1 is null or session_id=?1)", session)) {
+      const x = this.things(g.kind, g.id), same = !!x && x.state === "sent" && x.to_session === g.session_id && g.said === this.saidIn(x), as = { to_session: g.session_id, updated: same ? x.updated : -1 };
+      if (g.kind === "page") this.gotPages([{ ...x, board_id: g.id, build_id: JSON.parse(g.said)[0], ...as } as Page]);
+      else if (x) { const then = new Map(JSON.parse(g.said)[1] as [number, string][]), ms = this.messages(g.id).flatMap(m => (then.has(m.id) ? [{ ...m, text: then.get(m.id)! }] : [])); this.handed([{ ...(x as Comment), ...as, last: Math.max(0, ...then.keys()) }], { words: new Map([[g.id, ms]]), since: this.asks_ }); }
+      if (same) this.unsure(g.try); else this.run("delete from going where kind=? and id=?", g.kind, g.id);
+    }
+  }
   /** What goes out this time, the same on every Mac. */
   timeOf(c: Pick<Comment, "id" | "asked_at">): string { return new Bun.CryptoHasher("sha256").update(JSON.stringify([c.asked_at, this.messages(c.id).map(m => m.text)])).digest("hex").slice(0, 16); }
   /** Something waits for an agent in T3 Code. One that just started again, and isn't known yet, may be the one. */
-  waitsInT3(): boolean { return !!this.get("select 1 from thread t where t.session_id in (select to_session from comment where state='sent' and handed_at is null union select to_session from page where state='sent' and handed_at is null)"); }
+  waitsInT3(): boolean { return !!this.get("select 1 from thread t where t.session_id in (select to_session from comment where state='sent' and (handed_at is null or id in (select id from going where kind='comment')) union select to_session from page where state='sent' and (handed_at is null or board_id in (select id from going where kind='page')))"); }
   threadOf(id: number): string | null { return this.get<{ id: string }>("select t.id from thread t join session s on s.id=t.session_id where s.id=? and s.ended is null and s.id not in (select session_id from afar)", id)?.id ?? null; }
   /** Being seen is worth remembering but not worth a disk write each time. */
   touch(id: number, at = Date.now()) { if (at > (this.seenAt.get(id) ?? 0)) this.seenAt.set(id, at); }
@@ -1215,8 +1224,8 @@ export class Store {
   takeBack(c: Comment): { decision?: number } {
     if (c.withdrawn !== null) throw new UserError("You already took that comment back.");
     if (c.state !== "sent" && c.state !== "working" && c.state !== "asked") throw new UserError(c.state === "waiting" || c.state === "note" ? "That comment wasn’t sent." : "That one is finished.");
-    if (c.undo_to !== null && this.editable(c)) { const may = this.mayHave(c); this.dropReply(c); if (may) this.pass(c.id, c.to_session!); return {}; }
-    if (c.to_session && (!this.editable(c) || this.hasRead(c.id, c.to_session) || this.mayHave(c))) this.pass(c.id, c.to_session);
+    if (c.undo_to !== null && this.editable(c)) { this.dropReply(c); return {}; }
+    if (c.to_session && (!this.editable(c) || this.hasRead(c.id, c.to_session))) this.pass(c.id, c.to_session);
     this.put(c, { state: "kept", withdrawn: Date.now(), undo_to: null }); this.unlooked(c);
     return { decision: this.decide(c.design_id, c.board_id, "withdraw", { id: c.id, state: c.state, handed_at: c.handed_at } satisfies Withdrawn) };
   }
@@ -1260,7 +1269,7 @@ export class Store {
     const was = cs.map(({ c: { id, state, to_session, handed_at, asked_rev, asked_at, built, boards, undo_to, review } }) => ({ id, state, to_session, handed_at, asked_rev, asked_at, built, boards, undo_to, review }));
     const decision = this.decide(design.id, 0, "send", { was, quiet: this.unsaid(design.id) } satisfies Sent);
     for (const { c, session } of cs) {
-      const other = (c.undo_to !== null || this.mayHave(c)) && !!c.to_session && c.to_session !== session; if (other) this.pass(c.id, c.to_session!);
+      const other = c.undo_to !== null && !!c.to_session && c.to_session !== session; if (other) this.pass(c.id, c.to_session!);
       this.run("delete from passed where comment_id=? and session_id=?", c.id, session);
       this.put(c, { state: "sent", to_session: session, handed_at: null, review: decision, ...(other ? { undo_to: null } : {}), ...this.asks(c) }); this.looked(c);
     }
@@ -1318,9 +1327,9 @@ export class Store {
   /** Gives it to another agent. One that already knew about it is told to leave it, so that two don't do the same work. */
   giveTo(c: Comment, session: number, /** An agent on another Mac may have it, though that isn't known here yet. */ had = false) {
     if (c.state === "done" || c.state === "kept") throw new UserError("That one is finished."); if (!this.get("select 1 from session where id=?", session)) throw new UserError("That agent isn't known on this Mac.");
-    if (c.to_session && c.to_session !== session && (had || c.handed_at !== null || c.undo_to !== null || c.state === "working" || c.state === "asked" || this.hasRead(c.id, c.to_session) || this.mayHave(c))) this.pass(c.id, c.to_session);
+    if (c.to_session && c.to_session !== session && (had || c.handed_at !== null || c.undo_to !== null || c.state === "working" || c.state === "asked" || this.hasRead(c.id, c.to_session))) this.pass(c.id, c.to_session);
     this.run("delete from passed where comment_id=? and session_id=?", c.id, session);
-    this.put(c, { to_session: session, state: "sent", handed_at: null, undo_to: /* Sent once more to the same one, which may not have it, a reply is still one. */ c.to_session === session && c.state === "sent" && c.handed_at === null ? c.undo_to : null, ...(c.state === "note" || c.state === "waiting" ? this.asks(c) : { /* A new round, also for the same agent: the Mac where the person did this may have taken the last one. */ asked_at: Date.now() > (c.asked_at ?? 0) ? Date.now() : c.asked_at! + 1 + this.odd() }) }); this.looked(c);
+    this.put(c, { to_session: session, state: "sent", handed_at: null, undo_to: null, ...(c.state === "note" || c.state === "waiting" ? this.asks(c) : { /* A new round, also for the same agent: the Mac where the person did this may have taken the last one. */ asked_at: Date.now() > (c.asked_at ?? 0) ? Date.now() : c.asked_at! + 1 + this.odd() }) }); this.looked(c);
   }
   private pass(comment: number, from: number) { this.run("insert or replace into passed(comment_id,session_id,at) values(?,?,?)", comment, from, Date.now()); }
   /** The comments a session had that it is to leave, and wasn't told so yet: the person took them back (`whole`, or only their last words), or they went to another agent. */
@@ -1360,7 +1369,7 @@ export class Store {
   /** What its agent was given stays where it was said. While only a reply waits to go out, the person can change that one, and nothing before it. */
   keepsWords(c: Pick<Comment, "state" | "handed_at" | "undo_to" | "to_session">) { return c.to_session !== null && (!this.editable(c) || c.undo_to !== null); }
   /** The person sent it out again, and this agent hasn't read it since. What it answers is about what it read before, so it gets this first. */
-  unread(c: Comment, session: number) { return c.state === "sent" && c.handed_at === null && c.to_session === session && (c.undo_to !== null || this.hasRead(c.id, session) || this.isOlder(c, session)); }
+  unread(c: Comment, session: number) { return c.state === "sent" && c.handed_at === null && c.to_session === session && (c.undo_to !== null || this.hasRead(c.id, session)); }
   /** Somebody else has this, and what comes of an answer depends on who it is from. */
   dependsOnWho(c: Comment, session: number): boolean { if (c.to_session === null || c.to_session === session) return false; const known = "select id from session where harness='claude' and ext_id is not null and id not in (select session_id from afar)"; return (this.unread(c, c.to_session) && !!this.get(`select 1 where ?1 in (${known})`, c.to_session)) || !!this.get(`select 1 from passed where comment_id=? and session_id in (${known})`, c.id); }
   /** Kept together, so they are undone together too. */

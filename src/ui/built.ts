@@ -15,7 +15,7 @@ type Pages = Pick<View, "pages">;
 export const pageOf = (v: Pages, b: { id: number } | null): Page | null => (b && v.pages.find(p => p.board_id === b.id)) ?? null;
 export const pictureOf = (p: Page | null) => (p?.image ? `/image/${p.image}${again(p.image)}` : null);
 /** An agent is on it, or gets it when it next looks. Once that agent is gone it isn't, and the board is offered again. */
-export const building = (v: Sessions, p: Page, at = Date.now()): boolean => (p.state === "sent" || p.state === "working") && !fateOf({ state: p.state, handed_at: p.handed_at }, v.sessions.find(s => s.id === p.to_session), at).stuck;
+export const building = (v: Sessions, p: Page, at = Date.now()): boolean => (p.state === "sent" || p.state === "working") && !fateOf({ state: p.state, handed_at: p.handed_at, maybe: p.maybe }, v.sessions.find(s => s.id === p.to_session), at).stuck;
 /** It needs the person. */
 export const turn = (p: Page | null): p is Page => p?.state === "asked" || (p?.state === "built" && !!p.image);
 
