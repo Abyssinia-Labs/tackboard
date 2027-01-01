@@ -24,7 +24,7 @@ export type Refs = {
   /** Null when it isn't here yet. It is looked for again later. */ soft(kind: Kind, gid: unknown): number | null;
   /** Of a board that is only what a move left for the closed versions, the board itself. */ leftOf(gid: unknown): number | null;
   /** A revision's number on its board. */ rev(gid: unknown): number | null;
-  /** What is known of one part of something. */ val(gid: string, part: string): any;
+  /** What is known of one part of something. */ val(gid: string, part: string): any; /** The same by its number here. */ was(kind: Kind, id: unknown, part: string): any;
   /** The Mac a session is on, when it isn't this one. */ afar(session: number): string | null;
 };
 export type Thing = {
@@ -71,6 +71,11 @@ function packData(kind: string, d: Row, board: unknown, x: Refs): Row {
   if (kind === "delete") return { comment: { ...pack(d.comment, x), id: x.g("comment", d.comment.id) }, msgs: d.msgs.map((m: Row) => ({ ...m, who: who(x, m.who) })) };
   return d;
 }
+/** What was decided never changes, but what it was about may be gone here by now. Then it is still about that. */
+function still(now: any, was: any): any {
+  if (now === null) return was ?? null; if (typeof now !== "object" || !was || typeof was !== "object") return now;
+  return Array.isArray(now) ? now.map((x, i) => still(x, was[i])) : Object.fromEntries(Object.entries(now).map(([k, v]) => [k, still(v, was[k])]));
+}
 function unpackData(kind: string, d: Row, x: Refs): Row {
   const c = (gid: unknown) => x.soft("comment", gid) ?? 0;
   if (kind === "keep") return { ...d, ids: d.ids.map(c) };
@@ -98,7 +103,7 @@ const boardDesign = (x: Refs, board: unknown) => nul(x.store.get<{ d: number }>(
 /** It was given to an agent before, and when isn't known here. */
 const ASKED = -1;
 /** Written on a phone, which gave it a number of its own. Another Mac may have been given the same one, so that number says what it is. */
-export function fromPhone(store: Store, c: { id: number; at: number }): { once: string; asked: number | null; words: string } | null { return store.get<{ once: string; asked: number | null; words: string }>("select once, asked, words from had_comment where comment_id=? and at>=? order by at desc limit 1", c.id, c.at); }
+export function fromPhone(store: Store, c: { id: number; at: number }): { once: string; asked: number | null; words: string; as_said: string | null } | null { return store.get<{ once: string; asked: number | null; words: string; as_said: string | null }>("select once, asked, words, as_said from had_comment where comment_id=? and at>=? order by at desc limit 1", c.id, c.at); }
 
 export const THINGS: Record<Kind, Thing> = {
   project: {
@@ -154,22 +159,24 @@ export const THINGS: Record<Kind, Thing> = {
   },
   decision: {
     table: "decision", key: ["id"], needs: ["made", "data"], mark: r => `${r.at} ${r.kind}`, design: r => r.design_id,
-    read: (r, x) => ({ made: { kind: r.kind, at: r.at, mac: x.store.get<{ mac: string }>("select mac from decided_on where decision_id=?", r.id)?.mac ?? x.me.id }, data: { design: x.g("design", r.design_id), board: r.board_id ? x.g("board", r.board_id) : null, is: packData(r.kind, json(r.data), r.board_id, x) }, undone: r.undone }),
+    read: (r, x) => ({ made: { kind: r.kind, at: r.at, mac: x.store.get<{ mac: string }>("select mac from decided_on where decision_id=?", r.id)?.mac ?? x.me.id }, data: { design: x.g("design", r.design_id), board: r.board_id ? x.g("board", r.board_id) : null, is: still(packData(r.kind, json(r.data), r.board_id, x), x.was("decision", r.id, "data")?.is) }, undone: r.undone }),
     put: (p, id, x) => { const at = set(x, "decision", id, { ...(id === null && { kind: p.made.kind, at: p.made.at }), design_id: x.l("design", p.data.design), board_id: !p.data.board ? 0 : x.val(p.data.board, "gone") === true ? x.leftOf(p.data.board) ?? 0 : x.l("board", p.data.board), data: JSON.stringify(unpackData(p.made.kind, p.data.is, x)), undone: nul(p.undone) }); if (id === null && p.made.mac !== x.me.id) x.store.run("insert or ignore into decided_on values(?,?)", Number(at), p.made.mac); return at; },
   },
   comment: {
     table: "comment", key: ["id"], needs: ["made", "on", "n", "state"], mark: r => `${r.at}`, design: r => r.design_id,
     read: (r, x) => { const { state, to_session, handed_at, asked_rev, asked_at, answer_rev, undo_to, withdrawn, review, built, boards, updated } = r, phone = fromPhone(x.store, r as { id: number; at: number });
       if (phone && phone.asked === null && state === "sent" && asked_at) { x.store.run("update had_comment set asked=? where once=?", asked_at, phone.once); phone.asked = asked_at; }
-      return { made: { at: r.at, ...(phone && { once: phone.once }) }, /** As the phone had them last. It may bring newer ones to another Mac. */ ...(phone?.words && { words: phone.words }), on: { ...pack({ design_id: r.design_id, board_id: r.board_id, rev: r.rev }, x), version: r.version, el: r.el, rect: r.rect, label: r.label, trail: r.trail }, n: r.n, state: { ...pack({ state, to_session, handed_at, asked_rev, asked_at, answer_rev, undo_to, withdrawn, review, built, boards, updated }, x, r.board_id), /** `new`: no agent was ever given it. `first`: this is the first time that one is. */ ...(phone && { phone: phone.asked === null ? "new" : phone.asked === asked_at ? "first" : "yes" }) } }; },
+      return { made: { at: r.at, ...(phone && { once: phone.once }) }, /** As the phone had them last. It may bring newer ones to another Mac. */ ...(phone?.words && { words: phone.words }), ...(phone?.as_said && { said: phone.as_said }), on: { ...pack({ design_id: r.design_id, board_id: r.board_id, rev: r.rev }, x), version: r.version, el: r.el, rect: r.rect, label: r.label, trail: r.trail }, n: r.n, state: { ...pack({ state, to_session, handed_at, asked_rev, asked_at, answer_rev, undo_to, withdrawn, review, built, boards, updated }, x, r.board_id), /** `new`: no agent was ever given it. `first`: this is the first time that one is. */ ...(phone && { phone: phone.asked === null ? "new" : phone.asked === asked_at ? "first" : "yes" }) } }; },
     put: (p, id, x) => {
       const design = x.l("design", p.on.design_id), its = p.on.board_id && x.val(p.on.board_id, "gone") === true ? x.leftOf(p.on.board_id) : null, board = its ?? (p.on.board_id ? x.l("board", p.on.board_id) : 0), rev = its === null ? x.rev(p.on.rev) : x.store.head(its).rev; if (p.on.rev && rev === null) throw new Missing(p.on.rev);
       const taken = x.store.get("select 1 from comment where design_id=? and n=? and id is not ?", design, p.n, id === null ? null : Number(id)), low = x.store.get<{ n: number }>("select min(n) n from comment where design_id=?", design)?.n ?? 0;
-      const was = id === null ? null : x.store.get<Row>("select to_session, handed_at, state, withdrawn from comment where id=?", Number(id)), { phone, ...state } = p.state, now = unpack(state, x);
+      const was = id === null ? null : x.store.get<Row>("select * from comment where id=?", Number(id)), { phone, ...state } = p.state, now = unpack(state, x);
       // Both Macs got it from a phone, and only one of them had its place. It is on a board, or about several, and never half of each.
       if (board) now.boards = null; else if (!now.boards) now.boards = x.store.aboutEvery(design);
+      // What was being handed to its agent while this came isn't what it was any more, whatever the other Mac's clock says.
+      if (was) now.updated = Object.keys(now).some(k => k !== "updated" && (now[k] ?? null) !== (was[k] ?? null)) ? Math.max(now.updated, was.updated + 1) : was.updated;
       const at = set(x, "comment", id, { ...((id === null || p.made.once) && { at: p.made.at }), ...p.on, ...now, design_id: design, board_id: board, rev: rev ?? 0, n: taken ? Math.min(0, low) - 1 : p.n });
-      if (p.made.once) x.store.run("insert into had_comment(once,comment_id,words,at,asked) values(?1,?2,?5,?3,?4) on conflict do update set comment_id=?2, at=max(at,?3), asked=case when ?4=-1 then coalesce(asked,-1) else coalesce(?4,asked) end, words=case when ?5='' then words else ?5 end", p.made.once, Number(at), Math.max(p.made.at, Date.now()), phone === "first" ? now.asked_at : phone === "new" ? null : ASKED, p.words ?? "");
+      if (p.made.once) x.store.run("insert into had_comment(once,comment_id,words,at,asked,as_said) values(?1,?2,?5,?3,?4,?6) on conflict do update set comment_id=?2, at=max(at,?3), asked=case when ?4=-1 then coalesce(asked,-1) else coalesce(?4,asked) end, words=case when ?5='' then words else ?5 end, as_said=coalesce(?6,as_said)", p.made.once, Number(at), Math.max(p.made.at, Date.now()), phone === "first" ? now.asked_at : phone === "new" ? null : ASKED, p.words ?? "", p.said ?? null);
       // Its agent here had it, and on another Mac it went to somebody else or was taken back. So the agent is told to leave it.
       if (was?.to_session && was.state !== "done" && was.state !== "kept" && (was.handed_at !== null || was.state === "working" || was.state === "asked" || x.store.hasRead(Number(id), was.to_session)) && now.state !== "done" && (now.to_session !== was.to_session || (now.withdrawn !== null && was.withdrawn === null) || now.state === "waiting") && !x.store.get("select 1 from afar where session_id=?", was.to_session)) x.store.run("insert or ignore into passed(comment_id,session_id,at) values(?,?,?)", Number(at), was.to_session, Date.now());
       if (!taken) x.store.run("update design set next_comment=max(next_comment,?) where id=?", p.n + 1, design); return at;
@@ -178,7 +185,7 @@ export const THINGS: Record<Kind, Thing> = {
   msg: {
     table: "msg", key: ["id"], needs: ["made", "text"], mark: r => `${r.at} ${r.comment_id}`, design: (r, x) => commentDesign(x, r.comment_id),
     read: (r, x) => ({ made: { comment: x.g("comment", r.comment_id), who: who(x, r.who), options: r.options, at: r.at }, text: r.text }),
-    put: (p, id, x) => set(x, "msg", id, { ...(id === null && { options: p.made.options }), /* Both Macs may have made the first words of a comment from the phone. */ at: p.made.at, comment_id: x.l("comment", p.made.comment), who: whoHere(x, p.made.who), text: p.text }),
+    put: (p, id, x) => { const c = x.l("comment", p.made.comment); if (id === null || x.store.get("select 1 from msg where id=? and text<>?", Number(id), p.text)) x.store.run("update comment set updated=max(updated+1,?) where id=?", Date.now(), c); return set(x, "msg", id, { ...(id === null && { options: p.made.options }), /* Both Macs may have made the first words of a comment from the phone. */ at: p.made.at, comment_id: c, who: whoHere(x, p.made.who), text: p.text }); },
   },
   page: {
     table: "page", key: ["board_id"], needs: ["is"], mark: () => "", design: (r, x) => boardDesign(x, r.board_id),

@@ -143,7 +143,7 @@ create table if not exists last_id(kind text primary key, n integer not null) wi
 ${["project", "design", "board", "session", "variant", "build", "decision", "comment", "msg"].map(t => `create trigger if not exists last_${t} after delete on ${t} begin insert into last_id values('${t}', old.id) on conflict(kind) do update set n=max(n, excluded.n); end;`).join("\n")}
 `;
 /** Columns that came later. They may be empty, so an older build can still write to the same file. */
-const ADDED = [["had_comment", "asked", "integer"], ["comment", "asked_rev", "integer"], ["comment", "asked_at", "integer"], ["comment", "trail", "text"], ["comment", "built", "text"], ["comment", "undo_to", "text"], ["comment", "withdrawn", "integer"], ["comment", "boards", "text"], ["comment", "review", "integer"], ["page", "undo_to", "text"], ["page", "differs", "text"], ["page", "sample", "integer"],
+const ADDED = [["had_comment", "asked", "integer"], ["had_comment", "as_said", "text"], ["comment", "asked_rev", "integer"], ["comment", "asked_at", "integer"], ["comment", "trail", "text"], ["comment", "built", "text"], ["comment", "undo_to", "text"], ["comment", "withdrawn", "integer"], ["comment", "boards", "text"], ["comment", "review", "integer"], ["page", "undo_to", "text"], ["page", "differs", "text"], ["page", "sample", "integer"],
   ["design", "about", "text"], ["design", "done", "integer"], ["design", "reopened", "integer"], ["board", "look", "integer"], ["board", "look_yours", "integer"], ["board", "why", "text"]] as const;
 /** Not archived itself. What it is in can still be. */
 const here = (kind: Kind, id: string) => `${id} not in (select id from tidy where kind='${kind}' and away is not null)`;
@@ -188,6 +188,7 @@ export class Store {
   seq = Date.now() * 1000; // Never goes back, even across restarts.
   commits = 0; writes = 0;
   /** What the IDs of new elements end with here, while there is another Mac that draws too. */ tail = "";
+  /** Whether the comment that was deleted is there again already: another Mac had gone on with it. */ isBack: ((decision: number) => boolean) | null = null;
   /** A comment that was deleted is there again, with these messages. */ back: ((decision: number, comment: number, msgs: number[]) => void) | null = null;
   /** Runs at the end of every commit, as a part of it. */ last: (() => void) | null = null;
   /** An agent turned out to be one that was here already. */ became: ((of: number, to: number) => void) | null = null;
@@ -978,10 +979,10 @@ export class Store {
       if (c.became !== c.was) this.putBack(b, design, c);
       this.setVariant(v, design, "open");
     } else if (d.kind === "withdraw") again = this.giveBack(data as Withdrawn);
-    else {
+    else if (!this.isBack?.(d.id)) {
       const { comment: { id, ...rest }, msgs } = data as Deleted;
       if (rest.to_session && !this.get("select 1 from session where id=?", rest.to_session)) rest.to_session = null;
-      if (!this.get("select 1 from comment where id=?", id)) rest.id = id!; else rest.id = this.fresh("comment"); // An older version may have given its number to a newer comment.
+      if (id && !this.get("select 1 from comment where id=?", id)) rest.id = id; else rest.id = this.fresh("comment"); // An older version may have given its number to a newer comment, and one from another Mac may never have had one here.
       // On another Mac, its number may have gone to a comment as well.
       if (this.get("select 1 from comment where design_id=? and n=?", rest.design_id, rest.n)) { rest.n = this.nextComment(Number(rest.design_id)); this.run("update design set next_comment=? where id=?", Number(rest.n) + 1, rest.design_id); }
       const keys = Object.keys(rest), back = this.run(`insert into comment(${keys.join(",")}) values(${keys.map(() => "?").join(",")})`, ...keys.map(k => rest[k]));
@@ -1077,8 +1078,8 @@ export class Store {
 
   messages(comment: number): Msg[] { return this.all(`select m.* from msg m ${inTurn} where m.comment_id=? order by ${told}`, comment); }
   comments(design: number): Comment[] { return this.all("select * from comment where design_id=? order by n", design); }
-  /** What this agent still has to get. What is on a board that is just becoming one with another Mac's waits until it is there. */
-  waitingFor(session: number): Told[] { return this.all(`select c.*, (select max(id) from msg where comment_id=c.id) last from comment c join design d on d.id=c.design_id where c.to_session=? and c.state='sent' and (c.board_id=0 or c.board_id in (select id from board)) and ${aboutHere} and ${here("design", "d.id")} and ${here("project", "d.project_id")} order by c.id`, session); }
+  /** What this agent still has to get. What is on a board that is just becoming one with another Mac’s waits until it is there, and so does one whose words are still on their way. */
+  waitingFor(session: number): Told[] { return this.all(`select c.*, (select max(id) from msg where comment_id=c.id) last from comment c join design d on d.id=c.design_id where c.to_session=? and c.state='sent' and exists (select 1 from msg where comment_id=c.id) and (c.board_id=0 or c.board_id in (select id from board)) and ${aboutHere} and ${here("design", "d.id")} and ${here("project", "d.project_id")} order by c.id`, session); }
   private put(c: Comment, set: Partial<Comment>) {
     const keys = Object.keys(set) as (keyof Comment)[];
     this.run(`update comment set ${keys.map(k => `${k}=?, `).join("")}updated=? where id=?`, ...keys.map(k => set[k]), Math.max(Date.now(), c.updated + 1), c.id); // Always later, so "the same as when it was read" can be told from it.
@@ -1167,6 +1168,9 @@ export class Store {
     this.run("delete from passed where comment_id=? and session_id=?", c.id, c.to_session);
     this.put(c, { withdrawn: null, ...(again ? { state: "sent", handed_at: null, ...this.round(c) } : { state: w.state, handed_at: w.handed_at }) }); if (!again) this.catchUp(c.id); /* The words may have changed on another Mac meanwhile. */ this.looked(c); return again;
   }
+
+  /** That was undone on another Mac, where nobody knew yet that its agent here had been told to leave it. */
+  stillOpen(c: Comment) { if (c.withdrawn === null && (c.state === "working" || (c.state === "sent" && c.handed_at !== null))) this.put(c, { state: "sent", handed_at: null, ...this.round(c) }); }
 
   send(ids: number[]): Comment[] {
     const out: Comment[] = [];
@@ -1283,8 +1287,8 @@ export class Store {
   }
   /** What its agent was given stays where it was said. While only a reply waits to go out, the person can change that one, and nothing before it. */
   keepsWords(c: Pick<Comment, "state" | "handed_at" | "undo_to" | "to_session">) { return c.to_session !== null && (!this.editable(c) || c.undo_to !== null); }
-  /** The person added something that this agent, which knows the comment, hasn't read. */
-  unread(c: Comment, session: number) { return c.state === "sent" && c.handed_at === null && c.undo_to !== null && c.to_session === session; }
+  /** The person sent it out again, and this agent hasn't read it since. What it answers is about what it read before, so it gets this first. */
+  unread(c: Comment, session: number) { return c.state === "sent" && c.handed_at === null && c.to_session === session && (c.undo_to !== null || this.hasRead(c.id, session)); }
   /** Kept together, so they are undone together too. */
   keepResult(...cs: Comment[]): { decision: number } {
     if (!cs.length) throw new UserError("There is no result to keep yet.");

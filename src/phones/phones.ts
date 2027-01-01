@@ -11,9 +11,10 @@ import { type Bytes, fromText, toText } from "../wire/bytes";
 import { CODE_MS, type Code, type Keys, codeKeys, codeText, hashOf, newCode } from "../wire/keys";
 import { Bucket, CLOSED, type FromRelay, type Here, ID, LIMITS, MACS, type Member, type ToRelay } from "../wire/relay";
 import { AHEAD, type Ends, type Head, MAIL_AGE, PIECE, Pipe, TALK, answer, isHello, openMail, pack, unpack } from "../wire/session";
-import { type Answer, type Left, take } from "./allowed";
+import type { Answer, Left } from "./allowed";
 import { Awake } from "./awake";
 import { Book, type Given, type Phone } from "./book";
+import { takeLeft, takeWaiting } from "./mail";
 import type { Numbers } from "./numbers";
 
 export type Host = {
@@ -74,7 +75,7 @@ export class Phones implements Ear {
 
   get state(): State { return (this.line ?? [...this.sides.values()][0])?.state ?? "off"; }
   private get callers() { return [...(this.line ? [this.line] : []), ...this.sides.values()]; }
-  start() { this.settle(); this.sweep(); }
+  start() { this.settle(); this.sweep(); void this.arrived().catch(e => console.error(e)); }
   stop() { this.stopped = true; if (this.codeTimer) clearTimeout(this.codeTimer); if (this.sweeping) clearTimeout(this.sweeping); this.close(); this.awake.set(false); }
 
   /** For the screens. */
@@ -82,7 +83,7 @@ export class Phones implements Ear {
     const c = this.code;
     return { go: new URL(this.go).host, name: this.host.name(), state: this.state, awake: this.book.awake, most: LIMITS.devices,
       phones: this.book.all().map(p => ({ id: p.id, name: p.name, added: p.added, seen: p.seen, here: this.here(p.id) })),
-      /** Said on a phone, and without a place here. */ unplaced: this.book.unplaced,
+      /** Said on a phone, and without a place here. */ unplaced: this.book.unplaced.map(({ keep: _, ...u }) => u),
       /** `url` only once the relay knows the code, or whoever is quick finds nobody. */
       code: c && !c.used ? { url: this.line?.state === "on" ? `${this.go}/#${codeText(c.code)}` : null, until: c.until } : null };
   }
@@ -201,9 +202,11 @@ export class Phones implements Ear {
     for (const psk of [p.psk, ...(p.old ? [p.old] : [])]) try { left = unpack(await openMail(key, this.ends(g, from), psk, b.slice(0, ID), b.slice(ID))).head as unknown as Partial<Left>; break; } catch {} if (!left) return; // It isn't from that phone, or was altered.
     const words = left;
     const now = Date.now(), n = this.book.unplaced.length; if (!Number.isFinite(left.at) || left.at! < now - MAIL_AGE || left.at! > now + 864e5) return;
-    await this.host.store.tx(() => { if (this.book.get(from) && this.book.firstTime(id)) take(this.host.store, this.host.numbers.left(words, p.own), this.book, u => this.book.lose(u, p.name)); });
+    await this.host.store.tx(() => { if (this.book.get(from) && this.book.firstTime(id)) takeLeft(this.host.store, this.host.numbers, this.book, words, p); });
     if (this.book.unplaced.length !== n) this.host.changed();
   }
+  /** Something came from another Mac. What was left about it can take its place now. */
+  async arrived() { const waits = this.book.unplaced.some(u => u.keep) || this.book.later.length > 0; if (waits && !this.stopped && (await this.host.store.tx(() => takeWaiting(this.host.store, this.host.numbers, this.book)))) this.host.changed(); }
   /** One after the other, in the order the relay has them. What still stands in line when the line to the relay ends comes again with the next. */
   private inTurn(on: Caller, from: string, b: Bytes) { const n = this.drops.get(on); this.mails = this.mails.then(() => (n === this.drops.get(on) ? this.taken(on, from, b) : undefined)); }
   /** Whether something the same phone left before this one is still to be saved. One that never can be doesn't hold up the others for good. */

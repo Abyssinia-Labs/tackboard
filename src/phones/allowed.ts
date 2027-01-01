@@ -13,7 +13,7 @@ export type Answer = { type: string; body: Uint8Array };
 type With = Record<string, unknown>;
 
 /** Whether something with this number came before, and that it has now. For a comment also which one it became, and with which words. */
-export type Before = { had(once: string): boolean; firstTime(once: string): boolean; became(once: string, comment: number, words: string): void; is(once: string): { id: number; words: string } | null };
+export type Before = { had(once: string): boolean; firstTime(once: string): boolean; became(once: string, comment: number, words: string, as?: string | null): void; is(once: string): { id: number; words: string } | null };
 
 /** What the service does for its own pages too. */
 export type Service = {
@@ -34,10 +34,11 @@ const comment = (b: With) => ({ design: word(b.design), boards: names(b.boards),
 
 /**
  * A phone says which boards it means, and not only the address they had when it saw them: that may be another board's by now.
- * `lost`: what it is about isn't on any screen of this Mac.
+ * `lost`: what it is about isn't on any screen of this Mac. `away`: some of it isn't here yet, or can't be known here, and then
+ * nothing is guessed.
  */
-function placed(store: Store, b: With): With & { lost?: boolean } {
-  if (b.on === undefined) return b; const all = Array.isArray(b.on), ids = (all ? b.on as unknown[] : [b.on]).filter((x): x is number => Number.isFinite(x)), design = ids.map(id => store.get<{ d: number }>("select design_id d from board where id=?", id)?.d).find(d => d !== undefined);
+function placed(store: Store, b: With): With & { lost?: boolean; away?: boolean } {
+  if (b.on === undefined) return b; const all = Array.isArray(b.on); if (all ? (b.on as unknown[]).includes(null) : b.on === null) return { ...b, board: undefined, boards: undefined, lost: true, away: true }; const ids = (all ? b.on as unknown[] : [b.on]).filter((x): x is number => Number.isFinite(x)), design = ids.map(id => store.get<{ d: number }>("select design_id d from board where id=?", id)?.d).find(d => d !== undefined);
   if (design === undefined) return { ...b, board: undefined, boards: undefined, lost: true }; const there = store.boards(design).filter(x => ids.includes(x.id)), at = store.nowAt("design", design)!;
   return { ...b, design: at, board: !all && there.length ? `${at}/${there[0]!.slug}` : undefined, boards: all && there.length ? there.map(x => x.slug) : undefined, lost: !there.length };
 }
@@ -58,8 +59,8 @@ export function allowed({ store, acts, numbers, ...at }: Service): (what: unknow
     board: async b => html(at.board(word(b.hash) ?? "")), use: async b => html(await at.use(word(b.hash) ?? "")),
     picture: async b => file(await at.picture(word(b.name) ?? "")), image: async b => file(at.image(word(b.name) ?? "")),
     seen: async b => (number(b.board) === undefined ? json({}) : act("seen", { board: number(b.board), rev: number(b.rev) })),
-    comment: async b => { const once = onceOf(b); if (once && at.before.had(once)) return json({}); const p = placed(store, b); if (p.lost) throw new UserError("That board isn’t there any more, or not yet on the Mac that answered. Your comment wasn’t saved."); const c = comment(p); /* In the same change, so another Mac hears of both together. */ return json(numbers.gave(await acts.comment!({ ...c, made: (id: number) => { if (once) { at.before.firstTime(once); at.before.became(once, id, c.text.trim()); } } }))); },
-    draft: b => act("draft", { id: number(b.id), ...(b.text !== undefined && { text: text(b.text) }), ...(b.to !== undefined && { to: to(b.to) }), ...(typeof b.note === "boolean" && { note: b.note }), ...(b.boards !== undefined && { boards: names(b.boards) }), ...(b.delete === true && { delete: true }) }),
+    comment: async b => { const once = onceOf(b); if (once && (at.before.had(once) || numbers.isThrown(b))) return json({}); const p = placed(store, b); if (p.lost) throw new UserError("That board isn’t there any more, or not yet on the Mac that answered. Your comment wasn’t saved."); const c = comment(p); /* In the same change, so another Mac hears of both together. */ return json(numbers.gave(await acts.comment!({ ...c, made: (id: number) => { if (once) { at.before.firstTime(once); at.before.became(once, id, c.text.trim(), word(b.as)); } } }))); },
+    draft: async was => { const b = was.boards === undefined || was.on === undefined ? was : placed(store, was), c = b !== was && store.get<{ d: number }>("select design_id d from comment where id=?", number(was.id) ?? 0); if (b.lost || (c && (store.nowAt("design", c.d) !== b.design || (b.boards as string[]).length < (was.on as unknown[]).length))) throw new UserError("One of these boards isn’t there any more, or not yet on the Mac that answered. Nothing was changed."); return act("draft", { id: number(b.id), ...(b.text !== undefined && { text: text(b.text) }), ...(b.to !== undefined && { to: to(b.to) }), ...(typeof b.note === "boolean" && { note: b.note }), ...(b.boards !== undefined && { boards: names(b.boards) }), ...(b.delete === true && { delete: true }) }); },
     reply: b => act("reply", { id: number(b.id), text: text(b.text), hold: b.hold === true }),
     "take-back": b => act("take-back", { id: number(b.id) }),
     // What a phone can't decide, it can't undo either.
@@ -76,7 +77,7 @@ export function allowed({ store, acts, numbers, ...at }: Service): (what: unknow
  */
 export type Left = { at: number; ref: string; say: With[]; send: [comment: number, session: number][]; to: number | null };
 /** Words that found no place, and what they were about: a design that is archived, has no boards any more, or isn't on this Mac. */
-export type Unplaced = { about: string; why: "archived" | "empty" | "gone"; text: string };
+export type Unplaced = { about: string; why: "archived" | "empty" | "gone" | /** It isn't here yet. */ "away"; text: string };
 /** Null when the store says no to it, which it also would the next time. What goes wrong otherwise is thrown on, so that it is tried again. */
 const said = <T>(f: () => T): T | null => { try { return f(); } catch (e) { if (e instanceof UserError) return null; throw e; } };
 /**
@@ -85,7 +86,8 @@ const said = <T>(f: () => T): T | null => { try { return f(); } catch (e) { if (
  * nobody would see the comment, its words are handed to `lose`. One that has no place doesn't take the others with it.
  *
  * One may be here already: the Mac took it just before it fell asleep, and the phone never heard. It isn't made again, but it is
- * sent, and gets the words it has on the phone by now, unless they were changed here.
+ * sent, and gets the words it has on the phone by now, the boards it is about there, and whether it is a note, each unless that was
+ * changed here. The phone's own clock says which of two that it left came first.
  */
 export function take(store: Store, b: Partial<Left>, before: Before, lose: (u: Unplaced) => void): void {
   const at = (ref: unknown) => said(() => store.resolve(word(ref) ?? "")), there = (s: unknown): s is number => Number.isFinite(s) && store.get("select 1 from session where id=?", s as number) !== null, out = new Map<number, { design: Design; to: [number, number][] }>();
@@ -93,10 +95,15 @@ export function take(store: Store, b: Partial<Left>, before: Before, lose: (u: U
   for (const was of list(b.say) ?? []) {
     if (!was || typeof was !== "object") continue; const raw = placed(store, was as With), words = typeof raw.text === "string" ? raw.text.trim() : "", once = onceOf(raw); if (!words) continue; const goesTo = there(raw.to) ? raw.to : b.to;
     if (once && !before.firstTime(once)) {
-      const was = before.is(once), c = was && store.get<Comment>("select * from comment where id=? and state='waiting'", was.id); if (!c) continue;
-      const d = store.get<Design>("select * from design where id=?", c.design_id)!; const has = store.messages(c.id); if (words !== was.words && has.length === 1 && has[0]!.text === was.words && said(() => { store.editDraft(c, { text: text(raw.text) }); return true; })) before.became(once, c.id, words);
+      const was = before.is(once), c = was && store.get<Comment>("select * from comment where id=? and state in ('waiting','note')", was.id); if (!c) continue;
+      const d = store.get<Design>("select * from design where id=?", c.design_id)!, has = store.messages(c.id), came = raw.was as { on: unknown; note: boolean; at: number } | undefined;
+      // What the phone said before that waited somewhere, and comes after what it said since.
+      if (came && Number(raw.at) < came.at) { if (there(goesTo)) goes(d, c.id, goesTo); continue; } if (words !== was.words && has.length === 1 && has[0]!.text === was.words && said(() => { store.editDraft(c, { text: text(raw.text) }); return true; })) before.became(once, c.id, words);
+      const on = (x: unknown) => (Array.isArray(x) ? x.filter(i => i > 0).sort().join() : null), about = (c.boards ? (JSON.parse(c.boards) as { id: number }[]).map(x => x.id) : null), note = raw.note === true;
+      if (came) { const now = () => store.get<Comment>("select * from comment where id=?", c.id)!; if (note !== came.note && came.note === (c.state === "note")) said(() => store.editDraft(now(), { note })); if (!raw.lost && about && on(raw.on) !== on(came.on) && on(about) === on(came.on)) said(() => store.editDraft(now(), { boards: names(raw.boards) })); before.became(once, c.id, before.is(once)!.words, word(raw.as)); }
       if (there(goesTo)) goes(d, c.id, goesTo); continue;
     }
+    if (raw.away) { lose({ about: word(raw.design) ?? word(b.ref) ?? "", why: "away", text: words.slice(0, MOST_WORDS) }); continue; }
     const c = said(() => comment(raw)), on = c?.boards ? null : at(raw.board), home = on ?? at(raw.design) ?? at(b.ref), away = home && store.archived(home.project.id, home.design.id), board = on?.board && !store.archived(on.project.id, on.design.id, on.board.id) ? on.board : null;
     const about = c && { text: c.text, to: null, state: c.note ? "note" as const : "waiting" as const }; let made: { id: number } | null = null;
     if (c && about && home && !away) {
@@ -105,7 +112,7 @@ export function take(store: Store, b: Partial<Left>, before: Before, lose: (u: U
       made ??= said(() => store.commentAll(design, store.boards(design.id).map(b => b.slug), about));
     }
     if (!made) { lose({ about: home?.design.name ?? word(b.ref) ?? "", why: away ? "archived" : home ? "empty" : "gone", text: words.slice(0, MOST_WORDS) }); continue; }
-    if (once) before.became(once, made.id, words); if (there(goesTo)) goes(home!.design, made.id, goesTo);
+    if (once) before.became(once, made.id, words, word(raw.as)); if (there(goesTo)) goes(home!.design, made.id, goesTo);
   }
   // One that was there already may have gone to another design with its board.
   for (const p of list(b.send) ?? []) if (Array.isArray(p) && there(p[1])) { const d = store.get<Design>("select d.* from comment c join design d on d.id=c.design_id where c.id=? and c.state='waiting'", number(p[0]) ?? 0); if (d) goes(d, p[0], p[1]); }

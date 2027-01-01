@@ -7,7 +7,7 @@ import type { Overview, View } from "./lib";
 /** A comment as the page hands it in. */
 export type Words = { board?: string; design?: string; boards?: string[]; /** The same boards by their numbers, which stay when an address goes to another one. */ on?: number | number[]; el?: string; rect?: { x: number; y: number; w: number; h: number }; text: string; note?: boolean; trail?: any; built?: any };
 /** `once`: the Mac takes it one time, however often it comes. `to`: it was sent, and this session gets it. */
-export type Said = { id: number; ref: string; once: string; at: number; body: Words; to: number | null; /** The Mac was asked to take it and hasn't answered yet, or has it and hasn't shown it yet. */ going?: "asked" | "taken"; /** Comments with the same words that were there before. */ had?: number[] };
+export type Said = { id: number; ref: string; once: string; at: number; body: Words; to: number | null; /** The Mac was asked to take it and hasn't answered yet, or has it and hasn't shown it yet. */ going?: "asked" | "taken"; /** Comments with the same words that were there before. */ had?: number[]; /** What it says, as it was when it was last left for the Mac. */ out?: string };
 /** What goes to the Mac at once, and under which number. */
 export type Parcel = { id: string; b: { at: number; ref: string; to: null; say: (Words & { once: string; to: number | null })[]; send: [number, number][] } };
 type Kept = { n: number; said: Said[]; sent: [number, number][]; ids: Record<string, string> };
@@ -24,7 +24,7 @@ export class Outbox {
   add(b: Words, once = this.newId(), more: Pick<Said, "going" | "had"> = {}): Said { const s: Said = { id: -++this.k.n, ref: refOf(b), once, at: Date.now(), body: b, to: null, ...more }; this.k.said.push(s); this.kept(); return s; }
   /** The same changes the service takes for a comment that wasn't sent. False: there is no such comment here any more. */
   change(b: { id: number; text?: string; note?: boolean; boards?: string[]; on?: number[]; delete?: boolean }): boolean {
-    const s = this.k.said.find(s => s.id === b.id); if (!s || s.to !== null || s.going) return false;
+    const s = this.k.said.find(s => s.id === b.id); if (!s || s.to !== null || s.going || /* The Mac gets it in any case. Other words go after it. */ (b.delete && s.out !== undefined)) return false;
     if (b.delete) this.k.said = this.k.said.filter(x => x !== s); else { if (b.text !== undefined) s.body.text = b.text; if (b.note !== undefined) s.body.note = b.note; if (b.boards) { s.body.boards = b.boards; s.body.on = b.on; } }
     this.kept(); return true;
   }
@@ -32,6 +32,12 @@ export class Outbox {
   about(id: number): string { return this.k.said.find(s => s.id === id)?.ref ?? ""; }
   /** The Mac has it, or didn't answer, so that it waits here like the others. */
   went(s: Said, taken: boolean) { if (taken) s.going = "taken"; else delete s.going; this.kept(); }
+  /** These are being left for the Mac. What each says by now: it can be changed meanwhile, and then that goes too. */
+  leaving(all: Said[]): Map<Said, string | undefined> { const was = new Map(all.map(s => [s, s.out])); for (const s of all) s.out = JSON.stringify(s.body); this.kept(); return was; }
+  /** That didn't work. */
+  stayed(was: Map<Said, string | undefined>) { for (const [s, out] of was) { if (out === undefined) delete s.out; else s.out = out; } this.kept(); }
+  /** What is being sent can't be changed until that is done. */
+  sending(to: [number, number][], on: boolean) { for (const [id] of to) { const s = this.k.said.find(s => s.id === id); if (s && s.to === null) { if (on) s.going = "asked"; else delete s.going; } } this.kept(); }
   /** Whether the Mac still has to answer about one of this design. */
   asked(ref: string) { return this.k.said.some(s => s.ref === ref && s.going === "asked"); }
   /** What the Mac has, but may not have shown yet. */
@@ -42,9 +48,11 @@ export class Outbox {
     const say = to.flatMap(([id, who]) => { const s = this.k.said.find(s => s.id === id); return s ? [{ ...s.body, once: s.once, to: who }] : []; }), send = to.filter(([id]) => id > 0), key = JSON.stringify([ref, to]); this.k.ids[key] ??= this.newId(); this.kept(); return { id: this.k.ids[key]!, b: { at: Date.now(), ref, to: null, say, send } };
   }
   /** The relay has it. Until the Mac is back, the page shows it as sent. */
-  sent(to: [number, number][]) { for (const [id, who] of to) { const s = this.k.said.find(s => s.id === id); if (s) s.to = who; else if (id > 0) this.k.sent.push([id, who]); } this.kept(); }
+  sent(to: [number, number][]) { for (const [id, who] of to) { const s = this.k.said.find(s => s.id === id); if (s) { s.to = who; delete s.going; } else if (id > 0) this.k.sent.push([id, who]); } this.kept(); }
   /** What was never sent, by design. */
   left(): Map<string, Said[]> { return Map.groupBy(this.k.said.filter(s => s.to === null && !s.going), s => s.ref); }
+  /** Whether the Mac gets it as it is now. */
+  isOut(s: Said) { return s.to !== null || s.going === "taken" || (s.out !== undefined && s.out === JSON.stringify(s.body)); }
   unsent(s: Said[]): Parcel { const ref = s[0]!.ref, key = JSON.stringify([ref, s.map(s => [s.once, s.body])]); this.k.ids[key] ??= this.newId(); this.kept(); return { id: this.k.ids[key]!, b: { at: Date.now(), ref, to: null, say: s.map(s => ({ ...s.body, once: s.once, to: null })), send: [] } }; }
   /** The Mac has these, and shows them itself. */
   over(gone: (s: Said) => boolean = () => true) { this.k.said = this.k.said.filter(s => !gone(s)); this.k.sent = []; if (!this.k.said.length) this.k.ids = {}; this.kept(); }

@@ -2,14 +2,14 @@
 import { type Bytes, join } from "../wire/bytes";
 import { AHEAD, type Head, PIECE, type Pipe } from "../wire/session";
 
-type Out = { n: number; head: Head; body: Uint8Array; at: number; done: () => void };
+type Out = { n: number; head: Head; body: Uint8Array; at: number; done: () => void; instead?: () => Head | null };
 export class Talk {
   heard = Date.now(); over = false; private n = 0; private sent = 0; private had = 0; private got = 0; private acked = 0; private urgent: Out[] = []; private bulk: Out[] = []; private going = false; private room: (() => void) | null = null;
   private parts = new Map<number, { head: Head; body: Bytes[] }>(); private turn: Promise<unknown> = Promise.resolve();
   /** `calm`: waits until the line to the relay has room. Messages are taken in one after the other. */
   constructor(readonly pipe: Pipe, private calm: () => Promise<void>, private take: (h: Head, body: Bytes) => Promise<void> | void, private gone: () => void) {}
-  /** Resolves once it is on its way, or the line is over. */
-  say(head: Head, body: Uint8Array = new Uint8Array(0), bulk = false): Promise<void> { if (this.over) return Promise.resolve(); return new Promise(done => { (bulk ? this.bulk : this.urgent).push({ n: ++this.n, head, body, at: 0, done }); void this.go(); }); }
+  /** Resolves once it is on its way, or the line is over. `instead`: what is said in its place, if it isn't to go any more by the time it is its turn. */
+  say(head: Head, body: Uint8Array = new Uint8Array(0), bulk = false, instead?: () => Head | null): Promise<void> { if (this.over) return Promise.resolve(); return new Promise(done => { (bulk ? this.bulk : this.urgent).push({ n: ++this.n, head, body, at: 0, done, instead }); void this.go(); }); }
   /** Resolves once everything that came in so far is taken in. */
   get taken(): Promise<unknown> { return this.turn; }
   /** Everything that was given to it is on its way. */
@@ -18,6 +18,7 @@ export class Talk {
     if (this.going) return; this.going = true;
     for (let o: Out | undefined; !this.over && (o = this.urgent[0] ?? this.bulk[0]); ) {
       while (o.body.length && this.sent - this.had > AHEAD && !this.over) await new Promise<void>(go => (this.room = go)); await this.calm(); if (this.over) break; if (this.urgent[0] && o !== this.urgent[0]) continue;
+      const other = o.at === 0 ? o.instead?.() : null; if (other) { o.head = other; o.body = new Uint8Array(0); }
       const piece = o.body.subarray(o.at, o.at + PIECE), last = o.at + PIECE >= o.body.length; this.sent += piece.length; void this.pipe.say({ n: o.n, ...(o.at === 0 && { h: o.head }), ...(last && { last }) }, piece); o.at += PIECE;
       if (last) { const from = this.urgent[0] === o ? this.urgent : this.bulk; from.shift(); o.done(); }
     }

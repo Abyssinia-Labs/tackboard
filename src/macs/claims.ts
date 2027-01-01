@@ -5,6 +5,7 @@
  */
 import type { Comment, Page, Told } from "../store";
 import type { Macs } from "./macs";
+import { roundOf } from "./shared";
 
 /** How long a comment that is being handed over right now is kept from the other Macs, so they hear of both together. */
 const HANDING = 25_000;
@@ -18,9 +19,9 @@ export class Claims {
   constructor(private m: Macs) { m.store.db.exec("create table if not exists doubt(comment_id integer primary key, was integer not null, key text not null)"); this.known = m.shared.on ? (m.shared.had[m.shared.me.id] ?? 0) : 0; }
 
   private stamp(t: Thing): { gid: string; mac: string; n: number; key: string; phone: boolean; seen: Record<string, number> } | null {
-    const { store, shared } = this.m, page = t.id.startsWith("p"), gid = store.get<{ gid: string }>("select gid from gid where kind=? and id=?", page ? "page" : "comment", page ? t.id.slice(1) : t.id)?.gid, p = gid && store.get<{ mac: string; n: number; val: string; seen: string }>("select mac, n, val, seen from part where gid=? and part=?", gid, page ? "is" : "state"); if (!p) return null; void shared;
-    // Each time somebody is asked is one round, and each round goes to one agent.
-    const v = JSON.parse(p.val), phone = v.phone === "first"; return { gid: gid!, mac: p.mac, n: p.n, seen: JSON.parse(p.seen), phone, key: hash(`${gid} ${page ? `${v.build_id} ${(v.talk as unknown[] | null)?.length ?? 0}` : phone ? "first" : v.asked_at}`) };
+    const { store } = this.m, page = t.id.startsWith("p"), gid = store.get<{ gid: string }>("select gid from gid where kind=? and id=?", page ? "page" : "comment", page ? t.id.slice(1) : t.id)?.gid, p = gid && store.get<{ mac: string; n: number; val: string; seen: string }>("select mac, n, val, seen from part where gid=? and part=?", gid, page ? "is" : "state"); if (!p) return null;
+    // Each time somebody is asked is one round, and each round goes to one agent. Other words, or a new name for whose it is, don't begin one.
+    const round = roundOf(page ? "page" : "comment", page ? "is" : "state", p.val)!, began = store.get<{ mac: string; n: number }>("select mac, n from round where gid=? and key=?", gid, round) ?? p; return { gid: gid!, mac: began.mac, n: began.n, seen: JSON.parse(p.seen), phone: !page && round === "first", key: hash(`${gid} ${round}`) };
   }
   /** Another Mac may know of it. */
   private told(s: { mac: string; n: number; phone: boolean }) { const me = this.m.shared.me.id; return s.phone /* It may have offered it to another Mac first, which fell asleep. */ || s.mac !== me || s.n <= this.known || [...this.m.links.values()].some(l => l.reached >= s.n); }

@@ -61,3 +61,9 @@ two("what a phone left for one Mac arrives, and is on both", async (h, a, b) => 
   await b.s.kill(15); await a.s.kill(15); await until(() => p.guest.line === "away", 6000); await p.guest.leave({ at: Date.now(), ref: REF, to: null, say: [{ board: BASKET, el: "e2", text: "Rounder", once: toText(random(16)), to }], send: [] }); p.end(); await b.s.up(); await a.s.up(); await h.level();
   for (const m of [a, b]) { await until(async () => (await m.design()).comments.length === 1, 6000); const d = await m.design(); expect(d.comments[0].state).toBe("sent"); expect(d.sessions.find((s: any) => s.id === d.comments[0].to_session).task).toBe("Here"); }
 });
+two("what a phone wrote about a board that only the sleeping Mac has waits on the other one, and is there by itself once that wakes up", async (h, a, b) => {
+  await a.draw(); const p = await phone(h, a); await h.connect(); await until(async () => (await phones(b)).length === 1, 5000); await h.level(); await b.s.kill(15); await a.a.call("write", { design: REF, board: "map", name: "Map", width: 390, height: 600, html: "<main><h1>Map</h1></main>" });
+  await talks(p, a); const on = (await p.ask("design", { ref: REF })).boards.find((x: any) => x.slug === "map").id; await a.s.kill(15); await b.s.up(); /* What it leaves is for the Mac it spoke to last. */ await talks(p, b); await b.s.kill(15); await until(() => p.guest.line === "away", 6000);
+  await p.guest.leave({ at: Date.now(), ref: REF, to: null, say: [{ board: `${REF}/map`, on, el: "e2", text: "Wider", once: toText(random(16)), to: null }], send: [] }); await b.s.up(); await until(async () => (await b.get("phones")).unplaced.length === 1, 8000); expect((await b.design()).comments).toEqual([]);
+  await a.s.up(); for (const m of [b, a]) await until(async () => (await m.design()).comments[0]?.msgs[0].text === "Wider", 8000); expect((await b.get("phones")).unplaced).toEqual([]); expect((await b.design()).comments).toHaveLength(1); p.end();
+});

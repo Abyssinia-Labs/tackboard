@@ -16,6 +16,8 @@ export class Both {
   /** What each was told last. */ private said = new Map<string, string>(); private busy = new Set<string>();
   constructor(private phones: Phones, private macs: Macs) { phones.onChange = () => this.tell(); }
   private get book() { return this.phones.book; }
+  /** Something came from another Mac. */
+  arrived() { void this.phones.arrived().catch(e => console.error(e)); }
 
   /** Tells the others what is different. One that is away finds it at the relay. */
   tell() { for (const id of this.macs.links.keys()) this.says(id); }

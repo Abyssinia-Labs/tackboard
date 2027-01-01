@@ -57,6 +57,7 @@ export class Far implements Way {
     }
     if (what === "comment") return this.comment({ ...(b as Words), on: this.meant(refOf(b as Words), b as Words) });
     if (what === "draft" && b.id < 0) { if (!this.box.change({ ...(b as { id: number; boards?: string[] }), ...(b.boards && { on: this.meant(this.box.about(b.id), b) as number[] | undefined }) })) throw refusal({ error: "This is on its way already." }); return {}; }
+    if (what === "draft" && b.boards) { const ref = [...this.views].find(([, v]) => v.comments.some(c => c.id === b.id))?.[0].split(" ")[0]; if (ref) return this.json(what, { ...b, on: this.meant(ref, b) }); }
     if (what === "send") return this.send(b as { design: string; to: [number, number][] });
     if (b.id < 0) throw refusal({ error: `This is on its way already. You can change it once ${this.name} is back.` });
     if (what === "seen" && this.line !== "open") return {};
@@ -72,7 +73,7 @@ export class Far implements Way {
     this.wrote = `${ref} `; for (const f of [...this.pens]) f(); this.changed();
     // Once it is known, only the Mac says what is there: what is sent next goes by that.
     const known = () => { if (this.wrote === `${ref} ` && !this.box.asked(ref)) this.wrote = null; };
-    try { const r = await this.json("comment", { ...b, once }); this.box.went(s, true); known(); return r; } catch (e) {
+    try { const r = await this.json("comment", { ...b, once, at: s.at }); this.box.went(s, true); known(); return r; } catch (e) {
       if (!(e instanceof NoAnswer)) { this.box.drop([s]); known(); this.changed(); throw e; }
       this.box.went(s, false); known(); if (this.line === "open") void this.flush(); return {}; // It is back already, so nothing else would take it along.
     }
@@ -80,16 +81,21 @@ export class Far implements Way {
   /** Over the line while the Mac is there. Otherwise the relay keeps it, locked, and this phone needn't be there when the Mac is back. */
   private async send(b: { design: string; to: [number, number][] }): Promise<unknown> {
     if (this.line === "open" && b.to.every(([id]) => id > 0)) try { return await this.json("send", b); } catch (e) { if (!(e instanceof NoAnswer)) throw e; }
-    const p = this.box.parcel(b.design, b.to); await this.guest.leave(p.b, p.id); this.box.sent(b.to); if (this.line === "open") void this.settle(); return {};
+    const p = this.box.parcel(b.design, b.to); this.box.sending(b.to, true); try { await this.guest.leave(p.b, p.id); } catch (e) { this.box.sending(b.to, false); throw e; } this.box.sent(b.to); if (this.line === "open") void this.settle(); return {};
   }
   private flushing = false;
   /** The Mac is back. What wasn't sent goes there as it is, and what the relay kept is there already. */
   private async flush() {
     if (this.flushing) return; this.flushing = true;
-    try { for (const s of this.box.left().values()) { const p = this.box.unsent(s); await this.guest.leave(p.b, p.id); } await this.settle(); } catch {} finally { this.flushing = false; }
+    try {
+      for (let first = true; this.line === "open"; first = false) {
+        const left = [...this.box.left().values()].map(s => s.filter(s => !this.box.isOut(s))).filter(s => s.length); if (!left.length && !first) break;
+        for (const s of left) { const p = this.box.unsent(s), was = this.box.leaving(s); try { await this.guest.leave(p.b, p.id); } catch (e) { this.box.stayed(was); throw e; } } await this.settle(); // What was changed meanwhile goes after it.
+      }
+    } catch {} finally { this.flushing = false; }
   }
   /** Until the Mac shows them itself, they are shown from here. */
-  private async settle() { const had = this.box.left(), ids = new Set([...had.values()].flat().map(s => s.id)); if (!this.box.empty) await wait(700); this.box.over(s => s.to !== null || s.going === "taken" || ids.has(s.id)); this.changed(); }
+  private async settle() { if (!this.box.empty) await wait(700); this.box.over(s => this.box.isOut(s)); this.changed(); }
 
   hear(on: Heard) { this.ears.add(on); if (this.line === "open") on.change(); return () => { this.ears.delete(on); }; }
   watching(design: number) { this.guest.watch(design); }

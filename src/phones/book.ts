@@ -5,6 +5,7 @@ import { MAIL_AGE } from "../wire/session";
 import type { Group } from "../caller";
 import type { Store } from "../store";
 import type { Unplaced } from "./allowed";
+import type { Kept, Later } from "./mail";
 
 /**
  * `psk` is what only it and your Macs know. `hash` is for the relay, and of a token that no Mac ever sees. `group`: where it is at the
@@ -87,13 +88,15 @@ export class Book {
   /** Runs inside the change that it is part of. False: it was here before. */
   firstTime(mail: string): boolean { this.run("delete from had_mail where at<?", Date.now() - 2 * MAIL_AGE); if (this.had(mail)) return false; this.run("insert into had_mail values(?,?)", mail, Date.now()); return true; }
 
-  /** Which comment something with this number became, and with which words, for when more is said about it by that number. */
-  became(once: string, comment: number, words: string) { this.run("delete from had_comment where at<?", Date.now() - 2 * MAIL_AGE); this.run("insert into had_comment(once, comment_id, words, at) values(?1,?2,?3,?4) on conflict do update set comment_id=?2, words=?3, at=?4", once, comment, words, Date.now()); }
+  /** Which comment something with this number became, and with which words, for when more is said about it by that number. `as`: which boards it was about, and whether it was a note, as the phone said it. */
+  became(once: string, comment: number, words: string, as: string | null = null) { this.run("delete from had_comment where at<?", Date.now() - 2 * MAIL_AGE); this.run("insert into had_comment(once, comment_id, words, at, as_said) values(?1,?2,?3,?4,?5) on conflict do update set comment_id=?2, words=?3, at=?4, as_said=coalesce(?5,as_said)", once, comment, words, Date.now(), as); }
   is(once: string): { id: number; words: string } | null { return this.store.get<{ id: number; words: string }>("select comment_id id, words from had_comment where once=?", once); }
 
   /** What was said on a phone and found no place here. It is kept until the person has seen it. */
-  get unplaced(): (Unplaced & { id: string; from: string })[] { return this.read("unplaced") ?? []; }
-  lose(u: Unplaced, from: string) { this.write("unplaced", [...this.unplaced, { ...u, id: toText(random(8)), from }]); }
+  get unplaced(): (Unplaced & { id: string; from: string; /** It waits for something from another Mac. */ keep?: Kept })[] { return this.read("unplaced") ?? []; }
+  lose(u: Unplaced, from: string, keep?: Kept) { this.write("unplaced", [...this.unplaced, { ...u, id: toText(random(8)), from, ...(keep && { keep }) }]); }
+  /** Comments that a phone sent and that aren't here yet. */
+  get later(): Later[] { return this.read("later") ?? []; } set later(all: Later[]) { this.write("later", all.length ? all : null); }
   seenUnplaced(id: string) { const left = this.unplaced.filter(u => u.id !== id); this.write("unplaced", left.length ? left : null); }
 
   get awake(): boolean { return this.read("awake") === true; } set awake(on: boolean) { this.write("awake", on || null); }
