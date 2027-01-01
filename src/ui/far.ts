@@ -56,7 +56,7 @@ export class Far implements Way {
       return here();
     }
     if (what === "comment") return this.comment({ ...(b as Words), on: this.meant(refOf(b as Words), b as Words) });
-    if (what === "draft" && b.id < 0) { const had = this.box.words(b.id); if (had && typeof b.text === "string") this.mustFit({ ...had, text: b.text }); if (!this.box.change({ ...(b as { id: number; boards?: string[] }), ...(b.boards && { on: this.meant(this.box.about(b.id), b) as number[] | undefined }) })) throw refusal({ error: `${this.name} may have this already. You can change it once it’s there.` }); return {}; }
+    if (what === "draft" && b.id < 0) { const had = this.box.words(b.id), on = b.boards && { on: this.meant(this.box.about(b.id), b) as number[] | undefined }; if (had && !b.delete) this.mustFit({ ...had, ...(typeof b.text === "string" && { text: b.text }), ...(b.boards && { boards: b.boards, ...on }) }); if (!this.box.change({ ...(b as { id: number; boards?: string[] }), ...on })) throw refusal({ error: `${this.name} may have this already. You can change it once it’s there.` }); return {}; }
     if (what === "draft" && b.boards) { const ref = [...this.views].find(([, v]) => v.comments.some(c => c.id === b.id))?.[0].split(" ")[0]; if (ref) return this.json(what, { ...b, on: this.meant(ref, b) }); }
     if (what === "send") return this.send(b as { design: string; to: [number, number][] });
     if (b.id < 0) throw refusal({ error: `This is on its way already. You can change it once ${this.name} is back.` });
@@ -83,7 +83,7 @@ export class Far implements Way {
   private async send(b: { design: string; to: [number, number][] }): Promise<unknown> {
     if (this.line === "open" && b.to.every(([id]) => id > 0)) try { return await this.json("send", b); } catch (e) { if (!(e instanceof NoAnswer)) throw e; }
     // All of them are held until the last has gone, or what goes along by itself meanwhile would take some away from here.
-    this.box.sending(b.to, true); try { for (const to of this.box.apart(b.to, ([id]) => this.box.words(id))) { const p = this.box.parcel(b.design, to); await this.guest.leave(p.b, p.id); this.box.sent(to); } } catch (e) { this.box.sending(b.to, false); throw e; } if (this.line === "open") void this.settle(); return {};
+    this.box.sending(b.to, true); try { for (const to of this.box.apart(b.to, ([id]) => this.box.words(id))) { const p = this.box.parcel(b.design, to); this.box.fix(to); await this.guest.leave(p.b, p.id); this.box.sent(to); } } catch (e) { this.box.sending(b.to, false); throw e; } if (this.line === "open") void this.settle(); return {};
   }
   private flushing = false;
   /** The Mac is back. What wasn't sent goes there as it is, and what the relay kept is there already. */

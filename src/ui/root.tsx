@@ -52,7 +52,7 @@ let passed: Passed = new Map();
 export function Root() {
   const [route, setRoute] = useState(readRoute), [v, setV] = useState<View | null>(null), [wrong, setWrong] = useState<string | null>(null), [note, setNote] = useState<Said | null>(null), [lost, setLost] = useState(false), [away, setAway] = useState<{ ref: string; name: string } | null>(null), [all, setAll] = useState<Overview | null>(null), [fresh, setFresh] = useState(false), [unsent, offerSend] = useState<Unsent | null>(null);
   const macs = useMacs(), late = comingAt(macs?.m, route.ref); const asleep = way.useAsleep(), now = useRef(route); now.current = route; if (!route.ref && passed.size) passed = new Map();
-  const say = useCallback<Say>((text, undo) => { setNote(n => ({ key: (n?.key ?? 0) + 1, text, undo })); }, []);
+  const say = useCallback<Say>((text, undo, always) => { setNote(n => ({ key: (n?.key ?? 0) + 1, text, undo, always })); }, []);
   const go = useCallback((r: Partial<Route>, replace = false) => { const next = { ...now.current, ...r }; next.board ||= null; now.current = next; history[replace ? "replaceState" : "pushState"](null, "", way.href(urlOf(next))); setRoute(next); }, []);
   useEffect(() => { const f = () => { now.current = readRoute(); setRoute(now.current); }; addEventListener("popstate", f); return () => removeEventListener("popstate", f); }, []);
 
@@ -79,7 +79,7 @@ export function Root() {
   const [, tick] = useState(0); useEffect(() => { if (!v?.boards.some(b => Date.now() - b.at < DRAWING)) return; const t = setTimeout(() => tick(x => x + 1), 3000); return () => clearTimeout(t); });
 
   const act = useCallback<App["act"]>(async (path, body, said, refused) => { try { const r = await api<{ decision?: number } | null>(path, body); await loadNow(); const words = typeof said === "function" ? said(r) : said; if (words || r?.decision) say(words ?? "Done.", r?.decision); return true; } catch (e) { if (!refused?.(e as Error)) wrongly(e); return false; } }, []);
-  const wrongly = (e: unknown) => say(e instanceof TypeError ? way.unreached(e) : (e as Error).message);
+  const wrongly = (e: unknown) => (e instanceof TypeError ? say(way.unreached(e)) : /* This page said no by itself, so its Mac needn't be there. */ say((e as Error).message, undefined, true));
   /** Takes back one decision, or the last one on this design if it was made in the last hour, and shows the board it was on, unless you are writing. */
   const undo = useCallback(async (id?: number) => {
     try {
@@ -110,12 +110,12 @@ export function Root() {
       : wrong && !v && late ? <div class="empty"><h1>{late.name} is on its way</h1><p>{late.here ? `It comes from ${late.from}, and shows up here by itself.` : `It isn’t here yet. It comes when ${late.from} is back.`}</p><button type="button" class="btn main" onClick={() => go({ ...HOME })}>See every design</button></div>
       : wrong && !v ? <div class="empty"><h1>That design isn’t here</h1><p>{wrong}</p><button type="button" class="btn main" onClick={() => go({ ...HOME })}>See every design</button></div>
       : app && v && `${v.project.slug}/${v.design.slug}` === route.ref ? <Ctx.Provider value={app}><Design key={route.ref} /></Ctx.Provider> : way.Nothing && <way.Nothing />}
-    <div class="corner" aria-live="polite">{way.Corner && <way.Corner unsent={unsent} />}{lost ? <div class="slip">Tackboard stopped. Waiting for it to come back.</div> : note && !(asleep && !note.undo) && <Notice key={note.key} note={note} undo={back} close={() => setNote(n => (n === note ? null : n))} />}<AskFirst />{/* Loading the page again would lose the design while its Mac is away. */ !asleep && <Update />}</div>
+    <div class="corner" aria-live="polite">{way.Corner && <way.Corner unsent={unsent} />}{lost ? <div class="slip">Tackboard stopped. Waiting for it to come back.</div> : note && !(asleep && !note.undo && !note.always) && <Notice key={note.key} note={note} undo={back} close={() => setNote(n => (n === note ? null : n))} />}<AskFirst />{/* Loading the page again would lose the design while its Mac is away. */ !asleep && <Update />}</div>
     <Keys />
   </MacsCtx.Provider></Does.Provider>;
 }
 
-type Said = { key: number; text: string; /** What it is about can be taken back. */ undo?: number | (() => void) };
+type Said = { key: number; text: string; /** What it is about can be taken back. */ undo?: number | (() => void); /** Also while the Mac is away. */ always?: boolean };
 /** Says what happened and leaves by itself, but not while you point at it or are on its button. */
 function Notice({ note, undo, close }: { note: Said; undo: (what: number | (() => void)) => void; close: () => void }) {
   const [held, hold] = useState(false);

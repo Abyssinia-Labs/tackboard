@@ -271,7 +271,7 @@ export function boxOf(e: Element): Box { const r = e.getBoundingClientRect(); re
 
 export type App = { v: View; /** The same as soon as anything you did is in it, for what goes on after that. */ now: () => View; route: Route; go: (r: Partial<Route>, replace?: boolean) => void; /** `said` is what the page says when it worked. A decision can be undone from there. */ act: (path: string, body: object, said?: string | ((r: any) => string), /** Gives its own answer to a refusal, and then returns true. */ refused?: (e: Error & { taken?: boolean }) => boolean) => Promise<boolean>; say: Say; undo: (id?: number) => void; /** What isn’t sent yet, for the corner. */ offerSend: (u: Unsent | null) => void };
 /** Says something in the corner. What it is about can be taken back from there: a decision, by its number, or something only this page knows of. */
-export type Say = (text: string, undo?: number | (() => void)) => void;
+export type Say = (text: string, undo?: number | (() => void), /** Also while the Mac is away. */ always?: boolean) => void;
 /** Shows a board, or all of them for null, unless it is what you are looking at. */
 export function show(go: App["go"], ref: string, board: string | null) { const to = { ...HOME, ref, board }; if (urlOf(readRoute()) !== urlOf(to)) go(to); }
 export const Ctx = createContext<App>(null!);

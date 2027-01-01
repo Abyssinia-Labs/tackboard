@@ -51,3 +51,11 @@ test("what is sent while it is being left anyway goes to its agent, all of it", 
   // All that goes along by itself has arrived, and is cleared away here, before the first of what is sent has.
   p.open(); await Bun.sleep(20); const sent = p.far.api("send", { design: REF, to: ids.map(id => [id, 9]) }); for (let i = 0; i < 10; i++) { await Bun.sleep(10); for (const g of go.splice(0)) g.sent ? go.push(g) : g.ok(); } await Bun.sleep(900); for (let i = 0; i < 10; i++) { await Bun.sleep(10); for (const g of go.splice(0)) g.ok(); } await sent; for (const c of "abcd") expect(p.left.flatMap(l => l.b.say).some((s: any) => s.text[0] === c && s.to === 9), c).toBe(true);
 }, 10_000);
+test("a draft that gets more boards than the relay takes in one piece is refused, and what was written before still goes", async () => {
+  const p = phone(), slug = (i: number) => `a-board-with-quite-a-long-name-that-goes-on-for-a-while-${i}`.padEnd(90, "x"); (p.far as any).views.set(`${REF} `, { boards: Array.from({ length: 100 }, (_, i) => ({ id: i, slug: slug(i) })), comments: [] });
+  await p.far.api("comment", { design: REF, boards: [slug(0)], text: "字".repeat(19_000) }); const id = JSON.parse(p.kept()!).said[0].id; await expect(p.far.api("draft", { id, boards: Array.from({ length: 100 }, (_, i) => slug(i)) })).rejects.toThrow("too long"); await p.far.api("draft", { id, boards: [slug(1)] }); await p.far.api("comment", { design: REF, boards: [slug(0)], text: "Short" });
+  p.open(); await Bun.sleep(900); expect(p.left.flatMap(l => l.b.say.map((s: any) => [s.text.length, s.boards]))).toEqual([[19_000, [slug(1)]], [5, [slug(0)]]]);
+}, 10_000);
+test("what was never offered to a Mac can be changed again when the sending broke off before it", async () => {
+  const p = phone(), ids: number[] = []; for (const c of "abcd") ids.push(await add(p, c.repeat(18_000))); p.o.broken = true; await expect(p.far.api("send", { design: REF, to: ids.map(id => [id, 9]) })).rejects.toThrow("No relay"); await expect(p.far.api("draft", { id: ids[0], text: "Other" })).rejects.toThrow("may have this"); await p.far.api("draft", { id: ids[3], text: "Other" }); expect(JSON.parse(p.kept()!).said.map((s: any) => s.body.text.slice(0, 5))).toEqual(["aaaaa", "bbbbb", "ccccc", "Other"]);
+}, 10_000);

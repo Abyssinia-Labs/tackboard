@@ -42,8 +42,10 @@ export class Outbox {
   leaving(all: Said[]) { for (const s of all) s.fixed = true; this.kept(); }
   /** The relay has them. If the page is closed before that is known, they are left again, and the Mac still takes each once. */
   leftIt(all: Said[]) { for (const s of all) s.out = true; this.kept(); }
-  /** What is being sent can't be changed until that is done. */
-  sending(to: [number, number][], on: boolean) { for (const [id] of to) { const s = this.k.said.find(s => s.id === id); if (s && s.to === null) { if (on) { s.going = "asked"; s.fixed = true; } else delete s.going; } } this.kept(); }
+  /** From now on the Mac may have these. */
+  fix(to: [number, number][]) { for (const [id] of to) { const s = this.k.said.find(s => s.id === id); if (s) s.fixed = true; } this.kept(); }
+  /** What is being sent can't be changed until that is done. What never went can be again, when it couldn't be. */
+  sending(to: [number, number][], on: boolean) { for (const [id] of to) { const s = this.k.said.find(s => s.id === id); if (s && s.to === null) { if (on) s.going = "asked"; else delete s.going; } } this.kept(); }
   /** Whether the Mac still has to answer about one of this design. */
   asked(ref: string) { return this.k.said.some(s => s.ref === ref && s.going === "asked"); }
   /** What the Mac has, but may not have shown yet. */

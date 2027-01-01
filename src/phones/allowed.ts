@@ -36,12 +36,12 @@ const comment = (b: With) => ({ design: word(b.design), boards: names(b.boards),
  * `lost`: what it is about isn't on any screen of this Mac. `away`: some of it isn't here yet, or can't be known here, and then
  * nothing is guessed.
  */
-function placed(store: Store, b: With): With & { lost?: boolean; away?: boolean } {
+function placed(store: Store, b: With): With & { lost?: boolean; away?: boolean; /** Of several, those that were moved to another design since. */ also?: number[] } {
   if (b.on === undefined) return b; const all = Array.isArray(b.on); if (all ? (b.on as unknown[]).includes(null) : b.on === null) return { ...b, board: undefined, boards: undefined, lost: true, away: true }; const ids = (all ? b.on as unknown[] : [b.on]).filter((x): x is number => Number.isFinite(x)), all_ = ids.flatMap(id => store.get<{ d: number }>("select design_id d from board where id=?", id)?.d ?? []);
   // One of them may have been moved since. What is said about several stays with the others, as it does when the Mac has it by then.
   const design = all_.find(d => d === said(() => store.resolve(word(b.design) ?? "").design.id)) ?? all_[0];
   if (design === undefined) return { ...b, board: undefined, boards: undefined, lost: true }; const there = store.boards(design).filter(x => ids.includes(x.id)), at = store.nowAt("design", design)!;
-  return { ...b, design: at, board: !all && there.length ? `${at}/${there[0]!.slug}` : undefined, boards: all && there.length ? there.map(x => x.slug) : undefined, lost: !there.length };
+  return { ...b, design: at, board: !all && there.length ? `${at}/${there[0]!.slug}` : undefined, boards: all && there.length ? there.map(x => x.slug) : undefined, lost: !there.length, ...(all && there.length && { also: ids.filter(id => !there.some(x => x.id === id) && !!store.get("select 1 from board where id=? and design_id<>?", id, design)) }) };
 }
 
 /** A phone that didn't hear the answer says the same thing again, under the same number. */
@@ -60,7 +60,7 @@ export function allowed({ store, acts, numbers, ...at }: Service): (what: unknow
     board: async b => html(at.board(word(b.hash) ?? "")), use: async b => html(await at.use(word(b.hash) ?? "")),
     picture: async b => file(await at.picture(word(b.name) ?? "")), image: async b => file(at.image(word(b.name) ?? "")),
     seen: async b => (number(b.board) === undefined ? json({}) : act("seen", { board: number(b.board), rev: number(b.rev) })),
-    comment: async b => { const once = onceOf(b); if (once && (at.before.had(once) || numbers.isThrown(b))) return json({}); const p = placed(store, b); if (p.lost) throw new UserError("That board isn’t there any more, or not yet on the Mac that answered. Your comment wasn’t saved."); const c = comment(p); /* In the same change, so another Mac hears of both together. */ return json(numbers.gave(await acts.comment!({ ...c, made: (id: number) => { if (once) { at.before.firstTime(once); at.before.became(once, id, c.text.trim()); } } }))); },
+    comment: async b => { const once = onceOf(b); if (once && (at.before.had(once) || numbers.isThrown(b))) return json({}); const p = placed(store, b); if (p.lost) throw new UserError("That board isn’t there any more, or not yet on the Mac that answered. Your comment wasn’t saved."); const c = comment(p); /* In the same change, so another Mac hears of both together. */ return json(numbers.gave(await acts.comment!({ ...c, made: (id: number) => { if (p.also?.length) store.isAlsoAbout(id, p.also); if (once) { at.before.firstTime(once); at.before.became(once, id, c.text.trim()); } } }))); },
     draft: async was => { const b = was.boards === undefined || was.on === undefined ? was : placed(store, was), c = b !== was && store.get<{ d: number }>("select design_id d from comment where id=?", number(was.id) ?? 0); if (b.lost || (c && (store.nowAt("design", c.d) !== b.design || (b.boards as string[]).length < (was.on as unknown[]).length))) throw new UserError("One of these boards isn’t there any more, or not yet on the Mac that answered. Nothing was changed."); return act("draft", { id: number(b.id), ...(b.text !== undefined && { text: text(b.text) }), ...(b.to !== undefined && { to: to(b.to) }), ...(typeof b.note === "boolean" && { note: b.note }), ...(b.boards !== undefined && { boards: names(b.boards) }), ...(b.delete === true && { delete: true }) }); },
     reply: b => act("reply", { id: number(b.id), text: text(b.text), hold: b.hold === true }),
     "take-back": b => act("take-back", { id: number(b.id) }),
@@ -108,7 +108,7 @@ export function take(store: Store, b: Partial<Left>, before: Before, lose: (u: U
     const c = said(() => comment(raw)), on = c?.boards ? null : at(raw.board), home = on ?? at(raw.design) ?? at(b.ref), away = home && store.archived(home.project.id, home.design.id), board = on?.board && !store.archived(on.project.id, on.design.id, on.board.id) ? on.board : null;
     const about = c && { text: c.text, to: null, state: c.note ? "note" as const : "waiting" as const }; let made: { id: number } | null = null;
     if (c && about && home && !away) {
-      const { design } = home; if (c.boards) made = said(() => store.commentAll(design, c.boards!, about));
+      const { design } = home; if (c.boards) { made = said(() => store.commentAll(design, c.boards!, about)); if (made && raw.also?.length) store.isAlsoAbout(made.id, raw.also); }
       if (board) made = said(() => store.comment(design, board, { ...about, el: c.el, rect: c.el ? undefined : c.rect, trail: c.trail, built: c.built })) ?? said(() => store.comment(design, board, { ...about, rect: c.rect ?? { x: 0, y: 0, w: board.w, h: board.h } }));
       made ??= said(() => store.commentAll(design, store.boards(design.id).map(b => b.slug), about));
     }
