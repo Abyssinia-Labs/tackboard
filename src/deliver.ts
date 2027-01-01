@@ -85,7 +85,7 @@ export class Deliver {
   /** Why the last try failed, for the person to see. */
   private readonly failed = new Map<number, string>();
   /** The same, also when a thread may have something and nobody knows. That stays so until its agent took it, whatever else gets there. */
-  why(session: number): string | null { return this.failed.get(session) ?? (this.store.maybes(session).length ? "T3 Code may have the message, and nobody knows." : null); }
+  why(session: number): string | null { return this.failed.get(session) ?? null; }
   /** Told when a session turns out to be reachable or not, which nothing in the store shows. */
   onReach: (session: number) => void = () => {};
   constructor(private store: Store, private codex = process.env.TACKBOARD_CODEX, private t3 = new T3(), /** How soon a thread that can't take anything now is looked at again, at first. */ private every = 4000) {

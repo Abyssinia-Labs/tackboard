@@ -178,7 +178,7 @@ export function reachLine(v: Sessions, to: number | null, at = Date.now()): stri
     case "now": return s?.held === "asks" ? "It waits for your answer in T3 Code, and gets this after that." : null;
     case "soon": return "It’s here, and sees this when it next looks.";
     case "later": return `${NEAR[reachOf(live[0], at)] > NEAR.soon ? "No agent can get this right now. " : ""}It sees this when it next looks.`;
-    case "failed": return s?.held === "closed" ? "T3 Code is closed. It gets this when that’s open again." : "It couldn’t be reached last time. It gets this when it next uses Tackboard.";
+    case "failed": return s?.held === "closed" ? "T3 Code is closed. It gets this when that’s open again." : s?.via === "t3" ? "It couldn’t be reached last time. Tackboard tries again by itself." : "It couldn’t be reached last time. It gets this when it next uses Tackboard.";
     case "gone": return "That session isn’t here any more. Choose who gets this.";
   }
 }
@@ -192,7 +192,7 @@ export function fateOf(c: Pick<Comment, "state" | "handed_at"> & { maybe?: strin
   if (c.handed_at) return { says: "has this.", stuck: false };
   if (s?.held === "closed" && r === "failed") return { says: "gets this when T3 Code is open again.", stuck: true };
   if (r === "now" && s?.held) return s.held === "asks" ? { says: "gets this once you’ve answered it in T3 Code.", stuck: true } : { says: "gets this when it next looks, or once its turn is over.", stuck: false };
-  return r === "failed" ? { says: "couldn’t be reached. It gets this when it next uses Tackboard.", stuck: true } : { says: r === "now" ? "is getting this." : "sees this when it next looks.", stuck: false };
+  return r === "failed" ? { says: `couldn’t be reached. ${s?.via === "t3" ? "Tackboard tries again by itself." : "It gets this when it next uses Tackboard."}`, stuck: true } : { says: r === "now" ? "is getting this." : "sees this when it next looks.", stuck: false };
 }
 /** Who a comment goes to unless the person says otherwise: whoever drew this board if it's here, else whoever gets it first. */
 export function defaultTo(v: Sessions, b: { by: number | null }, at = Date.now()): number | null {
