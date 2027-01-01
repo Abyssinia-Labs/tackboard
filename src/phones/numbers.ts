@@ -3,6 +3,7 @@
  * to another in a minute. So outside, a thing's number is made from the ID that it has on every Mac. While there is only one Mac, its
  * own numbers go out as they are.
  */
+import { UserError } from "../config";
 import type { Shared } from "../macs/shared";
 import type { Kind } from "../macs/things";
 import type { Event, Store } from "../store";
@@ -11,6 +12,7 @@ import type { Ask } from "./list";
 
 /** Every number from here on is one that is the same on each Mac. */
 const FIRST = 2 ** 48;
+const AFAR = "That agent isn’t known on the Mac that answered yet. Try again in a moment.";
 type View = ReturnType<Store["view"]>; type Decided = ReturnType<Store["decided"]>; type Overview = ReturnType<Store["overview"]>;
 
 export class Numbers {
@@ -25,13 +27,16 @@ export class Numbers {
   }
   /** What a phone asks, in this Mac's own numbers. */
   asked(what: Ask, b: Record<string, unknown>, own: boolean): Record<string, unknown> {
-    const to = (x: unknown) => (x === null || x === undefined ? x : this.in("session", x, own)), id = what === "undo" ? "decision" : "comment";
-    return { ...b, ...("id" in b && { id: this.in(id, b.id, own) }), ...("board" in b && what === "seen" && { board: this.in("board", b.board, own) }), ...("to" in b && { to: Array.isArray(b.to) ? this.pairs(b.to, own) : to(b.to) }) };
+    // Nobody gets it if it goes to an agent that this Mac hasn't heard of, so the phone hears that.
+    const to = (x: unknown) => { const s = x === null || x === undefined ? x : this.in("session", x, own); if (s === null && x !== null && what !== "comment") throw new UserError(AFAR); return s; }, id = what === "undo" ? "decision" : "comment";
+    return { ...b, ...("id" in b && { id: this.in(id, b.id, own) }), ...("board" in b && what === "seen" && { board: this.in("board", b.board, own) }), ...("to" in b && { to: Array.isArray(b.to) ? this.pairs(b.to, own, true) : to(b.to) }), ...("on" in b && { on: this.boards(b.on, own) }) };
   }
-  private pairs = (x: unknown[], own: boolean) => x.slice(0, 500).flatMap(p => { if (!Array.isArray(p)) return []; const c = this.in("comment", p[0], own), s = this.in("session", p[1], own); return c === null || s === null ? [] : [[c, s] as [number, number]]; });
+  /** The boards that a comment is about, whatever their addresses are by now. Null: it isn't here. Undefined: this phone can't say. */
+  private boards(on: unknown, own: boolean): number | null | (number | null)[] | undefined { const one = (x: unknown) => (typeof x !== "number" || (x < FIRST && !own) ? undefined : this.in("board", x, own)); if (!Array.isArray(on)) return one(on); const all = on.slice(0, 500).map(one); return all.some(x => x === undefined) ? undefined : (all as (number | null)[]); }
+  private pairs = (x: unknown[], own: boolean, sure = false) => x.slice(0, 500).flatMap(p => { if (!Array.isArray(p)) return []; const c = this.in("comment", p[0], own), s = this.in("session", p[1], own); if (sure && s === null) throw new UserError(AFAR); return c === null || s === null ? [] : [[c, s] as [number, number]]; });
   /** What a phone left while no Mac was awake. Who gets something that isn't known here is left open, so the person sees that it wasn't sent. */
   left(b: Partial<Left>, own: boolean): Partial<Left> {
-    const to = (x: unknown) => this.in("session", x, own); return { ...b, to: to(b.to), ...(Array.isArray(b.say) && { say: b.say.map(s => (s && typeof s === "object" ? { ...s, to: to(s.to) } : s)) }), ...(Array.isArray(b.send) && { send: this.pairs(b.send, own) }) };
+    const to = (x: unknown) => this.in("session", x, own); return { ...b, to: to(b.to), ...(Array.isArray(b.say) && { say: b.say.map(s => (s && typeof s === "object" ? { ...s, to: to(s.to), on: this.boards((s as { on?: unknown }).on, own) } : s)) }), ...(Array.isArray(b.send) && { send: this.pairs(b.send, own) }) };
   }
   private who = (w: string) => { const s = /^s(\d+)$/.exec(w); return s ? `s${this.out("session", Number(s[1]))}` : w; };
   /** "c12" and the like, as the list of what was decided calls things. */

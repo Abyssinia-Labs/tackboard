@@ -65,6 +65,12 @@ test("versions that were closed keep a moved board as it was, there and back", a
   await move(`${D}/one`, { design: D }); expect(s.boards(d.id, 1).map(b => [b.slug, b.hash])).toEqual(was); expect(s.boards(d.id, 2).map(b => b.slug)).toEqual(["two"]); expect(s.boards(d.id).map(b => [b.slug, b.rev])).toEqual([["one", 2], ["two", 1]]); expect(s.boards(g.id, 1).map(b => b.slug)).toEqual(["card", "one"]);
   expect(s.get("select 1 from board where slug=''")).toBeNull(); await draw("one", { base: 2, html: HTML }); expect(s.head(s.resolve(`${D}/one`).board!.id).rev).toBe(3);
 });
+test("what was drawn on the board that stayed for a closed version isn't lost when the moved one comes back", async () => {
+  const g = await other(); await draw("card", {}, g); await draw("two"); await s.tx(() => s.closeVersion(d, "Without")); await draw("one"); await s.tx(() => s.closeVersion(d, "With")); await move(`${D}/one`, { design: "loaf/gift-cards" }); await s.tx(() => s.goOnFrom(d, 2));
+  // Another agent goes on with each of them.
+  const by = (await s.tx(() => s.session("claude", "t2"))).id, drawn = (x: Design, text: string) => s.tx(() => s.write(x, { board: "one", html: HTML.replace("Hi", text), base: s.head(s.resolve(`loaf/${x.slug}/one`).board!.id).rev }, by)); await drawn(d, "Here"); const n = s.openVersion(d.id), has = () => s.boards(d.id, n).map(b => b.hash).sort(), was = has(); expect(was).toHaveLength(2);
+  await s.tx(() => s.closeVersion(d, "Drawn on")); await s.tx(() => s.goOnFrom(d, 1)); for (const t of ["Gift", "Gifts", "Given"]) await drawn(g, t); await move("loaf/gift-cards/one", { design: D }); expect(has()).toEqual(was);
+});
 test("a new group is made for a board, and what can't be done says why", async () => {
   for (const b of ["one", "two"]) await draw(b); const r = await move(`${D}/one`, { name: "Order page two" }); expect(r).toEqual({ ref: "loaf/order-page-two/one", design: "Order page two" });
   await expect(move(`${D}/two`, { name: "order page" })).rejects.toThrow("already a group"); await expect(move(`${D}/two`, { name: " " })).rejects.toThrow("name"); await expect(move(D, { name: "x" })).rejects.toThrow("which board");

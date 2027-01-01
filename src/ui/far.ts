@@ -55,8 +55,8 @@ export class Far implements Way {
       try { await Promise.race([asked, written]); } catch (e) { if (!(e instanceof NoAnswer) || !this.views.has(at)) throw e; } finally { off(); asked.catch(() => {}); }
       return here();
     }
-    if (what === "comment") return this.comment(b as Words);
-    if (what === "draft" && b.id < 0) { if (!this.box.change(b as { id: number })) throw refusal({ error: "This is on its way already." }); return {}; }
+    if (what === "comment") return this.comment({ ...(b as Words), on: this.meant(refOf(b as Words), b as Words) });
+    if (what === "draft" && b.id < 0) { if (!this.box.change({ ...(b as { id: number; boards?: string[] }), ...(b.boards && { on: this.meant(this.box.about(b.id), b) as number[] | undefined }) })) throw refusal({ error: "This is on its way already." }); return {}; }
     if (what === "send") return this.send(b as { design: string; to: [number, number][] });
     if (b.id < 0) throw refusal({ error: `This is on its way already. You can change it once ${this.name} is back.` });
     if (what === "seen" && this.line !== "open") return {};
@@ -64,6 +64,8 @@ export class Far implements Way {
   }
   /** What was just written on, as in `views`. That design is shown from here once, without asking the Mac, which may be asleep. */
   private wrote: string | null = null; private pens = new Set<() => void>(); private n = 0; private shownTo = new Map<string, number>();
+  /** Which boards these are on the screen now. */
+  private meant(ref: string, b: Pick<Words, "board" | "boards">): Words["on"] { const all = this.views.get(`${ref} `)?.boards, id = (slug?: string) => all?.find(x => x.slug === slug)?.id; if (!b.boards) return id(b.board?.split("/")[2]); const ids = b.boards.map(id); return ids.includes(undefined) ? undefined : (ids as number[]); }
   /** It shows at once. Whether the Mac fell asleep is only known after some seconds, and until then it would look lost. */
   private async comment(b: Words): Promise<unknown> {
     const once = toText(random(16)), ref = refOf(b), had = (this.views.get(`${ref} `)?.comments ?? []).filter(c => c.msgs[0]?.text === b.text.trim()).map(c => c.id), s = this.box.add(b, once, { going: this.gone ? undefined : "asked", had }); if (this.gone) return {};

@@ -58,7 +58,9 @@ As soon as a page is there, and before you go on to the next, take a picture of 
   return out.join("\n\n");
 }
 
-type Waiter = { done: (text: string | null) => void };
+type Waiter = { done: (text: string | null) => void; /** What is handed over stays handed over, so it isn't given up in the middle of that. */ hold: () => void; got?: Got };
+/** What somebody who waited was told about. */
+export type Got = { comments: Set<number>; boards: Set<number> };
 
 export class Deliver {
   private waiters = new Map<number, Waiter>();
@@ -97,7 +99,7 @@ export class Deliver {
     // Asking another Mac takes a moment, and something may have been changed or taken back by then.
     if (this.stopping) return; const same = <T extends { updated: number }>(now: T[], key: (x: T) => number, had: T[]) => now.filter(x => had.some(y => key(y) === key(x) && y.updated === x.updated)); cs = same(this.fresh(session), c => c.id, cs); ps = same(this.build(session), p => p.board_id, ps);
     const w = this.waiters.get(session); if (!cs.length && !ps.length && !this.stops(session) && !(w && this.store.passedFrom(session).length)) return;
-    if (w) { this.waiters.delete(session); const said = this.words(cs, ps); if (said) await this.told(cs, ps); w.done([said, this.passed(session)].filter(Boolean).join("\n\n")); return; }
+    if (w) { this.waiters.delete(session); w.hold(); for (const c of cs) w.got?.comments.add(c.id); for (const p of ps) w.got?.boards.add(p.board_id); const said = this.words(cs, ps); if (said) await this.told(cs, ps); w.done([said, this.passed(session)].filter(Boolean).join("\n\n")); return; }
     const s = this.store.get<Session>("select * from session where id=?", session);
     if (s?.harness !== "codex" || !s.ext_id) return;
     this.busy.add(session); const off = this.stops(session) ? this.leave(session) : null, text = [this.words(cs, ps), off?.text].filter(Boolean).join("\n\n");
@@ -112,10 +114,10 @@ export class Deliver {
   }
 
   /** Waits for the next comments. A newer waiter for the same session takes over from an older one. */
-  wait(session: number, ms: number, signal?: AbortSignal): Promise<string | null> {
+  wait(session: number, ms: number, signal?: AbortSignal, got?: Got): Promise<string | null> {
     this.waiters.get(session)?.done(null);
     return new Promise(resolve => {
-      const w: Waiter = { done: text => { clearTimeout(timer); if (this.waiters.get(session) === w) this.waiters.delete(session); this.left(session); resolve(text); } };
+      const w: Waiter = { done: text => { clearTimeout(timer); if (this.waiters.get(session) === w) this.waiters.delete(session); this.left(session); resolve(text); }, hold: () => clearTimeout(timer), got };
       const timer = setTimeout(() => w.done(null), Math.min(ms, 2 ** 31 - 1));
       signal?.addEventListener("abort", () => w.done(null), { once: true });
       this.waiters.set(session, w); this.came(session);

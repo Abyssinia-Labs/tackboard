@@ -5,7 +5,7 @@
 import type { Overview, View } from "./lib";
 
 /** A comment as the page hands it in. */
-export type Words = { board?: string; design?: string; boards?: string[]; el?: string; rect?: { x: number; y: number; w: number; h: number }; text: string; note?: boolean; trail?: any; built?: any };
+export type Words = { board?: string; design?: string; boards?: string[]; /** The same boards by their numbers, which stay when an address goes to another one. */ on?: number | number[]; el?: string; rect?: { x: number; y: number; w: number; h: number }; text: string; note?: boolean; trail?: any; built?: any };
 /** `once`: the Mac takes it one time, however often it comes. `to`: it was sent, and this session gets it. */
 export type Said = { id: number; ref: string; once: string; at: number; body: Words; to: number | null; /** The Mac was asked to take it and hasn't answered yet, or has it and hasn't shown it yet. */ going?: "asked" | "taken"; /** Comments with the same words that were there before. */ had?: number[] };
 /** What goes to the Mac at once, and under which number. */
@@ -23,11 +23,13 @@ export class Outbox {
 
   add(b: Words, once = this.newId(), more: Pick<Said, "going" | "had"> = {}): Said { const s: Said = { id: -++this.k.n, ref: refOf(b), once, at: Date.now(), body: b, to: null, ...more }; this.k.said.push(s); this.kept(); return s; }
   /** The same changes the service takes for a comment that wasn't sent. False: there is no such comment here any more. */
-  change(b: { id: number; text?: string; note?: boolean; boards?: string[]; delete?: boolean }): boolean {
+  change(b: { id: number; text?: string; note?: boolean; boards?: string[]; on?: number[]; delete?: boolean }): boolean {
     const s = this.k.said.find(s => s.id === b.id); if (!s || s.to !== null || s.going) return false;
-    if (b.delete) this.k.said = this.k.said.filter(x => x !== s); else { if (b.text !== undefined) s.body.text = b.text; if (b.note !== undefined) s.body.note = b.note; if (b.boards) s.body.boards = b.boards; }
+    if (b.delete) this.k.said = this.k.said.filter(x => x !== s); else { if (b.text !== undefined) s.body.text = b.text; if (b.note !== undefined) s.body.note = b.note; if (b.boards) { s.body.boards = b.boards; s.body.on = b.on; } }
     this.kept(); return true;
   }
+  /** The design that it is about. */
+  about(id: number): string { return this.k.said.find(s => s.id === id)?.ref ?? ""; }
   /** The Mac has it, or didn't answer, so that it waits here like the others. */
   went(s: Said, taken: boolean) { if (taken) s.going = "taken"; else delete s.going; this.kept(); }
   /** Whether the Mac still has to answer about one of this design. */

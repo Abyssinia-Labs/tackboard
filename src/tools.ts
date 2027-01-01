@@ -1,7 +1,7 @@
 /** What an agent can do. MCP and the command line both run exactly these. */
 import { UserError } from "./config";
 import { linkTo } from "./links";
-import { type Deliver, describe, handover, letter } from "./deliver";
+import { type Deliver, type Got, describe, handover, letter } from "./deliver";
 import { projectOf } from "./git";
 import { KINDS, nameOf, outline, type Edit } from "./html";
 import type { Images } from "./images";
@@ -139,9 +139,9 @@ export const TOOLS: Tool[] = [
     schema: obj([], { wait_seconds: { type: "integer", minimum: 0, maximum: 50, description: "Wait up to this long if there are none. 0 if not given." } }),
     run: async (a, c) => {
       const mine = () => c.store.waitingFor(c.session.id), pages = () => c.store.toBuild(c.session.id);
-      const take = async () => { const [ok, built] = await c.deliver.may(mine(), pages()); return ok.length || built.length ? await c.store.tx(() => { const cs = mine().filter(x => ok.some(o => o.id === x.id)), ps = pages().filter(x => built.some(o => o.board_id === x.board_id)), text = [ps.length ? handover(c.store, ps) : "", cs.length ? letter(c.store, cs) : ""].filter(Boolean).join("\n\n"); for (const x of cs) { c.store.gave(x.id); c.store.answer(x, c.session.id, { state: "working", text: "" }); } c.store.gotPages(ps, true); return text; }) : ""; };
+      const take = async (got?: Got) => { const [ok, built] = await c.deliver.may(mine(), pages()); return ok.length || built.length ? await c.store.tx(() => { const cs = mine().filter(x => ok.some(o => o.id === x.id)), ps = pages().filter(x => built.some(o => o.board_id === x.board_id)), had = (x: { handed_at: number | null }, in_: boolean | undefined) => in_ && x.handed_at !== null, fresh = cs.filter(x => !had(x, got?.comments.has(x.id))), build = ps.filter(x => !had(x, got?.boards.has(x.board_id))), text = [build.length ? handover(c.store, build) : "", fresh.length ? letter(c.store, fresh) : ""].filter(Boolean).join("\n\n"); for (const x of cs) { c.store.gave(x.id); c.store.answer(x, c.session.id, { state: "working", text: "" }); } c.store.gotPages(ps, true); return text; }) : ""; };
       let said = await take();
-      if (!said && a.wait_seconds) { const heard = await c.deliver.wait(c.session.id, a.wait_seconds * 1000, c.signal); said = await take(); if (heard) return { text: heard }; }
+      if (!said && a.wait_seconds) { const got: Got = { comments: new Set(), boards: new Set() }, heard = await c.deliver.wait(c.session.id, a.wait_seconds * 1000, c.signal, got); said = await take(got); /* More may have come while another Mac was asked. */ if (heard) return { text: [heard, said].filter(Boolean).join("\n\n") }; }
       const passed = c.deliver.passed(c.session.id);
       return { text: `${said || "No comments are waiting for you."}${passed && `\n\n${passed}`}` };
     },

@@ -32,9 +32,9 @@ export async function uses(m: Mac, by: number, tool: string, args: Record<string
   try { return (await run(args, { store: m.store, session, deliver: quiet, images: { take: async (html: string) => html, edits: async (e: unknown) => e } } as unknown as Ctx)).text; } catch (e) { if (e instanceof TwoOf) await m.tx(s => s.heard(e)); throw e; }
 }
 const bodies = (b: Batch) => b.parts.flatMap(p => (p.part === "made" && (p.kind === "rev" || p.kind === "variant") ? [JSON.parse(p.val).hash as string | null] : [])).filter(h => h !== null);
-/** Brings one everything that the other has and it doesn't. `size`: how much at a time. */
-export async function carry(from: Mac, to: Mac, size = 1e9) {
-  for (const mac of Object.keys(from.shared.had)) for (let b; mac !== to.shared.me.id && (b = from.shared.since(mac, to.shared.had[mac] ?? 0, size)); ) { const wire = JSON.parse(JSON.stringify(b)) as Batch; await to.tx(s => { for (const h of bodies(wire)) if (!s.get("select 1 from blob where hash=?", h)) s.putBlob(from.store.blob(h)); if (!to.shared.take(wire)) throw new Error("not taken"); }); }
+/** Brings one everything that the other has and it doesn't. `size`: how much at a time. `each`: after every piece. */
+export async function carry(from: Mac, to: Mac, size = 1e9, each: () => unknown = () => {}) {
+  for (const mac of Object.keys(from.shared.had)) for (let b; mac !== to.shared.me.id && (b = from.shared.since(mac, to.shared.had[mac] ?? 0, size)); ) { const wire = JSON.parse(JSON.stringify(b)) as Batch; await to.tx(s => { for (const h of bodies(wire)) if (!s.get("select 1 from blob where hash=?", h)) s.putBlob(from.store.blob(h)); if (!to.shared.take(wire)) throw new Error("not taken"); }); await each(); }
 }
 export async function meet(...macs: Mac[]) { for (let i = 0; i < 4; i++) { const before = JSON.stringify(macs.map(m => m.shared.had)); for (const a of macs) for (const b of macs) if (a !== b) await carry(a, b); if (JSON.stringify(macs.map(m => m.shared.had)) === before) return; } }
 

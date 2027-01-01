@@ -4,9 +4,13 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Claims } from "../src/macs/claims";
+import { Link } from "../src/macs/link";
 import { type Comment, type Told, TwoOf } from "../src/store";
-import { take } from "../src/phones/allowed";
+import { Deliver } from "../src/deliver";
+import { allowed, take } from "../src/phones/allowed";
 import { Book } from "../src/phones/book";
+import { Numbers } from "../src/phones/numbers";
+import { type Ctx, TOOLS } from "../src/tools";
 import { Mac, carry, claims, looks, loose, meet, uses } from "./macs";
 
 setDefaultTimeout(30_000);
@@ -322,3 +326,113 @@ test("what is said on a board while only half of its move is here stays with the
     expect(said).toBe(true); if (back) await a.tx(s => s.move("loaf/menu/basket", { design: "loaf/order-page" })); await meet(a, b); alike(a, b); for (const m of [a, b]) { const at = m.at(back ? "loaf/order-page/basket" : "loaf/menu/basket"); expect(row(m, "Rounder").board_id).toBe(at.board!.id); expect(row(m, "Rounder").design_id).toBe(at.design.id); }
   }
 });
+
+/* ---- found by the fifth review ---- */
+
+const phone = (m: Mac, own = true) => { const numbers = new Numbers(m.store, m.shared), book = new Book(m.store); return { numbers, ask: allowed({ store: m.store, numbers, before: book, acts: { comment: (b: any) => m.tx(s => { const { design, board } = s.resolve(b.board), c = s.comment(design, board!, { ...b, state: "waiting" }); b.made(c.id); return c; }), give: (b: any) => m.tx(s => s.giveTo(s.get<Comment>("select * from comment where id=?", b.id)!, Number(b.to))) } } as any), leave: (say: object[]) => m.tx(s => take(s, numbers.left({ ref: "loaf/order-page", to: null, say: say as any, send: [] }, own), book, () => {})) }; };
+const ONCE = "b".repeat(22);
+
+test("an agent that read a comment and then got more words for it is asked which one it means", () => eachWay(async meets => {
+  const { a, b, one } = await pair(), c = claims([a, b]), x = await a.agent("x"), y = await b.agent("y"); await meet(a, b); await say(b, "Green", y.id); await Bun.sleep(3); await say(a, "Red", x.id); await polls(a, c.of(a), x.id); await a.tx(s => s.reply(row(a, "Red"), "Dark red")); await meets(a, b); alike(a, b);
+  expect(row(a, "Green").n).toBe(1); await expect(answers(a, x.id, "done", "Made red")).rejects.toThrow(TwoOf); await meet(a, b); for (const m of [a, b]) { expect(row(m, "Green").state).toBe("sent"); expect(row(m, "Red").state).toBe("sent"); } expect(await polls(b, c.of(b), y.id)).toContain("Green"); void one;
+}));
+test("an agent that waits gets everything that is counted as given to it", async () => {
+  const m = mac("Studio"), one = await m.agent(); await m.repo(); const d = await m.design("Order page"); await m.write(d, "Basket", BOARD, one.id); const v = new Deliver(m.store, "true"), asked: (() => void)[] = []; let gate = false;
+  v.may = async (cs, ps) => { if (gate && cs.length) await new Promise<void>(ok => asked.push(ok)); return [cs, ps]; }; const wait = () => TOOLS.find(t => t.name === "canvas_comments")!.run({ wait_seconds: 5 }, { store: m.store, session: one, deliver: v } as unknown as Ctx);
+  // The second one is said while it is asked whether the first may go out, and again while it is asked for the second time.
+  const heard = wait(); gate = true; await say(m, "First", one.id); while (!asked.length) await Bun.sleep(5); await say(m, "Second", one.id); asked.shift()!(); while (!asked.length) await Bun.sleep(5); await say(m, "Third", one.id); gate = false; asked.shift()!(); let text = (await heard).text!;
+  expect(m.store.all("select 1 from comment where state='working'").length).toBeGreaterThan(0); for (const t of ["First", "Second", "Third"]) { if (row(m, t).state === "working") expect(text).toContain(t); expect(text.split(t).length).toBeLessThanOrEqual(2); } if (row(m, "Third").state === "sent") text += (await wait()).text; for (const t of ["First", "Second", "Third"]) { expect(text).toContain(t); expect(row(m, t).state).toBe("working"); } v.stop();
+});
+test("what a phone sent through one Mac stays sent, when the other one only had it as a draft", async () => {
+  for (const words of ["Red", "Blue"]) await eachWay(async meets => {
+    const { a, b, one } = await pair(), e = el(a, "<h1"); await phone(a).ask("comment", { board: "loaf/order-page/basket", el: e, text: "Red", once: ONCE, to: null }); await phone(b).leave([{ board: "loaf/order-page/basket", el: e, text: words, once: ONCE, to: phone(b).numbers.out("session", session(b, one.task!)) }]);
+    expect(b.store.get<Comment>("select * from comment")!.state).toBe("sent"); await meets(a, b); alike(a, b); for (const m of [a, b]) { const [c, ...more] = m.store.all<Comment>("select * from comment"); expect(more).toEqual([]); expect(c).toMatchObject({ state: "sent", to_session: session(m, one.task!) }); } expect(await polls(a, claims([a, b]).of(a), one.id)).toContain(words);
+  });
+});
+test("a phone can't give a comment to an agent that the Mac hasn't heard of", async () => {
+  const { a, b, one } = await pair(); await say(a, "Red", one.id); await meet(a, b); const late = await a.agent("late"), to = phone(a).numbers.out("session", late.id), id = phone(b).numbers.out("comment", row(b, "Red").id);
+  await expect(phone(b).ask("give", { id, to })).rejects.toThrow("isn’t known"); await expect(phone(b).ask("send", { design: "loaf/order-page", to: [[id, to]] })).rejects.toThrow("isn’t known"); expect(row(b, "Red").to_session).toBe(session(b, one.task!)); await meet(a, b); await phone(b).ask("give", { id, to }); expect(row(b, "Red").to_session).toBe(session(b, late.task!));
+});
+/** The board that an address means goes to another design, and another one gets the address. */
+const swapped = async (m: Mac) => { for (const x of ["Menu", "Shelf"]) await m.design(x); await m.write(m.at("loaf/shelf").design, "Basket", BOARD.replace("Loaf", "Other")); await m.tx(s => s.move("loaf/order-page/basket", { design: "loaf/menu" })); await m.tx(s => s.move("loaf/shelf/basket", { design: "loaf/order-page" })); };
+test("an agent that only put boards in order doesn't get to another one by the same address", () => eachWay(async meets => {
+  const { a, b } = await pair(), x = await a.agent("x"); await uses(a, x.id, "order", { design: "loaf/order-page", first: [{ board: "basket", why: "The list" }] }); await swapped(b); await meets(a, b); alike(a, b);
+  await expect(uses(a, x.id, "order", { design: "loaf/order-page", first: [{ board: "basket", why: "Again" }] })).rejects.toThrow(TwoOf);
+}));
+test("what a phone left is about the board it showed, also when its address is another one's by now", async () => {
+  const { a, b, one } = await pair(), p = phone(a), on = p.numbers.out("board", a.at("loaf/order-page/basket").board!.id), to = p.numbers.out("session", one.id), c = { board: "loaf/order-page/basket", on, el: el(a, "<h1"), to }; await swapped(a); await p.leave([{ ...c, text: "Red", once: ONCE }]); await p.ask("comment", { ...c, text: "Blue", once: "c".repeat(22) });
+  const was = a.at("loaf/menu/basket").board!.id; expect(row(a, "Red")).toMatchObject({ board_id: was, state: "sent" }); expect(row(a, "Blue").board_id).toBe(was);
+  // The other Mac hasn't heard of the move, and has it where it was.
+  await phone(b).leave([{ ...c, text: "Green", once: "d".repeat(22) }]); await meet(a, b); alike(a, b); for (const m of [a, b]) expect(row(m, "Green").board_id).toBe(m.at("loaf/menu/basket").board!.id);
+  // Gone: it is said about the design, never about the other board.
+  await a.tx(s => s.removeBoard(a.at("loaf/menu").design, a.at("loaf/menu/basket").board!, null)); await p.leave([{ ...c, text: "Grey", once: "e".repeat(22) }]); if (a.store.get("select 1 from msg where text='Grey'")) expect(row(a, "Grey").board_id).toBe(0); await expect(p.ask("comment", { ...c, text: "Black", once: "f".repeat(22) })).rejects.toThrow("isn’t there any more");
+});
+test("words that came while an answer was kept go out when that is undone", () => eachWay(async meets => {
+  const { a, b, one } = await pair(), c = claims([a, b]).of(a); await say(a, "Red", one.id); await meet(a, b); await b.tx(s => s.editDraft(row(b, "Red"), { text: "Blue" })); await polls(a, c, one.id); await answers(a, one.id, "done", "Made red"); await a.tx(s => s.keepResult(row(a, "Made red"))); await meets(a, b); alike(a, b);
+  await a.tx(s => s.undo({ design: a.at("loaf/order-page").design.id })); await meet(a, b); alike(a, b); expect(await polls(a, c, one.id)).toContain("Blue");
+}));
+test("an agent hears that what it read isn't sent any more, also when more was said since", async () => {
+  const { a, b, one } = await pair(); await say(a, "Red", one.id); const sent = a.store.get<{ id: number }>("select max(id) id from decision where kind='send'")!.id; await polls(a, claims([a, b]).of(a), one.id); await a.tx(s => s.reply(row(a, "Red"), "Dark red")); expect(await a.tx(s => s.undo({ id: sent }))).toMatchObject({ told: true }); expect(passes(a, one.id)).toEqual(["loaf/order-page#c1 whole"]);
+});
+test("a picture stays here when the person says so while it is being read", async () => {
+  let cut = false, told = 0; const said: any[] = [], link = new Link({ shared: { staying: true, isCut: () => cut }, cargo: { html: () => null }, spoke: () => {}, pictures: { staysHere: () => cut, has: () => told++, give: async (name: string) => { await Bun.sleep(1); cut = true; return { head: { pic: name, from: 0, size: 3 }, body: new Uint8Array(3) }; } } } as any, "air");
+  Object.defineProperty(link, "there", { value: true }); (link as any).talk = { say: (h: unknown, body?: Uint8Array) => said.push([h, body?.length ?? 0]) }; await link.take({ img: "bread.png", from: 0 } as any, new Uint8Array()); expect(said).toEqual([[{ nopic: "bread.png" }, 0]]); expect(told).toBe(0);
+});
+
+/* ---- found by random orders with a phone ---- */
+
+test("a comment that two Macs got from one phone keeps its words when they are connected later", async () => {
+  const a = mac("Studio"), b = mac("Air"); for (const m of [a, b]) { await m.repo(); const d = await m.design("Order page"), one = await m.agent(m.name); await m.write(d, "Basket", BOARD, one.id); await phone(m).leave([{ board: "loaf/order-page/basket", el: el(m, "<h1"), text: "Red", once: ONCE, to: null }]); await Bun.sleep(3); }
+  await begin(a, b); await meet(a, b); alike(a, b); for (const m of [a, b]) expect(texts(m)).toEqual(["1 Red"]);
+  await end(a, b); await begin(a, b); await meet(a, b); alike(a, b); for (const m of [a, b]) expect(texts(m)).toEqual(["1 Red"]);
+});
+test("a phone that sends its first words again doesn't change what was said after them", async () => {
+  const { a, one } = await pair(), c = { board: "loaf/order-page/basket", el: el(a, "<h1"), once: ONCE, to: null }; await phone(a).leave([{ ...c, text: "Red" }]); const id = row(a, "Red").id; await a.tx(s => s.giveTo(row(a, "Red"), one.id)); await a.tx(s => s.handed(s.waitingFor(one.id))); await a.tx(s => s.reply(row(a, "Red"), "Dark red"));
+  a.store.run("update comment set state='waiting' where id=?", id); await phone(a).leave([{ ...c, text: "Blue" }]); expect(a.store.messages(id).map(m => m.text)).toEqual(["Red", "Dark red"]);
+});
+test("what the person says goes out even when another Mac took the last round", () => eachWay(async meets => {
+  const { a, b, one } = await pair(), c = claims([a, b]); await say(a, "Red", one.id); await meet(a, b); await polls(a, c.of(a), one.id); const was = row(a, "Red").asked_at!; await a.tx(s => s.reply(row(a, "Red"), "Dark red")); expect(row(a, "Red").asked_at).not.toBe(was); await meets(a, b); alike(a, b); expect(await polls(a, c.of(a), one.id)).toContain("Dark red");
+  // Taken back, which its agent hears, and given back: that is one more time as well.
+  const r = row(a, "Red").asked_at!, { decision } = await a.tx(s => s.takeBack(row(a, "Red"))); await a.tx(s => s.toldPassed(one.id, [row(a, "Red").id])); await a.tx(s => s.undo({ id: decision! })); expect([row(a, "Red").state, row(a, "Red").withdrawn, a.store.hadBefore(row(a, "Red").id)]).toEqual(["sent", null, []]); expect(row(a, "Red").asked_at).not.toBe(r); expect(await polls(a, c.of(a), one.id)).toContain("Red");
+}));
+test("a comment goes along with its agent, wherever what the other Mac says is cut off", async () => {
+  const { a, b } = await pair(), known = await a.tx(s => s.session("claude", "lasting", "/work", "Known")), first = await a.tx(s => s.session("claude", null, "/work", "First")); await say(a, "Which one?", first.id); await meet(a, b);
+  await end(a, b); await a.tx(s => s.bindSession(first.id, "lasting")); await begin(a, b); let n = 0;
+  await carry(a, b, 1, () => { n++; expect(b.store.get("select 1 from session where id=?", row(b, "Which one?").to_session)).not.toBeNull(); });
+  await meet(a, b); alike(a, b); expect(n).toBeGreaterThan(3); expect(row(a, "Which one?").to_session).toBe(known.id); expect(b.shared.g("session", row(b, "Which one?").to_session)).toBe(a.shared.g("session", known.id)); expect(await polls(a, claims([a, b]).of(a), known.id)).toContain("Which one?");
+});
+test("two Macs that send out the same comment again don't make the same round of it", async () => {
+  const { a, b, one } = await pair(), c = claims([a, b]); await say(a, "Red", one.id); await polls(a, c.of(a), one.id); await meet(a, b); await a.tx(s => s.reply(row(a, "Red"), "Dark red")); await Bun.sleep(3); await b.tx(s => s.reply(row(b, "Red"), "Light red")); expect(row(a, "Red").asked_at).not.toBe(row(b, "Red").asked_at);
+  await meet(a, b); alike(a, b); const told = await polls(a, c.of(a), one.id); expect(told).toContain("Dark red"); expect(told).toContain("Light red");
+});
+test("rounds that are made in the same moment are still two", async () => {
+  const { a, b, one } = await pair(), c = claims([a, b]), now = Date.now; await say(a, "Red", one.id); await polls(a, c.of(a), one.id); await meet(a, b); const at = now() + 5;
+  try { Date.now = () => at; await a.tx(s => s.reply(row(a, "Red"), "Dark red")); await b.tx(s => s.reply(row(b, "Red"), "Light red")); const first = row(a, "Red").asked_at; expect(first).not.toBe(row(b, "Red").asked_at); await a.tx(s => s.takeBack(row(a, "Red"))); await a.tx(s => s.reply(row(a, "Red"), "Deep red")); expect(row(a, "Red").asked_at).not.toBe(first); } finally { Date.now = now; }
+});
+test("a comment goes out also when a reply to it is taken back after the other Mac had its round", async () => {
+  const { a, b, one } = await pair(), c = claims([a, b]), two = await b.agent("two"); await meet(a, b); await say(a, "Red", one.id); await meet(a, b); await a.tx(s => s.reply(row(a, "Red"), "Dark red")); await Bun.sleep(3);
+  // The other Mac gives it on, which takes the round, and then what was said here stands.
+  await give(b, c.of(b), "Red", two.id); await a.tx(s => s.takeBack(row(a, "Red"))); await meet(a, b); alike(a, b); const to = row(a, "Red").to_session === one.id ? { m: a, by: one.id } : { m: b, by: two.id }; expect(await polls(to.m, c.of(to.m), to.by)).toContain("Red");
+});
+test("what an agent read stays as it was said while a reply to it waits, and it gets only what is new", () => eachWay(async meets => {
+  const { a, b, one } = await pair(), c = claims([a, b]); await say(a, "Red", one.id); await meet(a, b); await polls(a, c.of(a), one.id); await b.tx(s => s.editDraft(row(b, "Red"), { text: "Blue" })); await Bun.sleep(20); await a.tx(s => s.reply(row(a, "Red"), "Dark")); await meets(a, b); alike(a, b);
+  expect(texts(a)).toEqual(["1 Red / Dark / Blue"]); const told = await polls(a, c.of(a), one.id); for (const w of ["Blue", "Dark"]) expect(told).toContain(w); expect(a.store.all<{ text: string }>("select text from given where session_id=?", one.id).map(g => g.text).sort()).toEqual(["Blue", "Dark", "Red"]);
+}));
+test("what the person adds to a comment from the phone before its words are here doesn't take their place", async () => {
+  const { a, b, one } = await pair(); await phone(a).leave([{ board: "loaf/order-page/basket", el: el(a, "<h1"), text: "Red", once: ONCE, to: phone(a).numbers.out("session", one.id) }]); await meet(a, b);
+  // The words are newer than the rest and were changed on the other Mac, so a third one hears of them last.
+  await b.tx(s => s.editDraft(row(b, "Red"), { text: "Blue" })); await meet(a, b); const c = mac("Mini"); await c.begin(); let said = false;
+  await carry(a, c, 1, async () => { const x = c.store.get<Comment>("select * from comment"); if (!x || said || c.store.messages(x.id).length) return; said = true; await c.tx(s => s.reply(x, "Dark")); });
+  await meet(a, b, c); alike(a, c); alike(b, c); expect(said).toBe(true); expect(a.store.messages(row(a, "Blue").id).map(m => m.text).sort()).toEqual(["Blue", "Dark"]); const told = await polls(a, claims([a, b, c]).of(a), one.id); for (const w of ["Blue", "Dark"]) expect(told).toContain(w);
+});
+test("a closed version shows what it closed with, also when that comes after it and the board is somewhere else by then", async () => {
+  const { a, b, d } = await pair(); await b.design("Menu"); await meet(a, b); await a.edit("loaf/order-page/basket", [{ el: el(a, "<h1"), text: "New" }]); const was = a.store.boards(d.id)[0]!.hash; await end(a, b); await begin(a, b); await a.tx(s => s.closeVersion(d, "First"));
+  // What was said under the newer name comes first, when the line breaks in between.
+  const wire = a.shared.since(a.shared.me.id, 0)!; await b.tx(() => expect(b.shared.take(JSON.parse(JSON.stringify(wire)))).toBe(true)); expect(b.store.boards(b.at("loaf/order-page").design.id, 1)[0]!.hash).not.toBe(was); await b.tx(s => s.move("loaf/order-page/basket", { design: "loaf/menu" }));
+  await meet(a, b); alike(a, b); for (const m of [a, b]) expect(m.store.boards(m.at("loaf/order-page").design.id, 1).map(x => x.hash)).toEqual([was]);
+});
+test("a board that one Mac brought back and drew on stays, also when the other one had no use for it any more", () => eachWay(async meets => {
+  const { a, b, d } = await pair(); await a.design("Menu"); await a.tx(s => s.closeVersion(d, "First")); await a.tx(s => s.move("loaf/order-page/basket", { design: "loaf/menu" })); await meet(a, b); alike(a, b); const on = b.at("loaf/order-page").design;
+  await b.tx(s => s.goOnFrom(on, 1)); await b.edit("loaf/order-page/basket", [{ el: el(b, "<h1"), text: "Mine" }]); await b.tx(s => s.closeVersion(on, "Second")); const was = b.store.boards(on.id, b.store.versions(on.id).find(v => v.name === "Second")!.n).map(x => x.hash); expect(was).toHaveLength(1); await a.tx(s => s.move("loaf/menu/basket", { design: "loaf/order-page" }));
+  await meets(a, b); alike(a, b); for (const m of [a, b]) { const at = m.at("loaf/order-page").design.id, v = m.store.versions(at).find(v => v.name === "Second")!; expect(m.store.boards(at).some(x => m.store.blob(x.hash).includes("Mine"))).toBe(true); expect(m.store.boards(at, v.n).map(x => x.hash)).toEqual(was); }
+}));

@@ -32,6 +32,16 @@ const to = (x: unknown) => (x === null ? null : number(x)), page = (x: any) => (
 /** A comment, as a phone may write one. */
 const comment = (b: With) => ({ design: word(b.design), boards: names(b.boards), board: word(b.board), el: word(b.el), rect: area(b.rect), text: text(b.text), to: to(b.to), note: b.note === true, trail: b.trail, built: page(b.built) });
 
+/**
+ * A phone says which boards it means, and not only the address they had when it saw them: that may be another board's by now.
+ * `lost`: what it is about isn't on any screen of this Mac.
+ */
+function placed(store: Store, b: With): With & { lost?: boolean } {
+  if (b.on === undefined) return b; const all = Array.isArray(b.on), ids = (all ? b.on as unknown[] : [b.on]).filter((x): x is number => Number.isFinite(x)), design = ids.map(id => store.get<{ d: number }>("select design_id d from board where id=?", id)?.d).find(d => d !== undefined);
+  if (design === undefined) return { ...b, board: undefined, boards: undefined, lost: true }; const there = store.boards(design).filter(x => ids.includes(x.id)), at = store.nowAt("design", design)!;
+  return { ...b, design: at, board: !all && there.length ? `${at}/${there[0]!.slug}` : undefined, boards: all && there.length ? there.map(x => x.slug) : undefined, lost: !there.length };
+}
+
 /** A phone that didn't hear the answer says the same thing again, under the same number. */
 const onceOf = (b: With) => (typeof b.once === "string" && /^[\w-]{22}$/.test(b.once) ? b.once : null);
 const json = (x: unknown): Answer => ({ type: "application/json", body: Buffer.from(JSON.stringify(x ?? {})) });
@@ -48,7 +58,7 @@ export function allowed({ store, acts, numbers, ...at }: Service): (what: unknow
     board: async b => html(at.board(word(b.hash) ?? "")), use: async b => html(await at.use(word(b.hash) ?? "")),
     picture: async b => file(await at.picture(word(b.name) ?? "")), image: async b => file(at.image(word(b.name) ?? "")),
     seen: async b => (number(b.board) === undefined ? json({}) : act("seen", { board: number(b.board), rev: number(b.rev) })),
-    comment: async b => { const once = onceOf(b); if (once && at.before.had(once)) return json({}); const c = comment(b); /* In the same change, so another Mac hears of both together. */ return json(numbers.gave(await acts.comment!({ ...c, made: (id: number) => { if (once) { at.before.firstTime(once); at.before.became(once, id, c.text.trim()); } } }))); },
+    comment: async b => { const once = onceOf(b); if (once && at.before.had(once)) return json({}); const p = placed(store, b); if (p.lost) throw new UserError("That board isn’t there any more, or not yet on the Mac that answered. Your comment wasn’t saved."); const c = comment(p); /* In the same change, so another Mac hears of both together. */ return json(numbers.gave(await acts.comment!({ ...c, made: (id: number) => { if (once) { at.before.firstTime(once); at.before.became(once, id, c.text.trim()); } } }))); },
     draft: b => act("draft", { id: number(b.id), ...(b.text !== undefined && { text: text(b.text) }), ...(b.to !== undefined && { to: to(b.to) }), ...(typeof b.note === "boolean" && { note: b.note }), ...(b.boards !== undefined && { boards: names(b.boards) }), ...(b.delete === true && { delete: true }) }),
     reply: b => act("reply", { id: number(b.id), text: text(b.text), hold: b.hold === true }),
     "take-back": b => act("take-back", { id: number(b.id) }),
@@ -80,11 +90,11 @@ const said = <T>(f: () => T): T | null => { try { return f(); } catch (e) { if (
 export function take(store: Store, b: Partial<Left>, before: Before, lose: (u: Unplaced) => void): void {
   const at = (ref: unknown) => said(() => store.resolve(word(ref) ?? "")), there = (s: unknown): s is number => Number.isFinite(s) && store.get("select 1 from session where id=?", s as number) !== null, out = new Map<number, { design: Design; to: [number, number][] }>();
   const goes = (design: Design, comment: number, to: number) => { const o = out.get(design.id) ?? { design, to: [] }; o.to.push([comment, to]); out.set(design.id, o); };
-  for (const raw of list(b.say) ?? []) {
-    if (!raw || typeof raw !== "object") continue; const words = typeof raw.text === "string" ? raw.text.trim() : "", once = onceOf(raw); if (!words) continue; const goesTo = there(raw.to) ? raw.to : b.to;
+  for (const was of list(b.say) ?? []) {
+    if (!was || typeof was !== "object") continue; const raw = placed(store, was as With), words = typeof raw.text === "string" ? raw.text.trim() : "", once = onceOf(raw); if (!words) continue; const goesTo = there(raw.to) ? raw.to : b.to;
     if (once && !before.firstTime(once)) {
       const was = before.is(once), c = was && store.get<Comment>("select * from comment where id=? and state='waiting'", was.id); if (!c) continue;
-      const d = store.get<Design>("select * from design where id=?", c.design_id)!; if (words !== was.words && store.messages(c.id)[0]?.text === was.words && said(() => { store.editDraft(c, { text: text(raw.text) }); return true; })) before.became(once, c.id, words);
+      const d = store.get<Design>("select * from design where id=?", c.design_id)!; const has = store.messages(c.id); if (words !== was.words && has.length === 1 && has[0]!.text === was.words && said(() => { store.editDraft(c, { text: text(raw.text) }); return true; })) before.became(once, c.id, words);
       if (there(goesTo)) goes(d, c.id, goesTo); continue;
     }
     const c = said(() => comment(raw)), on = c?.boards ? null : at(raw.board), home = on ?? at(raw.design) ?? at(b.ref), away = home && store.archived(home.project.id, home.design.id), board = on?.board && !store.archived(on.project.id, on.design.id, on.board.id) ? on.board : null;
