@@ -10,9 +10,15 @@ import { envFor } from "./agents";
 
 /** `asks`: it waits for the person, and would take whatever it is sent for their answer. `gone`: archived, or not there any more. */
 export type Look = { is: "idle" | "busy" | "asks" | "closed" | "gone" } | { is: "failed"; why: string };
-/** It never starts with a dash, so the command can't take it for an option. */
-const THREAD = /^[A-Za-z0-9][\w:.-]{7,120}$/;
-const last = (s: string) => s.trim().split("\n").pop()?.slice(0, 200) ?? "";
+/** `since`: when the program started that works there now. */
+export type In = { thread: string; since: number };
+/** What came of sending. `unsure`: the thread may have it, so it isn't to be sent again by itself. */
+export type Sent = { is: "sent" } | { is: "refused" | "unsure"; why: string };
+/** It never starts with a dash, so the command can't take it for an option. The thread of an agent that another one started has a long name, with percent signs. */
+const THREAD = /^[A-Za-z0-9][\w:.%-]{7,600}$/;
+/** Every state of a thread as T3 Code 0.1.18 names them. */
+const WORKS = ["preparing", "queued", "starting", "running"], RESTS = ["idle", "completed", "interrupted", "failed", "cancelled", "rolled_back"];
+type Ran = { ok: boolean; out: string; err: string; /** It ran to its end by itself. */ ended: boolean };
 
 export class T3 {
   /** TACKBOARD_T3 names the command, and then no other is looked for. What a hook says is never run. */
@@ -23,26 +29,33 @@ export class T3 {
   }
   get open() { return this.server() !== null; }
   /**
-   * The thread of a Claude Code that T3 Code itself started, by what its hook says. One that somebody starts by hand in a T3 Code
-   * terminal, or that an agent starts, has the same variables, and its comments must not go to that thread. Only its parent differs.
+   * The thread of a Claude Code that T3 Code itself started, by what its hook says: the thread, and as `ps` has them the process that
+   * started it and when. One that somebody starts by hand in a T3 Code terminal, or that an agent starts, has the same variables, and
+   * its comments must not go to that thread. Only its parent differs. Null: it is in none. Undefined: that can't be said, as when its
+   * program is gone by now or T3 Code is closed.
    */
-  own(thread: string | null, parent: string | null): string | null { return thread && parent && THREAD.test(thread) && Number(parent) === this.server() && this.program() ? thread : null; }
+  own(thread: string | null, by: string | null): In | null | undefined {
+    if (!thread) return null; const [, parent, began] = /^\s*(\d+)\s+(\S.*)$/.exec(by ?? "") ?? [], since = Date.parse(began ?? ""), server = this.server(); if (!parent || Number.isNaN(since) || server === null) return undefined;
+    return THREAD.test(thread) && Number(parent) === server && this.program() ? { thread, since } : null;
+  }
 
-  private async run(args: string[], stdin?: string): Promise<{ ok: boolean; out: string; err: string }> {
-    const t3 = this.program(); if (!t3) return { ok: false, out: "", err: "T3 Code’s command isn’t on this Mac any more." };
+  private async run(args: string[], stdin?: string): Promise<Ran> {
+    const t3 = this.program(); if (!t3) return { ok: false, out: "", err: "", ended: true };
     try {
-      const p = Bun.spawn([t3, ...args], { stdin: stdin === undefined ? "ignore" : Buffer.from(stdin), stdout: "pipe", stderr: "pipe", timeout: 30_000, env: envFor(t3) }), [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-      return { ok: (await p.exited) === 0, out, err };
-    } catch (e) { return { ok: false, out: "", err: `T3 Code’s command couldn’t be started: ${e instanceof Error ? e.message : e}` }; }
+      const p = Bun.spawn([t3, ...args], { stdin: stdin === undefined ? "ignore" : Buffer.from(stdin), stdout: "pipe", stderr: "pipe", timeout: 30_000, env: envFor(t3) }), [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]), code = await p.exited;
+      if (code !== 0) console.error(`t3 ${args[0]} ${args[1]}: ${err.trim().slice(0, 500) || p.signalCode || code}`); return { ok: code === 0, out, err, ended: p.signalCode === null };
+    } catch (e) { console.error(e); return { ok: false, out: "", err: "", ended: true }; }
   }
-  /** What the thread is doing. Anything that isn't understood is a failure, so nothing is sent on a guess. */
+  /** What the thread is doing. Anything that isn't understood is a failure, so nothing is sent on a guess. Its own words stay in the log: they can name the thread, and why it failed goes to other Macs. */
   async look(thread: string): Promise<Look> {
-    if (!this.open) return { is: "closed" }; const r = await this.run(["thread", "show", thread, "--json", "--messages", "1"]);
-    if (!r.ok) return /no longer available/i.test(r.err + r.out) ? { is: "gone" } : !this.open ? { is: "closed" } : { is: "failed", why: last(r.err) || "T3 Code didn’t say what that agent is doing." };
+    if (!this.open) return { is: "closed" }; const r = await this.run(["thread", "show", thread, "--json", "--messages", "1"]), unknown = { is: "failed", why: "T3 Code said something about that agent that Tackboard doesn’t know." } as const;
+    if (!r.ok) return /no longer available/i.test(r.err + r.out) ? { is: "gone" } : !this.open ? { is: "closed" } : { is: "failed", why: "T3 Code didn’t say what that agent is doing." };
     let t: any; try { t = JSON.parse(r.out).thread; } catch {}
-    if (t?.threadId !== thread || typeof t.pendingRequestCount !== "number" || typeof t.archived !== "boolean" || (t.activeRunId !== null && typeof t.activeRunId !== "string")) return { is: "failed", why: "T3 Code said something about that agent that Tackboard doesn’t know." };
-    return { is: t.archived ? "gone" : t.pendingRequestCount > 0 ? "asks" : t.activeRunId !== null ? "busy" : "idle" };
+    if (t?.threadId !== thread || !Number.isInteger(t.pendingRequestCount) || t.pendingRequestCount < 0 || typeof t.archived !== "boolean" || (t.activeRunId !== null && typeof t.activeRunId !== "string") || (t.pendingQuestionRequestIds != null && !Array.isArray(t.pendingQuestionRequestIds)) || (t.pendingBackgroundTasks != null && !Array.isArray(t.pendingBackgroundTasks))) return unknown;
+    if (t.archived) return { is: "gone" }; if (t.pendingRequestCount > 0 || t.pendingQuestionRequestIds?.length) return { is: "asks" };
+    // "waiting" is a turn that waits for something, or the time after one while something of it still runs in the background.
+    return WORKS.includes(t.status) || (t.status === "waiting" && !t.pendingBackgroundTasks?.length) ? { is: "busy" } : t.status !== "waiting" && !RESTS.includes(t.status) ? unknown : { is: t.activeRunId !== null ? "busy" : "idle" };
   }
-  /** Null: the thread has it, and its agent starts on it. Otherwise why not. */
-  async send(thread: string, text: string): Promise<string | null> { const r = await this.run(["thread", "send", thread, "-"], text); return r.ok ? null : last(r.err) || "T3 Code didn’t take the message."; }
+  /** Brings it to the thread, whose agent then starts on it. */
+  async send(thread: string, text: string): Promise<Sent> { const r = await this.run(["thread", "send", thread, "-"], text); return r.ok ? { is: "sent" } : { is: r.ended ? "refused" : "unsure", why: "T3 Code didn’t take the message." }; }
 }

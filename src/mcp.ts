@@ -42,20 +42,32 @@ export class Mcp {
    * Claude Code doesn't say who it is, only its hook does, after a call. One that goes on with an earlier session connects anew and
    * needn't open a design again. So until it is known, its answers say which connection this is, and the hook joins the two.
    */
-  private mark(s: Session, said: string): string {
-    const mark = `[tackboard session s${s.id}]`; if (said.includes(mark) || s.harness !== "claude" || this.store.get<Session>("select * from session where id=?", s.id)?.ext_id !== null) return ""; const n = (this.marked.get(s.id) ?? 0) + 1; if (n > 3) return ""; // It has no hook.
-    if (this.marked.size > 10_000) this.marked.clear(); this.marked.set(s.id, n); return `\n${mark}`;
+  private mark(s: Session): string {
+    if (s.harness !== "claude" || this.store.get<Session>("select * from session where id=?", s.id)?.ext_id !== null) return ""; if (this.marks.size > 10_000) this.marks.clear();
+    const m = this.marks.get(s.id) ?? { word: crypto.randomUUID().replaceAll("-", "").slice(0, 12), times: 0 }; if (++m.times > 3) return ""; /* It has no hook. */ this.marks.set(s.id, m); return `\n[tackboard session s${s.id} ${m.word}]`;
   }
-  private marked = new Map<number, number>(); private calls = new Map<number, number>();
-  private async during<T>(session: number, f: () => Promise<T>): Promise<T> { this.calls.set(session, (this.calls.get(session) ?? 0) + 1); try { return await f(); } finally { const n = this.calls.get(session)! - 1; if (n) this.calls.set(session, n); else this.calls.delete(session); } }
-  /** Whether nothing that it called is still under way, or soon isn't. Until then it can't become another one. */
-  async quiet(session: number): Promise<boolean> { for (let i = 0; i < 100 && this.calls.has(session); i++) await Bun.sleep(50); return !this.calls.has(session); }
+  /** What is on a board can look like that line, but nobody who draws one knows the word in it. */
+  private marks = new Map<number, { word: string; times: number }>();
+  /** Which connection an answer came from, by that line. */
+  from(answer: string): number | null { for (const [, id, word] of answer.matchAll(/\[tackboard session s(\d+) ([0-9a-f]{12})\]/g)) if (this.marks.get(Number(id))?.word === word) return Number(id); return null; }
+  private calls = new Map<number, number>();
+  /** Nobody joins a session with another while something it called is under way: that would answer as one that isn't there any more. */
+  private async during<T>(who: () => Promise<Session>, f: (s: Session) => Promise<T>): Promise<T> {
+    let s = await who(); while (!this.store.get("select 1 from session where id=?", s.id)) s = await who();
+    this.calls.set(s.id, (this.calls.get(s.id) ?? 0) + 1); try { return await f(s); } finally { const n = this.calls.get(s.id)! - 1; if (n) this.calls.set(s.id, n); else this.calls.delete(s.id); }
+  }
+  /** Joins a connection with the session that its hook says it is, once nothing of it is under way. Null: that took too long, and its next call says it again. */
+  async join(id: number, ext: string, ms = 55_000): Promise<number | null> {
+    for (const end = Date.now() + ms; ; await Bun.sleep(50)) {
+      const to = await this.store.tx(() => (this.calls.has(id) ? null : this.store.get("select 1 from session where id=?", id) ? this.store.bindSession(id, ext) : 0)); if (to !== null) { this.marks.delete(id); return to || null; } while (this.calls.has(id) && Date.now() < end) await Bun.sleep(50); if (Date.now() >= end) return null;
+    }
+  }
 
   async handle(r: Request): Promise<Response> {
     if (r.method === "DELETE") {
       const id = r.headers.get("mcp-session-id"), m = id && this.store.mcp(id);
       if (id) this.fresh.delete(id);
-      if (m && !(await this.deliver.stopped(m.session_id))) await this.store.tx(() => this.store.endSession(m.session_id));
+      if (m && !this.deliver.stays(m.session_id)) await this.store.tx(() => this.store.endSession(m.session_id));
       return new Response(null, { status: 200 });
     }
     if (r.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST, DELETE" } });
@@ -77,9 +89,8 @@ export class Mcp {
         const say = (text: string, isError = false) => ok({ content: [{ type: "text", text }], isError });
         try {
           const id = r.headers.get("mcp-session-id") ?? `none-${harnessOf(r.headers.get("user-agent") ?? "agent")}`;
-          const session = await this.who(id, r.headers.get("user-agent") ?? "agent", m.params?._meta);
-          const out = await this.during(session.id, () => call(m.params?.name, m.params?.arguments, { store: this.store, deliver: this.deliver, shots: this.shots, images: this.images, phones: this.phones, macs: this.macs, session, signal: r.signal, turn: number(m.params?._meta?.["x-codex-turn-metadata"]?.turn_started_at_unix_ms) }));
-          const text = `${out.text}${this.mark(session, out.text)}`; if (!out.image) return say(text);
+          const [session, out] = await this.during(() => this.who(id, r.headers.get("user-agent") ?? "agent", m.params?._meta), async session => [session, await call(m.params?.name, m.params?.arguments, { store: this.store, deliver: this.deliver, shots: this.shots, images: this.images, phones: this.phones, macs: this.macs, session, signal: r.signal, turn: number(m.params?._meta?.["x-codex-turn-metadata"]?.turn_started_at_unix_ms) })] as const);
+          const text = `${out.text}${this.mark(session)}`; if (!out.image) return say(text);
           return ok({ content: [{ type: "text", text }, { type: "image", data: Buffer.from(await Bun.file(out.image).arrayBuffer()).toString("base64"), mimeType: "image/png" }] });
         } catch (e) {
           if (e instanceof UserError) return say(e.message, true);

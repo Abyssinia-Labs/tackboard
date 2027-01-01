@@ -172,13 +172,12 @@ export async function serve() {
       }), { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
     }
     if (path === "/hook/claude" && r.method === "POST") {
-      const h: any = await r.json(); if (typeof h?.session_id !== "string") return text("");
-      if (h.hook_event_name === "SessionEnd") { const s = store.get<Session>("select * from session where harness='claude' and ext_id=?", h.session_id); if (s && h.reason !== "clear" && !(await deliver.stopped(s.id))) await store.tx(() => store.endSession(s.id)); return text(""); }
-      // What is on a board can say the same words. Only canvas_open may say it of an agent that is known already; any other answer says it at its end, and only until then.
-      const opened = String(h.tool_name ?? "").endsWith("canvas_open"), marks = [...JSON.stringify(h.tool_response ?? "").matchAll(/\[tackboard session s(\d+)\]/g)].map(m => Number(m[1])), last = marks.at(-1), fits = async (n: number) => !!store.get("select 1 from session where id=? and harness='claude' and ext_id is null", n) && (await mcp.quiet(n));
-      const said = opened ? marks[0] : last !== undefined && (await fits(last)) ? last : undefined;
-      const id = said ? await store.tx(() => store.bindSession(said, h.session_id)) : store.get<Session>("select * from session where harness='claude' and ext_id=?", h.session_id)?.id;
-      if (id) await deliver.inThread(id, t3.own(r.headers.get("x-t3-thread"), r.headers.get("x-t3-by")));
+      const h: any = await r.json(), now = t3.own(r.headers.get("x-t3-thread"), r.headers.get("x-t3-by")); if (typeof h?.session_id !== "string") return text("");
+      const known = () => store.get<Session>("select * from session where harness='claude' and ext_id=?", h.session_id);
+      if (h.hook_event_name === "SessionEnd") { const s = known(); if (s && h.reason !== "clear" && !(await deliver.stopped(s.id, now))) await store.tx(() => store.endSession(s.id)); return text(""); }
+      // canvas_open ends with the name of its connection, also for one that was known by another session before.
+      const answer = JSON.stringify(h.tool_response ?? ""), from = mcp.from(answer) ?? (String(h.tool_name ?? "").endsWith("canvas_open") ? Number([...answer.matchAll(/\[tackboard session s(\d+)\]/g)].at(-1)?.[1] ?? 0) || null : null);
+      const id = (from && (await mcp.join(from, h.session_id))) ?? known()?.id; if (id && now !== undefined) await deliver.inThread(id, now);
       return text(id ? String(id) : "");
     }
     if (path === "/hook/wait") {

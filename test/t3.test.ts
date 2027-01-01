@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { Deliver, type Held } from "../src/deliver";
 import { Store, type Board, type Design, type Session } from "../src/store";
 import { type Look, T3 } from "../src/t3";
-import { crewLine, crewOf, fateOf, reachLine, reachOf, type Who } from "../src/ui/lib";
+import { GETS, crewLine, crewOf, fateOf, reachIn, reachLine, reachOf, type Who } from "../src/ui/lib";
 import type { Macs } from "../src/macs/macs";
 import { Reach } from "../src/macs/reach";
 import { Agent, Service } from "./helper";
@@ -26,28 +26,29 @@ describe("T3 Code's command", () => {
   afterEach(() => { for (const [k, v] of [["T3CODE_HOME", was[0]], ["TACKBOARD_T3", was[1]]] as const) if (v === undefined) delete process.env[k]; else process.env[k] = v; rmSync(f.at, { recursive: true, force: true }); });
   test("what a thread is doing, and a failure for everything that isn't understood", async () => {
     expect(await t3.look(THREAD)).toEqual({ is: "gone" });
-    for (const [x, is] of [[{}, "idle"], [{ activeRunId: "run:1", status: "running" }, "busy"], [{ pendingRequestCount: 1 }, "asks"], [{ activeRunId: "run:1", pendingRequestCount: 2 }, "asks"], [{ archived: true }, "gone"], [{ settled: true }, "idle"]] as const) { f.is(x); expect(await t3.look(THREAD)).toEqual({ is }); }
-    for (const x of [{ pendingRequestCount: undefined }, { activeRunId: undefined }, { archived: "no" }, { threadId: OTHER }]) { f.is(x); expect((await t3.look(THREAD)).is).toBe("failed"); }
+    for (const [x, is] of [[{}, "idle"], [{ activeRunId: "run:1", status: "running" }, "busy"], [{ pendingRequestCount: 1 }, "asks"], [{ activeRunId: "run:1", pendingRequestCount: 2 }, "asks"], [{ archived: true }, "gone"], [{ settled: true }, "idle"], [{ pendingRequestCount: 3 }, "asks"], [{ pendingRequestCount: 40 }, "asks"], [{ pendingQuestionRequestIds: ["q"] }, "asks"], [{ status: "waiting", pendingQuestionRequestIds: ["q"] }, "asks"], [{ status: "waiting" }, "busy"], [{ status: "waiting", pendingBackgroundTasks: [{}] }, "idle"], ...["preparing", "queued", "starting", "running"].map(status => [{ status }, "busy"] as const), ...["idle", "interrupted", "failed", "cancelled", "rolled_back"].map(status => [{ status }, "idle"] as const)] as const) { f.is(x); expect(await t3.look(THREAD)).toEqual({ is }); }
+    for (const x of [{ pendingRequestCount: undefined }, { activeRunId: undefined }, { archived: "no" }, { threadId: OTHER }, { status: "dreaming" }, { status: undefined }, { pendingRequestCount: -1 }, { pendingRequestCount: 0.5 }, { pendingQuestionRequestIds: "q" }]) { f.is(x); expect((await t3.look(THREAD)).is).toBe("failed"); }
     writeFileSync(join(f.at, `${THREAD}.json`), "Update available"); expect((await t3.look(THREAD)).is).toBe("failed");
   });
   test("closed is read from its own file, without starting anything", async () => {
     f.is(); for (const pid of [null, 999_999_999, 1]) { f.open(pid); expect(await t3.look(THREAD)).toEqual({ is: "closed" }); } expect(existsSync(join(f.at, "looks"))).toBe(false);
-    f.open(process.pid); process.env.TACKBOARD_T3 = "/nowhere/t3"; expect((await t3.look(THREAD)).is).toBe("failed"); expect(await t3.send(THREAD, "x")).toContain("isn’t on this Mac");
+    f.open(process.pid); process.env.TACKBOARD_T3 = "/nowhere/t3"; expect((await t3.look(THREAD)).is).toBe("failed"); expect((await t3.send(THREAD, "x")).is).toBe("refused");
   });
   test("only an agent that its server started itself is in the thread, and only a thread's name is taken for one", () => {
-    const me = String(process.pid); expect(t3.own(THREAD, me)).toBe(THREAD); expect(t3.own(THREAD, String(process.ppid))).toBeNull(); expect(t3.own(THREAD, null)).toBeNull(); expect(t3.own(null, me)).toBeNull();
-    for (const bad of ["--fresh-and-more", "-", "", "a b c d e f g h", "$(touch x)12345", "../../../../etc", "x".repeat(200)]) expect(t3.own(bad, me)).toBeNull();
-    process.env.TACKBOARD_T3 = "/nowhere/t3"; expect(t3.own(THREAD, me)).toBeNull();
+    const at = "Fri Jan  1 16:25:42 2027", me = `${process.pid} ${at}`, since = Date.parse(at); expect(t3.own(THREAD, me)).toEqual({ thread: THREAD, since }); expect(t3.own(THREAD, ` ${process.pid}  ${at}    `)).toEqual({ thread: THREAD, since }); expect(t3.own(THREAD, `${process.ppid} ${at}`)).toBeNull(); expect(t3.own(null, me)).toBeNull();
+    for (const bad of ["--fresh-and-more", "-", "a b c d e f g h", "$(touch x)12345", "../../../../etc", "x".repeat(700), `${THREAD}\n--fresh`]) expect(t3.own(bad, me)).toBeNull(); const child = `thread:delegated-task:command%3Amcp%3A${THREAD}%3Adelegate-task%3A${OTHER}`; expect(t3.own(child, me)?.thread).toBe(child);
+    for (const gone of [null, "", "  ", String(process.pid), `${process.pid} soon`]) expect(t3.own(THREAD, gone)).toBeUndefined(); // Nobody can say, so nothing changes.
+    f.open(null); expect(t3.own(THREAD, me)).toBeUndefined(); f.open(process.pid); process.env.TACKBOARD_T3 = "/nowhere/t3"; expect(t3.own(THREAD, me)).toBeNull();
   });
-  test("what is said goes in whole, and is never a part of the command", async () => { f.is(); const text = `--fresh\n"Quotes", $(touch ${f.at}/ran) and \`this\`\n${"long ".repeat(50_000)}end`; expect(await t3.send(THREAD, text)).toBeNull(); expect(f.sent()).toBe(`== ${THREAD}\n${text}\n`); expect(existsSync(join(f.at, "ran"))).toBe(false); });
+  test("what is said goes in whole, and is never a part of the command", async () => { f.is(); const text = `--fresh\n"Quotes", $(touch ${f.at}/ran) and \`this\`\n${"long ".repeat(50_000)}end`; expect(await t3.send(THREAD, text)).toEqual({ is: "sent" }); expect(f.sent()).toBe(`== ${THREAD}\n${text}\n`); expect(existsSync(join(f.at, "ran"))).toBe(false); });
 });
 
 describe("who gets it, and when", () => {
-  class Fake extends T3 { at: Look = { is: "idle" }; up = true; sent: string[] = []; looks = 0; why: string | null = null; slow = 0; override get open() { return this.up; } override async look() { this.looks++; await Bun.sleep(1); return this.up ? this.at : { is: "closed" as const }; } override async send(_: string, text: string) { if (this.slow) await Bun.sleep(this.slow); if (this.why) return this.why; this.sent.push(text); return null; } }
-  let dir: string, s: Store, d: Design, b: Board, one: Session, two: Session, t3: Fake, v: Deliver; const EVERY = 30;
+  class Fake extends T3 { at: Look = { is: "idle" }; up = true; sent: string[] = []; looks = 0; why: "refused" | "unsure" | null = null; slow = 0; late = 0; override get open() { return this.up; } override async look() { this.looks++; const was = this.at; await Bun.sleep(this.late || 1); return this.up ? was : { is: "closed" as const }; } override async send(_: string, text: string) { if (this.slow) await Bun.sleep(this.slow); if (this.why === "refused") return { is: "refused" as const, why: "No." }; this.sent.push(text); return this.why ? { is: "unsure" as const, why: "No." } : { is: "sent" as const }; } }
+  let dir: string, s: Store, d: Design, b: Board, one: Session, two: Session, t3: Fake, v: Deliver; const EVERY = 30, SOON = 1500, IN = (since = 1000, thread = THREAD) => ({ thread, since });
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), "tackboard-t3-")); s = new Store(dir); d = await s.tx(() => s.design(s.project("/k", "Shop").id, "Checkout")); [one, two] = await s.tx(() => [s.session("claude", "one", "/k", "First"), s.session("claude", "two", "/k", "Second")]);
-    await s.tx(() => s.write(d, { board: "pay", name: "Pay", html: '<button data-id="a">A</button>' }, one.id)); b = s.resolve("shop/checkout/pay").board!; t3 = new Fake(); v = new Deliver(s, "true", t3, EVERY); await v.inThread(one.id, THREAD);
+    await s.tx(() => s.write(d, { board: "pay", name: "Pay", html: '<button data-id="a">A</button>' }, one.id)); b = s.resolve("shop/checkout/pay").board!; t3 = new Fake(); v = new Deliver(s, "true", t3, EVERY, SOON); await v.inThread(one.id, IN());
   });
   afterEach(() => { v.stop(); s.close(); rmSync(dir, { recursive: true, force: true }); });
   const say = async (text = "Quieter", to = one.id) => { const c = await s.tx(() => s.comment(d, b, { el: "a", text, to, state: "waiting" })); await s.tx(() => s.send([c.id])); return c.id; };
@@ -72,8 +73,8 @@ describe("who gets it, and when", () => {
     t3.up = true; await until(() => has(c)); expect(t3.sent).toHaveLength(1); expect(reachOf(who())).toBe("now");
   });
   test("a refusal shows as one and isn't tried again by itself, so nothing arrives twice", async () => {
-    t3.why = "No."; const c = await say(); await until(() => v.failed.has(one.id)); await calm(); expect(reachOf(who())).toBe("failed"); expect(has(c)).toBe(false); t3.why = null; await calm(); expect(t3.sent).toEqual([]); expect(v.reminder(one.id)).toContain("waiting for you");
-    await v.inThread(one.id, THREAD); expect(v.failed.has(one.id)).toBe(false); // It called, so it can be reached.
+    t3.why = "refused"; const c = await say(); await until(() => v.failed.has(one.id)); await calm(); expect(reachOf(who())).toBe("failed"); expect(has(c)).toBe(false); t3.why = null; await calm(); expect(t3.sent).toEqual([]); expect(v.reminder(one.id)).toContain("waiting for you");
+    await v.inThread(one.id, IN()); expect(v.failed.has(one.id)).toBe(false); // It called, so it can be reached.
     v.failed.clear(); t3.at = { is: "failed", why: "Something else" }; await say("Louder"); await until(() => v.failed.get(one.id) === "Something else"); expect(t3.sent).toEqual([]);
   });
   test("an archived thread is closed", async () => { t3.at = { is: "gone" }; const c = await say(); await until(() => its().ended !== null); expect(s.threadOf(one.id)).toBeNull(); expect(reachOf(who())).toBe("gone"); expect(has(c)).toBe(false); expect(t3.sent).toEqual([]); });
@@ -83,8 +84,8 @@ describe("who gets it, and when", () => {
     t3.at = { is: "busy" }; const last = v.wait(one.id, 60_000), g = await say("Wider"); await last; await s.tx(() => s.answer(now(g), one.id, { state: "done", text: "Done." })); t3.at = { is: "idle" }; await v.stopped(one.id); await calm(); expect(now(g).state).toBe("done"); expect(t3.sent).toHaveLength(1); // It did read it.
   });
   test("a thread is its newest agent's, and one that is in none any more is as it always was", async () => {
-    await v.inThread(two.id, THREAD); expect([s.threadOf(one.id), s.threadOf(two.id)]).toEqual([null, THREAD]); expect(its().ended).not.toBeNull(); expect(reachOf(who())).toBe("gone"); const c = await say("Quieter", two.id); await until(() => has(c)); expect(t3.sent).toHaveLength(1);
-    await v.inThread(two.id, OTHER); expect(s.threadOf(two.id)).toBe(OTHER); expect(s.all("select * from thread")).toHaveLength(1); await v.inThread(two.id, null); expect(s.threadOf(two.id)).toBeNull(); expect(await v.stopped(two.id)).toBe(false); const e = await say("Louder", two.id); await calm(); expect(has(e)).toBe(false); expect(t3.sent).toHaveLength(1);
+    await v.inThread(two.id, IN(2000)); expect([s.threadOf(one.id), s.threadOf(two.id)]).toEqual([null, THREAD]); expect(its().ended).not.toBeNull(); expect(reachOf(who())).toBe("gone"); const c = await say("Quieter", two.id); await until(() => has(c)); expect(t3.sent).toHaveLength(1);
+    await v.inThread(two.id, IN(2000, OTHER)); expect(s.threadOf(two.id)).toBe(OTHER); expect(s.all("select * from thread")).toHaveLength(1); await v.inThread(two.id, null); expect(s.threadOf(two.id)).toBeNull(); expect(await v.stopped(two.id)).toBe(false); const e = await say("Louder", two.id); await calm(); expect(has(e)).toBe(false); expect(t3.sent).toHaveLength(1);
   });
   test("a thread that nobody was in for two days isn't offered, and gets nothing by itself", async () => {
     const c = await (async () => { t3.up = false; const id = await say(); await until(() => v.by(one).held === "closed"); return id; })(), real = Date.now; try { Date.now = () => real() + 2 * DAY + 1; expect(reachOf(who())).toBe("gone"); t3.up = true; await calm(); } finally { Date.now = real; } expect(t3.sent).toEqual([]); expect(has(c)).toBe(false);
@@ -92,23 +93,58 @@ describe("who gets it, and when", () => {
   test("that it is to leave something isn't worth a turn of its own", async () => { const c = await say(); await until(() => has(c)); await s.tx(() => s.giveTo(now(c), two.id)); await calm(); expect(t3.sent).toHaveLength(1); expect(v.reminder(one.id)).toContain("gave "); });
   test("several comments at once are one message, and one that is changed while it goes out arrives too", async () => {
     const ids = await Promise.all(["One", "Two"].map(t => s.tx(() => s.comment(d, b, { el: "a", text: t, to: one.id, state: "waiting" })))); await s.tx(() => s.send(ids.map(c => c.id))); await until(() => has(ids[1]!.id)); expect(t3.sent).toHaveLength(1); expect(t3.sent[0]).toContain("2 comments");
-    t3.slow = 150; const c = await say("Three"); await Bun.sleep(100); await s.tx(() => s.reply(now(c), "And four")).catch(() => {}); await until(() => has(c)); await calm(400); expect(t3.sent.join("\n")).toContain("Three");
+    t3.slow = 150; const c = await say("Three"); await until(() => s.all("select * from going").length === 1); await s.tx(() => s.reply(now(c.valueOf()), "And four")); await until(() => has(c)); await calm(400); expect(t3.sent).toHaveLength(3); expect(t3.sent[1]).not.toContain("And four"); expect(t3.sent[2]).toContain("And four"); expect(s.all("select * from going")).toEqual([]);
   });
   test("what waits while the thread is asked is asked about again when another Mac took long to say so", async () => {
-    let n = 0; v.may = async (cs, ps) => { if (!n++) { await Bun.sleep(1100); t3.at = { is: "asks" }; } return [cs, ps]; }; const c = await say(); await until(() => v.by(one).held === "asks"); expect(t3.sent).toEqual([]); expect(has(c)).toBe(false); t3.at = { is: "idle" }; await until(() => has(c)); expect(t3.sent).toHaveLength(1);
+    let n = 0; v.may = async (cs, ps) => { if (!n++) { await Bun.sleep(3100); t3.at = { is: "asks" }; } return [cs, ps]; }; const c = await say(); await until(() => v.by(one).held === "asks"); expect(t3.sent).toEqual([]); expect(has(c)).toBe(false); t3.at = { is: "idle" }; await until(() => has(c)); expect(t3.sent).toHaveLength(1);
   });
-  test("that it couldn't be written down who has it shows as a failure, and breaks nothing", async () => { const tx = s.tx.bind(s), c = await say(); await until(() => has(c)); const e = await s.tx(() => s.comment(d, b, { el: "a", text: "Louder", to: one.id, state: "waiting" })); await s.tx(() => s.send([e.id])); s.tx = (() => Promise.reject(new Error("The disk is full."))) as typeof s.tx; await until(() => v.failed.get(one.id) === "The disk is full."); s.tx = tx; await calm(); expect(t3.sent).toHaveLength(2); });
+  // What went wrong in a review before this was merged.
+  test("while it asks, its hook isn't given anything either", async () => { t3.at = { is: "asks" }; let heard: string | null | undefined; void v.wait(one.id, 60_000).then(x => (heard = x)); const c = await say(); await until(() => t3.looks > 3); expect(heard).toBeUndefined(); expect(has(c)).toBe(false); t3.at = { is: "idle" }; await until(() => has(c)); expect(t3.sent).toHaveLength(1); });
+  test("what a thread did a while ago isn't what it does now", async () => { t3.late = 3100; const c = await say(); await until(() => t3.looks === 1); t3.at = { is: "asks" }; await Bun.sleep(3200); expect(t3.sent).toEqual([]); expect(has(c)).toBe(false); t3.late = 0; await until(() => v.by(one).held === "asks"); expect(t3.sent).toEqual([]); }, 15_000);
+  test("a thread that goes to a newer agent meanwhile gets nothing of the one before", async () => {
+    t3.late = 200; const c = await say(); await until(() => t3.looks === 1); await v.inThread(two.id, IN(2000)); await calm(500); expect(t3.sent).toEqual([]); expect(has(c)).toBe(false); expect(s.all("select * from going")).toEqual([]);
+  });
+  test("a hook of an earlier program that comes late changes nothing, and one that waited for it leaves", async () => {
+    let heard: string | null | undefined; void v.wait(one.id, 60_000).then(x => (heard = x)); await v.inThread(two.id, IN(2000)); await until(() => heard === null); await v.inThread(one.id, IN(1000)); expect([s.threadOf(one.id), s.threadOf(two.id)]).toEqual([null, THREAD]); expect(its(two).ended).toBeNull();
+    t3.at = { is: "busy" }; const took = v.wait(two.id, 60_000), c = await say("Quieter", two.id); await took; expect(await v.stopped(two.id, IN(1500))).toBe(true); await calm(); expect(has(c)).toBe(true);
+  });
+  test("what T3 Code may have isn't sent again by itself, also after a restart, and its agent is told when it calls", async () => {
+    t3.why = "unsure"; const c = await say(); await until(() => v.failed.has(one.id)); t3.why = null; expect(t3.sent).toHaveLength(1); const e = await say("Louder"); await until(() => has(e)); expect(t3.sent[1]).not.toContain("Quieter"); expect(has(c)).toBe(false);
+    v.stop(); s.close(); s = new Store(dir); d = s.resolve("shop/checkout").design; v = new Deliver(s, "true", t3, EVERY, SOON); await calm(); expect(t3.sent).toHaveLength(2); expect(reachOf(who())).toBe("failed"); expect(v.reminder(one.id)).toContain("A comment is waiting for you");
+    await v.inThread(one.id, IN(3000)); await s.tx(() => s.reply(now(c), "And bolder")); await until(() => has(c)); expect(t3.sent).toHaveLength(3); expect(t3.sent[2]).toContain("And bolder"); // Something new is said, so it goes out.
+  });
+  test("a crash while it is sent, or a disk that is full right after, sends nothing twice", async () => {
+    t3.slow = 300; const c = await say(); await until(() => s.all("select * from going").length === 1); v.stop(); v = new Deliver(s, "true", t3, EVERY, SOON); const x = new Deliver(s, "true", t3, EVERY, SOON); await calm(600); x.stop(); expect(t3.sent).toHaveLength(1); void c;
+    t3.slow = 0; const tx = s.tx.bind(s), e = await s.tx(() => s.comment(d, b, { el: "a", text: "Louder", to: one.id, state: "waiting" })); t3.slow = 200; await s.tx(() => s.send([e.id])); await until(() => s.all<any>("select * from going where id=?", e.id).length === 1); s.tx = (() => Promise.reject(new Error("The disk is full."))) as typeof s.tx; const n = t3.sent.length; await until(() => t3.sent.length > n && v.failed.has(one.id)); s.tx = tx; await calm(); expect(t3.sent.filter(x => x.includes("Louder"))).toHaveLength(1); expect(has(e.id)).toBe(false);
+  });
+  test("a hook that leaves while another Mac is asked, or while it is written down, had nothing", async () => {
+    t3.at = { is: "busy" }; const stop = new AbortController(); let n = 0; v.may = async (cs, ps) => { if (!n++) stop.abort(); return [cs, ps]; }; const heard = v.wait(one.id, 60_000, stop.signal), c = await say(); expect(await heard).toBeNull(); await until(() => v.by(one).held === "busy"); expect(has(c)).toBe(false); t3.at = { is: "idle" }; await until(() => has(c)); expect(t3.sent).toHaveLength(1);
+    t3.at = { is: "busy" }; const later = new AbortController(), tx = s.tx.bind(s), second = v.wait(one.id, 60_000, later.signal); await calm(50); const e = await s.tx(() => s.comment(d, b, { el: "a", text: "Louder", to: one.id, state: "waiting" })); await s.tx(() => s.send([e.id])); s.tx = (f => { later.abort(); s.tx = tx; return tx(f); }) as typeof s.tx; expect(await second).toBeNull(); await until(() => !has(e.id) && v.by(one).held === "busy"); t3.at = { is: "idle" }; await until(() => has(e.id)); expect(t3.sent).toHaveLength(2);
+  });
+  test("an agent that is killed right after its hook took something, without a word, gets it again", async () => {
+    t3.at = { is: "busy" }; let up = true; const heard = v.wait(one.id, 60_000, undefined, undefined, () => up), c = await say(); await heard; expect(has(c)).toBe(true); up = false; t3.at = { is: "idle" }; await until(() => t3.sent.length === 1); await until(() => has(c)); await calm(SOON); expect(t3.sent).toHaveLength(1);
+  });
+  test("what was said since a hook took something isn't taken back with it", async () => {
+    t3.at = { is: "busy" }; const heard = v.wait(one.id, 60_000), c = await say(); await heard; t3.at = { is: "idle" }; await s.tx(() => s.reply(now(c), "And bolder")); await until(() => t3.sent.length === 1); await until(() => has(c)); await v.stopped(one.id); await calm(); expect(t3.sent).toHaveLength(1);
+  });
+  test("that something was taken back never starts a turn, also when that is all that is left", async () => {
+    const c = await say(); await until(() => has(c)); t3.late = 200; const e = await say("Louder"); await until(() => t3.looks === 2); await s.tx(() => { s.takeBack(now(c)); s.takeBack(now(e)); }); await calm(600); expect(t3.sent).toHaveLength(1); expect(v.reminder(one.id)).toContain("took back");
+  });
+  test("one that comes back after weeks can be reached from its first call on", async () => {
+    await s.tx(() => s.run("update session set seen=? where id=?", Date.now() - 14 * DAY, one.id)); (s as any).seenAt.clear(); expect(reachOf(who())).toBe("gone"); const made = await s.tx(() => s.session("claude", null, "/k")); expect(await s.tx(() => s.bindSession(made.id, "one"))).toBe(one.id); expect(reachOf(who())).toBe("now");
+  });
   test("a hook whose agent was killed gets nothing", async () => { const p = Bun.spawn(["sleep", "60"]), runs = () => { try { process.kill(p.pid, 0); return true; } catch { return false; } }, heard = v.wait(two.id, 60_000, undefined, undefined, runs); p.kill(9); await p.exited; const c = await say("Quieter", two.id); expect(await heard).toBeNull(); await calm(); expect(has(c)).toBe(false); });
   test("the page says where it goes, and doesn't say that somebody is there who isn't", () => {
     const w = (x: Partial<Who> = {}): Who => ({ id: 1, harness: "claude", task: null, folder: null, ended: false, seen: Date.now() - 36e5, now: true, failed: null, via: "t3", held: null, ...x }); const [m] = crewOf([w()]); expect(m).toMatchObject({ here: false, lost: false, reach: "Gets a comment in T3 Code" }); expect(crewLine([m!])!.when).toBe("1 h ago");
     expect(crewOf([w({ seen: Date.now() })])[0]!.here).toBe(true); expect(reachOf(w({ seen: Date.now() - 2 * DAY }))).toBe("gone"); for (const held of ["busy", "asks", null] satisfies (Held | null)[]) expect(reachOf(w({ held }))).toBe("now"); expect(crewOf([w({ via: null })])[0]).toMatchObject({ here: true, reach: "Gets a comment at once" });
+    expect([w(), w({ held: "busy" }), w({ held: "asks" }), w({ held: "closed", now: false }), w({ via: null }), w({ failed: "No", now: false })].map(s => reachIn(s, reachOf(s), GETS))).toEqual(["Gets it in T3 Code", "Gets it in T3 Code", "Waits for your answer in T3 Code", "Gets it when T3 Code is open", "Gets it now", "Couldn’t be reached last time"]);
   });
 });
 
 test("the other Mac sees such an agent as one it can send to, and never learns its thread", async () => {
   const a = new Mac("Studio"), b = new Mac("Air"), t3 = new (class extends T3 { up = true; override get open() { return this.up; } })(), v = new Deliver(a.store, "true", t3);
   try {
-    const by = await a.agent(); await a.repo(); const d = await a.design("Order page"); await a.write(d, "Basket", "<h1>Loaf</h1>", by.id); await b.repo(); await a.begin(); await b.begin(); await v.inThread(by.id, THREAD); await v.stopped(by.id); await meet(a, b);
+    const by = await a.agent(); await a.repo(); const d = await a.design("Order page"); await a.write(d, "Basket", "<h1>Loaf</h1>", by.id); await b.repo(); await a.begin(); await b.begin(); await v.inThread(by.id, { thread: THREAD, since: 1 }); await v.stopped(by.id); await meet(a, b);
     const on = (m: Mac, takes: (id: number) => boolean, one?: (id: number) => ReturnType<Deliver["by"]>) => { const links = new Map<string, any>(), r = new Reach({ store: m.store, shared: m.shared, links, afar: (id: number) => !!m.store.get("select 1 from afar where session_id=?", id), host: { takes, failed: () => null, by: one, changed() {} } } as unknown as Macs); return { r, links }; };
     const there = b.store.get<{ id: number; ended: number | null }>("select s.id, s.ended from session s join afar on afar.session_id=s.id")!, far = on(b, () => false); far.links.set("Studio", { talk: {} }); expect(there.ended).toBeNull();
     const hears = () => { far.r.heard("Studio", JSON.parse(JSON.stringify((near.r as any).own()))); return far.r.of(there.id); }, near = on(a, id => v.now({ id, harness: "claude" }), id => v.by({ id })); expect(hears()).toMatchObject({ now: true, failed: null, via: "t3", held: null }); t3.up = false; expect(hears()).toMatchObject({ now: false, via: "t3", held: "closed" });
@@ -133,7 +169,7 @@ describe("with the real hook and processes", () => {
     const end = hook(p.pid, { hook_event_name: "SessionEnd", reason: "other" }); await end.exited; p.kill(9); await p.exited; await fetch(`${s.at}/mcp`, { method: "DELETE", headers: { "mcp-session-id": a.sid } }); expect(await one(id)).toMatchObject({ ended: false, now: true, via: "t3" });
     const n = await say("Rounder", id); await until(() => f.sent().includes("Rounder")); expect(f.sent()).toStartWith(`== ${THREAD}\nA comment from Tackboard`); await until(async () => (await view()).comments[0].handed_at !== null);
     // It starts again, connects anew and doesn't open the design. Its hook says who it is.
-    const q = claude(), next = await new Agent(s.at).join(), read = await next.call("read", { board: "loaf/menu/first" }), mark = /\[tackboard session s(\d+)\]$/.exec(read.text)!; expect(Number(mark[1])).not.toBe(id); kids.push(hook(q.pid, { tool_name: "mcp__tackboard__canvas_read", tool_response: [{ type: "text", text: read.text }] })); await until(() => !known(Number(mark[1])));
+    const q = claude(), next = await new Agent(s.at).join(), read = await next.call("read", { board: "loaf/menu/first" }), mark = /\[tackboard session s(\d+) [0-9a-f]{12}\]$/.exec(read.text)!; expect(Number(mark[1])).not.toBe(id); kids.push(hook(q.pid, { tool_name: "mcp__tackboard__canvas_read", tool_response: [{ type: "text", text: read.text }] })); await until(() => !known(Number(mark[1])));
     const done = await next.call("answer", { comment: `loaf/menu#c${n}`, state: "done", text: "Rounder now." }); expect(done.text).not.toContain("[tackboard session"); const now = await view(); expect(now.comments[0]).toMatchObject({ state: "done", to_session: id }); expect(now.sessions).toHaveLength(1);
     // And again, and this one answers before its hook has said anything.
     const e = await say("Softer", id); await until(() => f.sent().includes("Softer")); const r = claude(), third = await new Agent(s.at).join(), quick = await third.call("answer", { comment: `loaf/menu#c${e}`, state: "done", text: "Softer now." }); expect(quick.error).toBe(false); kids.push(hook(r.pid, { tool_name: "mcp__tackboard__canvas_answer", tool_response: [{ type: "text", text: quick.text }] }));
@@ -145,8 +181,20 @@ describe("with the real hook and processes", () => {
     const h = hook(pid, { tool_response: [{ type: "text", text: out.text }] }); kids.push(h); await until(async () => (await one(id))?.now); expect((await one(id)).via).toBeNull();
     try { f.is({ activeRunId: "run:1" }); const n = await say("Rounder", id); expect(n).toBe(1); expect(await h.exited).toBe(2); expect(f.sent()).toBe(""); await hook(pid, { hook_event_name: "SessionEnd", reason: "other" }).exited; expect((await one(id)).ended).toBe(true); } finally { process.kill(pid, 9); }
   }, 20_000);
-  test("words on a board that look like a connection's name join nothing", async () => {
-    const { out, id } = await start(), p = claude(), other = await new Agent(s.at, "Cursor").join(), theirs = Number(/session s(\d+)/.exec((await other.call("open", { dir: work, design: "Menu" })).text)![1]); kids.push(hook(p.pid, { tool_response: [{ type: "text", text: out.text }] })); await until(async () => (await one(id))?.via === "t3");
-    const h = hook(p.pid, { tool_name: "mcp__tackboard__canvas_read", tool_response: [{ type: "text", text: `<p>[tackboard session s${theirs}]</p>` }] }); kids.push(h); await Bun.sleep(500); expect((await view()).sessions.some((x: any) => x.id === theirs)).toBe(true); expect((await one(id)).via).toBe("t3");
+  test("words on a board that look like a connection's name join nothing, whoever it is", async () => {
+    const { out, id } = await start(), p = claude(), other = await new Agent(s.at).join(), said = (await other.call("read", { board: "loaf/menu/first" })).text, theirs = Number(/session s(\d+) /.exec(said)![1]); kids.push(hook(p.pid, { tool_response: [{ type: "text", text: out.text }] })); await until(async () => (await one(id))?.via === "t3"); expect(known(theirs)).toBe(true);
+    for (const words of [`[tackboard session s${theirs}]`, `[tackboard session s${theirs} 0123456789ab]`]) { const h = hook(p.pid, { tool_name: "mcp__tackboard__canvas_read", tool_response: [{ type: "text", text: `<p>${words}</p>` }] }); kids.push(h); await Bun.sleep(300); } expect(known(theirs)).toBe(true); expect((await one(id)).via).toBe("t3");
   }, 20_000);
+  test("a connection joins only once nothing of it is under way", async () => {
+    const { a, out, id } = await start(), p = claude(); await hook(p.pid, { hook_event_name: "SessionEnd", reason: "other" }).exited; kids.push(hook(p.pid, { tool_response: [{ type: "text", text: out.text }] })); await until(async () => (await one(id))?.via === "t3");
+    const next = await new Agent(s.at).join(), read = await next.call("read", { board: "loaf/menu/first" }), theirs = Number(/session s(\d+) /.exec(read.text)![1]), waits = next.call("comments", { wait_seconds: 2 }); await Bun.sleep(150); kids.push(hook(p.pid, { tool_name: "mcp__tackboard__canvas_read", tool_response: [{ type: "text", text: read.text }] })); await Bun.sleep(700); expect(known(theirs)).toBe(true); expect((await waits).text).toContain("No comments"); await until(() => !known(theirs)); expect((await one(id)).via).toBe("t3"); void a;
+  }, 20_000);
+  test("an agent that is killed while its hook lives on loses nothing, and a hook that can't say who started it changes nothing", async () => {
+    const { out, id } = await start(), p = claude(); kids.push(hook(p.pid, { tool_response: [{ type: "text", text: out.text }] })); await until(async () => (await one(id))?.via === "t3"); p.kill(9); await p.exited; f.is({ status: "running", activeRunId: "run:1" });
+    await say("Rounder", id); await until(async () => (await one(id)).held === "busy"); expect((await view()).comments[0].handed_at).toBeNull(); kids.push(hook(p.pid, { tool_name: "mcp__tackboard__canvas_read" })); await Bun.sleep(300); expect((await one(id)).via).toBe("t3"); f.is(); await until(() => f.sent().includes("Rounder"), 15_000);
+  }, 30_000);
+  test("a service that is killed while it sends doesn't send it again", async () => {
+    const { out, id } = await start(), p = claude(); kids.push(hook(p.pid, { tool_response: [{ type: "text", text: out.text }] })); await until(async () => (await one(id))?.via === "t3"); writeFileSync(join(f.at, "slow"), ""); await say("Rounder", id); await until(() => f.sent().includes("Rounder")); await s.kill(9); await s.up(); await Bun.sleep(1500);
+    expect(f.sent().split("Rounder")).toHaveLength(2); expect(await one(id)).toMatchObject({ via: "t3", now: false }); expect(JSON.stringify((await one(id)).failed)).not.toContain(THREAD);
+  }, 30_000);
 });

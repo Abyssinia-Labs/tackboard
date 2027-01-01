@@ -149,7 +149,9 @@ export const toSee = (all: number, updated: number, picked = false) => (picked ?
 export type Mate = { id: number; /** Whose agent, for its logo. */ kind: string; name: string; task: string | null; seen: number; here: boolean; /** Whether a comment gets to it. */ reach: string; lost: boolean; /** What keeps it from being reached, if that is known. */ off?: string };
 const REACH: Record<Reach, string> = { now: "Gets a comment at once", soon: "Sees a comment when it next looks", later: "Sees a comment when it next looks", failed: "Couldn’t be reached last time", gone: "Closed" };
 /** The same for an agent in T3 Code, where something else may be in between. */
-const reachIn = (s: Who, r: Reach) => (s.via !== "t3" || (r !== "now" && r !== "failed") ? REACH[r] : s.held === "closed" ? "Gets a comment when T3 Code is open" : r === "failed" ? REACH[r] : s.held === "asks" ? "Waits for your answer in T3 Code" : "Gets a comment in T3 Code");
+export const reachIn = (s: Who, r: Reach, words = REACH) => (s.via !== "t3" || (r !== "now" && r !== "failed") ? words[r] : s.held === "closed" ? `${words === REACH ? "Gets a comment" : "Gets it"} when T3 Code is open` : r === "failed" ? words[r] : s.held === "asks" ? "Waits for your answer in T3 Code" : `${words === REACH ? "Gets a comment" : "Gets it"} in T3 Code`);
+/** And where it is chosen who gets one. */
+export const GETS: Record<Reach, string> = { now: "Gets it now", soon: "Sees it when it next looks", later: "Sees it when it next looks", failed: "Couldn’t be reached last time", gone: "Closed" };
 /** The agents of this design: those here now, then whoever was here in the last two days. Who a comment can get to is `reachOf`'s to say. */
 export function crewOf(sessions: Who[], now = Date.now()): Mate[] {
   return sessions.map((s): Mate => {

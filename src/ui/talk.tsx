@@ -2,7 +2,7 @@
 import type { ComponentChildren } from "preact";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Store } from "../store";
-import { type Board, type Box, type Comment, type Variant, Ctx, agentName, ago, api, boxOf, asleepOn, differs, elementName, fateOf, find, inPair, lookOf, macOf, makerOf, nameOf, reachOf, reachable, seenIn, show, when, whoIs, within } from "./lib";
+import { GETS, type Board, type Box, type Comment, type Variant, Ctx, agentName, ago, api, boxOf, asleepOn, differs, elementName, fateOf, find, inPair, lookOf, macOf, makerOf, nameOf, reachIn, reachOf, reachable, seenIn, show, when, whoIs, within } from "./lib";
 import { type Told, tell } from "../two";
 import { type Page, turn } from "./built";
 import { ReviewCtx, type Writing, drewLine, writings, yourWords, sendWord } from "./review";
@@ -179,7 +179,7 @@ function Write({ c, mode, close, away, late, send, ask, to, joins = mode === "re
 export function Agents({ to, not, close, pick, title, children, cls = "" }: { to: number | null; not?: number | null; close: () => void; pick: (id: number) => void; /** Said above them. */ title?: string; /** What else can be done with it. */ children?: ComponentChildren; cls?: string }) {
   const { v } = useContext(Ctx), live = reachable(v).filter(s => s.id !== not), ids = live.map(s => s.id), at = (s: (typeof live)[number]) => (macOf(v, s.id) ? `, on ${macOf(v, s.id)}` : "");
   return <Panel label="Who gets this" cls={`agents ${cls}`} fit={!title} close={close}>{title && <h2>{title}</h2>}
-    <div class="these">{live.map(s => { const r = reachOf(s), which = whoIs(v, s.id, ids).which ?? s.task, drew = title && drewLine(v, s.id); return <button key={s.id} type="button" class="who" aria-pressed={s.id === to} data-first={s.id === to ? "" : undefined} onClick={() => pick(s.id)}><i>{s.id === to && <Icon i="check" s={17} />}</i><span><span class="of"><By of={[makerOf(s.harness)]} /><strong>{agentName(s.harness)}</strong>{r !== "now" && <time>{ago(s.seen)}</time>}</span>{(drew || which) && <span class="which">{drew || which}</span>}<small>{asleepOn(s) ? `Waits until ${asleepOn(s)} is awake` : `${r === "failed" ? "Couldn’t be reached last time" : r === "now" ? "Gets it now" : "Sees it when it next looks"}${at(s)}`}</small></span></button>; })}</div>
+    <div class="these">{live.map(s => { const r = reachOf(s), which = whoIs(v, s.id, ids).which ?? s.task, drew = title && drewLine(v, s.id); return <button key={s.id} type="button" class="who" aria-pressed={s.id === to} data-first={s.id === to ? "" : undefined} onClick={() => pick(s.id)}><i>{s.id === to && <Icon i="check" s={17} />}</i><span><span class="of"><By of={[makerOf(s.harness)]} /><strong>{agentName(s.harness)}</strong>{r !== "now" && <time>{ago(s.seen)}</time>}</span>{(drew || which) && <span class="which">{drew || which}</span>}<small>{asleepOn(s) ? `Waits until ${asleepOn(s)} is awake` : `${reachIn(s, r, GETS)}${at(s)}`}</small></span></button>; })}</div>
     {!live.length && <p>{not ? "No other agent is here to get this." : "No agent is here to get this."}</p>}{children}
   </Panel>;
 }
