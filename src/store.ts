@@ -483,7 +483,8 @@ export class Store {
   private threadsOf(id: number, now: { thread: string }) { return this.all<{ session_id: number; id: string; pid: number; since: number }>("select * from thread where id=? or session_id=?", now.thread, id); }
   private program = (session: number, p: { pid: number; since: number }) => `${session} ${p.pid} ${p.since}`;
   /** Another program came after this one, in its thread or for its session. */
-  isPast(id: number, now: { thread: string; pid: number; since: number }): boolean { return this.threadsOf(id, now).some(h => h.since > now.since) || this.retired.has(this.program(id, now)); }
+  isPast(id: number, now: { thread: string; pid: number; since: number }): boolean { return this.threadsOf(id, now).some(h => h.since > now.since) || this.isRetired(id, now); }
+  isRetired(id: number, p: { pid: number; since: number }) { return this.retired.has(this.program(id, p)); }
   /** Programs that another one came after. Two can start in the same second, so when they began doesn't always tell. */ private retired = new Set<string>();
   programOf(id: number) { return this.get<{ pid: number; since: number }>("select pid, since from thread where session_id=?", id); }
   /** What is said there, whatever else about it changes. */
@@ -500,8 +501,12 @@ export class Store {
   /** What is on its way to a thread, or may be there: nobody knows which, once nothing sends it any more. Null: to any of them. */
   unsure(session: number | null): boolean { return !!this.get("select 1 from going g where (?1 is null or g.session_id=?1) and ((g.kind='comment' and g.id in (select id from comment where state='sent' and handed_at is null and to_session=g.session_id)) or (g.kind='page' and g.id in (select board_id from page where state='sent' and handed_at is null and to_session=g.session_id)))", session); }
   goingTo(session: number): number[] { return this.all<{ id: number }>("select id from going where kind='comment' and session_id=?", session).map(x => x.id); }
+  /** It was sent to the thread of whoever it is for, which may have it, in these words or in others. */
+  private mayHave(c: Comment) { return c.to_session !== null && !!this.get("select 1 from going where kind='comment' and id=? and session_id=?", c.id, c.to_session); }
   /** A thread may have it, but as it was before the person changed it. */
-  private isOlder(c: Comment, session: number) { return !!this.get("select 1 from going where kind='comment' and id=? and session_id=?", c.id, session) && !this.isGoing(c, session); }
+  private isOlder(c: Comment, session: number) { return c.to_session === session && this.mayHave(c) && !this.isGoing(c, session); }
+  /** What goes out this time, the same on every Mac. */
+  timeOf(c: Pick<Comment, "id" | "asked_at">): string { return new Bun.CryptoHasher("sha256").update(JSON.stringify([c.asked_at, this.messages(c.id).map(m => m.text)])).digest("hex").slice(0, 16); }
   /** Something waits for an agent in T3 Code. One that just started again, and isn't known yet, may be the one. */
   waitsInT3(): boolean { return !!this.get("select 1 from thread t where t.session_id in (select to_session from comment where state='sent' and handed_at is null union select to_session from page where state='sent' and handed_at is null)"); }
   threadOf(id: number): string | null { return this.get<{ id: string }>("select t.id from thread t join session s on s.id=t.session_id where s.id=? and s.ended is null and s.id not in (select session_id from afar)", id)?.id ?? null; }
@@ -1210,8 +1215,8 @@ export class Store {
   takeBack(c: Comment): { decision?: number } {
     if (c.withdrawn !== null) throw new UserError("You already took that comment back.");
     if (c.state !== "sent" && c.state !== "working" && c.state !== "asked") throw new UserError(c.state === "waiting" || c.state === "note" ? "That comment wasn’t sent." : "That one is finished.");
-    if (c.undo_to !== null && this.editable(c)) { this.dropReply(c); return {}; }
-    if (c.to_session && (!this.editable(c) || this.hasRead(c.id, c.to_session))) this.pass(c.id, c.to_session);
+    if (c.undo_to !== null && this.editable(c)) { const may = this.mayHave(c); this.dropReply(c); if (may) this.pass(c.id, c.to_session!); return {}; }
+    if (c.to_session && (!this.editable(c) || this.hasRead(c.id, c.to_session) || this.mayHave(c))) this.pass(c.id, c.to_session);
     this.put(c, { state: "kept", withdrawn: Date.now(), undo_to: null }); this.unlooked(c);
     return { decision: this.decide(c.design_id, c.board_id, "withdraw", { id: c.id, state: c.state, handed_at: c.handed_at } satisfies Withdrawn) };
   }
@@ -1255,7 +1260,7 @@ export class Store {
     const was = cs.map(({ c: { id, state, to_session, handed_at, asked_rev, asked_at, built, boards, undo_to, review } }) => ({ id, state, to_session, handed_at, asked_rev, asked_at, built, boards, undo_to, review }));
     const decision = this.decide(design.id, 0, "send", { was, quiet: this.unsaid(design.id) } satisfies Sent);
     for (const { c, session } of cs) {
-      const other = c.undo_to !== null && !!c.to_session && c.to_session !== session; if (other) this.pass(c.id, c.to_session!);
+      const other = (c.undo_to !== null || this.mayHave(c)) && !!c.to_session && c.to_session !== session; if (other) this.pass(c.id, c.to_session!);
       this.run("delete from passed where comment_id=? and session_id=?", c.id, session);
       this.put(c, { state: "sent", to_session: session, handed_at: null, review: decision, ...(other ? { undo_to: null } : {}), ...this.asks(c) }); this.looked(c);
     }
@@ -1313,7 +1318,7 @@ export class Store {
   /** Gives it to another agent. One that already knew about it is told to leave it, so that two don't do the same work. */
   giveTo(c: Comment, session: number, /** An agent on another Mac may have it, though that isn't known here yet. */ had = false) {
     if (c.state === "done" || c.state === "kept") throw new UserError("That one is finished."); if (!this.get("select 1 from session where id=?", session)) throw new UserError("That agent isn't known on this Mac.");
-    if (c.to_session && c.to_session !== session && (had || c.handed_at !== null || c.undo_to !== null || c.state === "working" || c.state === "asked" || this.hasRead(c.id, c.to_session))) this.pass(c.id, c.to_session);
+    if (c.to_session && c.to_session !== session && (had || c.handed_at !== null || c.undo_to !== null || c.state === "working" || c.state === "asked" || this.hasRead(c.id, c.to_session) || this.mayHave(c))) this.pass(c.id, c.to_session);
     this.run("delete from passed where comment_id=? and session_id=?", c.id, session);
     this.put(c, { to_session: session, state: "sent", handed_at: null, undo_to: /* Sent once more to the same one, which may not have it, a reply is still one. */ c.to_session === session && c.state === "sent" && c.handed_at === null ? c.undo_to : null, ...(c.state === "note" || c.state === "waiting" ? this.asks(c) : { /* A new round, also for the same agent: the Mac where the person did this may have taken the last one. */ asked_at: Date.now() > (c.asked_at ?? 0) ? Date.now() : c.asked_at! + 1 + this.odd() }) }); this.looked(c);
   }

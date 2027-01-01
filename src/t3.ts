@@ -35,9 +35,11 @@ export class T3 {
    * program is gone by now, T3 Code is closed, or the hook is from before.
    */
   own(thread: string | null, by: string | null): In | null | undefined {
-    if (thread === "none") return null; const [, pid, parent, began] = /^\s*(\d+)\s+(\d+)\s+(\S.*?)\s*$/.exec(by ?? "") ?? [], since = Date.parse(`${began ?? ""} UTC`), server = this.server(); if (!thread || !parent || Number.isNaN(since) || server === null) return undefined;
-    return THREAD.test(thread) && Number(parent) === server && this.program() ? { thread, pid: Number(pid), since } : null;
+    if (thread === "none") return null; const p = this.by(by), server = this.server(); if (!thread || !p || server === null) return undefined;
+    return THREAD.test(thread) && p.parent === server && this.program() ? { thread, pid: p.pid, since: p.since } : null;
   }
+  /** The program as its hook has it from `ps`. Null: it is gone by now, or the hook is from before. */
+  by(said: string | null): { pid: number; parent: number; since: number } | null { const [, pid, parent, began] = /^\s*(\d+)\s+(\d+)\s+(\S.*?)\s*$/.exec(said ?? "") ?? [], since = Date.parse(`${began ?? ""} UTC`); return parent && !Number.isNaN(since) ? { pid: Number(pid), parent: Number(parent), since } : null; }
 
   private async run(args: string[], stdin?: string): Promise<Ran> {
     const t3 = this.program(); if (!t3) return { ok: false, out: "", err: "", ran: false };

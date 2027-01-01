@@ -59,9 +59,9 @@ export class Mcp {
     this.calls.set(s.id, (this.calls.get(s.id) ?? 0) + 1); try { return await f(s); } finally { const n = this.calls.get(s.id)! - 1; if (n) this.calls.set(s.id, n); else this.calls.delete(s.id); }
   }
   /** Joins a connection with the session that its hook says it is, once nothing of it is under way. Null: that took too long, and its next call says it again. */
-  async join(id: number, ext: string, ms = 55_000): Promise<number | null> {
+  async join(id: number, ext: string, /** Its program is over, which can also turn out while it waits. */ over: () => boolean = () => false, ms = 55_000): Promise<number | null> {
     for (const end = Date.now() + ms; ; await Bun.sleep(50)) {
-      const to = await this.store.tx(() => (this.calls.has(id) ? null : this.store.get("select 1 from session where id=?", id) ? this.store.bindSession(id, ext) : 0)); if (to !== null) { this.marks.delete(id); return to || null; } while (this.calls.has(id) && Date.now() < end) await Bun.sleep(50); if (Date.now() >= end) return null;
+      const to = await this.store.tx(() => (this.calls.has(id) ? null : !over() && this.store.get("select 1 from session where id=?", id) ? this.store.bindSession(id, ext) : 0)); if (to !== null) { this.marks.delete(id); return to || null; } while (this.calls.has(id) && Date.now() < end) await Bun.sleep(50); if (Date.now() >= end) return null;
     }
   }
 
