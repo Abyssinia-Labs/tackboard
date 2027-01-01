@@ -161,7 +161,7 @@ export const TOOLS: Tool[] = [
       const due = (x: Comment) => x.state === "sent" && x.handed_at === null && x.to_session === c.session.id, asked = here(), half = () => c.store.isShort?.(comment.id) === true, its = due(asked) ? !half() && (await c.deliver.may([{ ...asked, last: 0 }], []))[0].length > 0 : true;
       const { same, more } = await c.store.tx(() => {
         const now = here(); // It may have changed while the picture was read.
-        if (due(now) && (!its || half() || !due(asked) || now.asked_at !== asked.asked_at)) throw new UserError(`#c${now.n} went out again since you read it, and another agent may have it by now. Your answer wasn't saved. Call canvas_comments: if it is yours, you get it there with what is new.`);
+        if (half() || (due(now) && (!its || !due(asked) || now.asked_at !== asked.asked_at))) throw new UserError(`#c${now.n} went out again since you read it, and another agent may have it by now. Your answer wasn't saved. Call canvas_comments: if it is yours, you get it there with what is new.`);
         if (c.store.unread(now, c.session.id)) { const more = describe(c.store, now); c.store.gave(now.id); c.store.answer(now, c.session.id, { state: "working", text: "" }); return { same: false, more }; }
         return { ...c.store.answer(now, c.session.id, { state: a.state, text: a.text ?? "", options: a.options, picture, differs }), more: null };
       });

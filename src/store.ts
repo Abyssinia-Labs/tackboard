@@ -1144,7 +1144,7 @@ export class Store {
     if (a.boards && reply) throw new UserError("That is a reply to an agent, so it stays about the same boards.");
     if (a.note && reply) throw new UserError("That is a reply to an agent, so it can’t be a note.");
     if (a.text !== undefined) { if (!a.text.trim()) throw new UserError("The comment is empty."); const ms = this.messages(c.id); if (!ms.length) throw new UserError("Its words are still on their way from your other Mac. Try again in a moment."); this.run("update msg set text=? where id=?", a.text.trim(), ms[this.lastWords(ms, reply)]!.id); }
-    this.put(c, { ...(a.to !== undefined ? { to_session: a.to } : {}), ...(a.note !== undefined ? { state: a.note ? "note" as const : "waiting" as const } : {}), ...(a.boards && c.boards ? this.aboutAll({ id: c.design_id }, a.boards) : {}) }); /* What a phone said of it isn't what counts any more, whichever Mac hears it again. */ if (a.boards || a.note !== undefined) this.run("update had_comment set own=1 where comment_id=? and at>=?", c.id, c.at);
+    this.put(c, { ...(a.to !== undefined ? { to_session: a.to } : {}), ...(a.note !== undefined ? { state: a.note ? "note" as const : "waiting" as const } : {}), ...(a.boards && c.boards ? this.aboutAll({ id: c.design_id }, a.boards) : {}) }); /* From here on it is what a person made of it, and not only what a phone said. */ this.run("update had_comment set own=1 where comment_id=? and at>=?", c.id, c.at);
     if (a.note === true && c.state === "waiting") this.unlooked(c); else if (a.note === false) this.looked(c);
   }
   /** The person's last words go, and the comment is as it was before them. */
@@ -1170,6 +1170,8 @@ export class Store {
     this.put(c, { withdrawn: null, ...(again ? { state: "sent", handed_at: null, ...this.round(c) } : { state: w.state, handed_at: w.handed_at }) }); if (!again) this.catchUp(c.id); /* The words may have changed on another Mac meanwhile. */ this.looked(c); return again;
   }
 
+  /** It goes to its agent again, which was told of other boards than the person had chosen. */
+  otherBoards(c: Comment) { if (c.withdrawn === null && c.undo_to === null && (c.state === "working" || c.state === "asked" || c.state === "done" || (c.state === "sent" && c.handed_at !== null))) this.put(c, { state: "sent", handed_at: null, ...this.round(c) }); }
   /** That was undone on another Mac, where nobody knew yet that its agent here had been told to leave it. */
   stillOpen(c: Comment) { if (c.withdrawn === null && (c.state === "working" || (c.state === "sent" && c.handed_at !== null))) this.put(c, { state: "sent", handed_at: null, ...this.round(c) }); }
 
@@ -1298,7 +1300,8 @@ export class Store {
     return { decision: this.decide(cs[0]!.design_id, cs[0]!.board_id, "keep", { ids: cs.map(c => c.id) } satisfies Kept) };
   }
   /** As it was before something that is undone. If it still has to go out, that is a new round too. It may be about several boards since, as another Mac had it. */
-  private putAsItWas(c: Comment, was: Partial<Comment>) { this.put(c, { ...was, ...("boards" in was && { boards: c.board_id ? null : was.boards ?? c.boards }), ...(was.state === "sent" && (was.handed_at ?? null) === null ? this.round({ ...c, ...was }) : {}) }); }
+  /** Which boards it is about isn't part of that: on another Mac the person may have chosen others since. */
+  private putAsItWas(c: Comment, was: Partial<Comment>) { const had = this.about({ boards: was.boards ?? null }); this.put(c, { ...was, ...("boards" in was && { boards: c.board_id ? null : c.boards ? JSON.stringify(this.about(c).map(a => had.find(b => b.id === a.id) ?? a)) : was.boards }), ...(was.state === "sent" && (was.handed_at ?? null) === null ? this.round({ ...c, ...was }) : {}) }); }
   /** It goes out once more for what was asked before. That is a new round, as the Mac where the person does this may have taken the last one. When it was asked stays nearly what it was, never later, so what was drawn since still counts. */
   private round(c: Comment): Partial<Comment> { return { asked_at: (c.asked_at ?? c.at) - 1 - this.odd() }; }
   /** Less than a second, and no other round of this comment has the same, on whichever Mac. */

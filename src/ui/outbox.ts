@@ -15,6 +15,11 @@ type Kept = { n: number; said: Said[]; sent: [number, number][]; ids: Record<str
 /** The design it is about. */
 export const refOf = (b: Words) => (b.design ?? b.board ?? "").split("/").slice(0, 2).join("/");
 
+/** What the relay keeps in one piece, with room for the lock around it. */
+const MOST = 60 * 1024, size = (x: unknown) => new TextEncoder().encode(JSON.stringify(x)).length;
+/** Whether it fits by itself. */
+export const fits = (b: Words) => size(b) <= MOST - 1024;
+
 export class Outbox {
   private k: Kept = { n: 0, said: [], sent: [], ids: {} };
   constructor(private newId: () => string, private save: (s: string | null) => void = () => {}, had: string | null = null) { try { if (had) this.k = { ...this.k, ...JSON.parse(had) }; for (const s of this.k.said) { if (s.going || s.out !== undefined) s.fixed = true; delete s.going; /* Nobody waits for that answer any more. */ } } catch {} }
@@ -43,6 +48,10 @@ export class Outbox {
   /** What the Mac has, but may not have shown yet. */
   taken(ref: string): Said[] { return this.k.said.filter(s => s.ref === ref && s.going === "taken"); }
   drop(all: Said[]) { if (!all.length) return; this.k.said = this.k.said.filter(s => !all.includes(s)); this.kept(); }
+  /** As many together as the relay takes at once, in the same order. Until then none of them is held fast. */
+  apart<T>(all: T[], of: (x: T) => Words | undefined): T[][] { const out: T[][] = []; let left = 0; for (const x of all) { const n = size(of(x) ?? {}) + 200; if (!out.length || n > left) { out.push([]); left = MOST; } out.at(-1)!.push(x); left -= n; } return out; }
+  /** What it says. */
+  words(id: number): Words | undefined { return this.k.said.find(s => s.id === id)?.body; }
   /** Comments of one design, to go to these sessions. Asked again about the same ones, it is the same parcel, so it is taken once. */
   parcel(ref: string, to: [number, number][]): Parcel {
     const say = to.flatMap(([id, who]) => { const s = this.k.said.find(s => s.id === id); return s ? [{ ...s.body, once: s.once, to: who }] : []; }), send = to.filter(([id]) => id > 0), key = JSON.stringify([ref, to]); this.k.ids[key] ??= this.newId(); this.kept(); return { id: this.k.ids[key]!, b: { at: Date.now(), ref, to: null, say, send } };

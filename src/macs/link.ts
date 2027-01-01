@@ -102,7 +102,7 @@ export class Link {
   news() { if (this.talk) this.pump(); else this.fill(); }
   private pump() { if (this.pumping) { this.more = true; return; } this.pumping = true; void this.pumps().catch(e => { console.error(e); this.talk?.end(); }).finally(() => { this.pumping = false; if (this.more) { this.more = false; this.pump(); } }); }
   private async pumps() {
-    const t = this.talk; if (!t) return; const { shared, cargo } = this.m, me = shared.me.id, /* Its own changes last: what it said under an older name, before it was connected again, comes before what it said since. */ macs = [...Object.keys(shared.had).filter(m => m !== me && m !== this.p.self), me], from = (mac: string) => Math.max(this.sent[mac] ?? 0, this.p.had[mac] ?? 0);
+    const t = this.talk; if (!t) return; const { shared, cargo } = this.m, me = shared.me.id, /* Its own changes last: what it said under an older name, before it was connected again, comes before what it said since. */ macs = [...shared.inOrder().filter(m => m !== me && m !== this.p.self), me], from = (mac: string) => Math.max(this.sent[mac] ?? 0, this.p.had[mac] ?? 0);
     for (const mac of macs) for (let had = from(mac), cap; had < (cap = mac === me ? Math.min(shared.had[me]!, this.m.claims.cap()) : (shared.had[mac] ?? 0)); had = from(mac)) {
       while (this.flying.length >= AHEAD && this.talk === t) await new Promise<void>(go => (this.room = go)); if (this.talk !== t) return;
       const b = shared.since(mac, had, PARTS, cap, cargo.weigh)!, more = shared.had[me]!;
