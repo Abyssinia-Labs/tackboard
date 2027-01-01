@@ -476,11 +476,14 @@ export class Store {
   endSession(id: number) { this.run("update session set ended=? where id=?", Date.now(), id); this.emit({ type: "session", id }); }
   /** The T3 Code thread it works in, as its hook says each time. Null: none. Whoever had that thread before isn't there any more, and is returned. False: this comes too late, from a program that another one came after. */
   inThread(id: number, now: { thread: string; pid: number; since: number } | null): number | null | false {
-    type Has = { session_id: number; id: string; pid: number; since: number }; const had = now ? this.all<Has>("select * from thread where id=? or session_id=?", now.thread, id) : [], key = (session: number, p: { pid: number; since: number }) => `${session} ${p.pid} ${p.since}`;
-    if (now && (had.some(h => h.since > now.since) || this.retired.has(key(id, now)))) return false; if (this.retired.size > 10_000) this.retired.clear(); if (now) for (const h of had) if (key(h.session_id, h) !== key(id, now)) this.retired.add(key(h.session_id, h));
+    if (now && this.isPast(id, now)) return false; const had = now ? this.threadsOf(id, now) : [], key = this.program; if (this.retired.size > 10_000) this.retired.clear(); if (now) for (const h of had) if (key(h.session_id, h) !== key(id, now)) this.retired.add(key(h.session_id, h));
     this.run("delete from thread where session_id=? or id=?", id, now?.thread ?? null); if (now) this.run("insert into thread values(?,?,?,?)", id, now.thread, now.pid, now.since);
     const other = had.find(h => h.session_id !== id); if (!other) return null; this.endSession(other.session_id); return other.session_id;
   }
+  private threadsOf(id: number, now: { thread: string }) { return this.all<{ session_id: number; id: string; pid: number; since: number }>("select * from thread where id=? or session_id=?", now.thread, id); }
+  private program = (session: number, p: { pid: number; since: number }) => `${session} ${p.pid} ${p.since}`;
+  /** Another program came after this one, in its thread or for its session. */
+  isPast(id: number, now: { thread: string; pid: number; since: number }): boolean { return this.threadsOf(id, now).some(h => h.since > now.since) || this.retired.has(this.program(id, now)); }
   /** Programs that another one came after. Two can start in the same second, so when they began doesn't always tell. */ private retired = new Set<string>();
   programOf(id: number) { return this.get<{ pid: number; since: number }>("select pid, since from thread where session_id=?", id); }
   /** What is said there, whatever else about it changes. */
@@ -496,6 +499,7 @@ export class Store {
   isGoing(x: Comment | Page, session: number): boolean { const page = "talk" in x; return this.get<{ said: string }>("select said from going where kind=? and id=? and session_id=?", page ? "page" : "comment", page ? x.board_id : (x as Comment).id, session)?.said === this.saidIn(x); }
   /** What is on its way to a thread, or may be there: nobody knows which, once nothing sends it any more. Null: to any of them. */
   unsure(session: number | null): boolean { return !!this.get("select 1 from going g where (?1 is null or g.session_id=?1) and ((g.kind='comment' and g.id in (select id from comment where state='sent' and handed_at is null and to_session=g.session_id)) or (g.kind='page' and g.id in (select board_id from page where state='sent' and handed_at is null and to_session=g.session_id)))", session); }
+  goingTo(session: number): number[] { return this.all<{ id: number }>("select id from going where kind='comment' and session_id=?", session).map(x => x.id); }
   /** A thread may have it, but as it was before the person changed it. */
   private isOlder(c: Comment, session: number) { return !!this.get("select 1 from going where kind='comment' and id=? and session_id=?", c.id, session) && !this.isGoing(c, session); }
   /** Something waits for an agent in T3 Code. One that just started again, and isn't known yet, may be the one. */
@@ -1352,6 +1356,8 @@ export class Store {
   keepsWords(c: Pick<Comment, "state" | "handed_at" | "undo_to" | "to_session">) { return c.to_session !== null && (!this.editable(c) || c.undo_to !== null); }
   /** The person sent it out again, and this agent hasn't read it since. What it answers is about what it read before, so it gets this first. */
   unread(c: Comment, session: number) { return c.state === "sent" && c.handed_at === null && c.to_session === session && (c.undo_to !== null || this.hasRead(c.id, session) || this.isOlder(c, session)); }
+  /** Somebody else has this, and what comes of an answer depends on who it is from. */
+  dependsOnWho(c: Comment, session: number): boolean { if (c.to_session === null || c.to_session === session) return false; const known = "select id from session where harness='claude' and ext_id is not null and id not in (select session_id from afar)"; return (this.unread(c, c.to_session) && !!this.get(`select 1 where ?1 in (${known})`, c.to_session)) || !!this.get(`select 1 from passed where comment_id=? and session_id in (${known})`, c.id); }
   /** Kept together, so they are undone together too. */
   keepResult(...cs: Comment[]): { decision: number } {
     if (!cs.length) throw new UserError("There is no result to keep yet.");

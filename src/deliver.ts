@@ -20,8 +20,6 @@ const LEFT_AFTER = 1500;
 const FRESH = 3000;
 /** An agent in T3 Code that wasn't here for so long isn't sent anything by itself. The page doesn't offer it either. */
 const LATELY = 2 * 864e5;
-/** Said of an agent whose thread may have something. Other Macs tell by these words which of its comments that is, so they stay as they are. */
-export const MAYBE = "T3 Code may have the message, and nobody knows.";
 /** Why something waits for an agent in T3 Code: it is in the middle of a turn, it waits for the person's answer there, or T3 Code is closed. */
 export type Held = "busy" | "asks" | "closed";
 
@@ -87,9 +85,11 @@ export class Deliver {
   /** Why the last try failed, for the person to see. */
   private readonly failed = new Map<number, string>();
   /** The same, also when a thread may have something and nobody knows. That stays so until its agent took it, whatever else gets there. */
-  why(session: number): string | null { return this.failed.get(session) ?? (!this.sending.has(session) && this.store.unsure(session) ? MAYBE : null); }
+  why(session: number): string | null { return this.failed.get(session) ?? (!this.sending.has(session) && this.store.unsure(session) ? "T3 Code may have the message, and nobody knows." : null); }
   /** This one is such a thing. It isn't sent again unless the person says so. */
   maybe(comment: number): boolean { const c = this.store.get<Comment>("select * from comment where id=? and state='sent' and handed_at is null", comment); return !!c?.to_session && !this.sending.has(c.to_session) && this.store.isGoing(c, c.to_session); }
+  /** Those of an agent. */
+  maybes(session: number): number[] { return this.store.goingTo(session).filter(id => this.maybe(id)); }
   /** Told when a session turns out to be reachable or not, which nothing in the store shows. */
   onReach: (session: number) => void = () => {};
   constructor(private store: Store, private codex = process.env.TACKBOARD_CODEX, private t3 = new T3(), /** How soon a thread that can't take anything now is looked at again, at first. */ private every = 4000) {
@@ -171,7 +171,7 @@ export class Deliver {
     if (this.stopping || late || this.thread(session) !== thread || !cs.every(c => still(c, now.get(c.id))) || !ps.every(p => still(p, built.get(p.board_id)))) { await this.store.tx(() => this.store.went(mine)); if (!late) return true; this.holds(session, "busy"); return false; } // What took so long is quicker the next time.
     const said = this.store.saying(cs), off = this.stops(session) ? this.leave(session) : null; this.sending.add(session); let sent: Sent;
     try { sent = await this.t3.send(thread, [this.words(cs, ps), off?.text].filter(Boolean).join("\n\n")); if (sent !== "unsure") await this.store.tx(() => { this.store.went(mine); if (sent === "sent") { this.store.handed(cs, said); this.store.gotPages(ps); } }); } finally { this.sending.delete(session); }
-    if (sent !== "sent") { if (sent === "not") this.failed.set(session, "T3 Code’s command couldn’t be started."); return false; } this.failed.delete(session); await off?.told(); return true;
+    if (sent !== "sent") { if (sent === "not") this.failed.set(session, "T3 Code’s command couldn’t be started."); else this.failed.delete(session); /* What went wrong before is over. */ return false; } this.failed.delete(session); await off?.told(); return true;
   }
   private holds(session: number, is: Held | null) {
     const was = this.held.get(session); clearTimeout(this.later.get(session)); this.later.delete(session); if (!is) { if (this.held.delete(session)) this.onReach(session); return; } if (this.stopping) return;

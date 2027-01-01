@@ -46,6 +46,8 @@ export class Mcp {
     if (s.harness !== "claude" || this.store.get<Session>("select * from session where id=?", s.id)?.ext_id !== null) return ""; if (this.marks.size > 10_000) this.marks.clear();
     const m = this.marks.get(s.id) ?? { word: crypto.randomUUID().replaceAll("-", "").slice(0, 12), times: 0, hook: false }; if (++m.times > 3 && !m.hook) return ""; /* It has no hook. */ this.marks.set(s.id, m); return `\n[tackboard session s${s.id} ${m.word}]`;
   }
+  /** Its hook may still say which session it is. One without a hook isn't waited for. */
+  private unknown(s: Session): boolean { const m = this.marks.get(s.id); return s.harness === "claude" && this.store.get<Session>("select * from session where id=?", s.id)?.ext_id === null && (!m || m.hook || m.times < 3); }
   /** What is on a board can look like that line, or be a copy of a real one. Nobody can guess the word, and only the real one is where an answer ends. */
   private marks = new Map<number, { word: string; times: number; hook: boolean }>();
   /** Which connection an answer came from, by the line that it ends with. `answer` is as JSON: a quote that isn't escaped ends what was said. */
@@ -89,7 +91,7 @@ export class Mcp {
         const say = (text: string, isError = false) => ok({ content: [{ type: "text", text }], isError });
         try {
           const id = r.headers.get("mcp-session-id") ?? `none-${harnessOf(r.headers.get("user-agent") ?? "agent")}`;
-          const [session, out] = await this.during(() => this.who(id, r.headers.get("user-agent") ?? "agent", m.params?._meta), async session => [session, await call(m.params?.name, m.params?.arguments, { store: this.store, deliver: this.deliver, shots: this.shots, images: this.images, phones: this.phones, macs: this.macs, session, signal: r.signal, turn: number(m.params?._meta?.["x-codex-turn-metadata"]?.turn_started_at_unix_ms) })] as const);
+          const [session, out] = await this.during(() => this.who(id, r.headers.get("user-agent") ?? "agent", m.params?._meta), async session => [session, await call(m.params?.name, m.params?.arguments, { store: this.store, deliver: this.deliver, shots: this.shots, images: this.images, phones: this.phones, macs: this.macs, session, unknown: this.unknown(session), signal: r.signal, turn: number(m.params?._meta?.["x-codex-turn-metadata"]?.turn_started_at_unix_ms) })] as const);
           // One that T3 Code started again isn't known yet, and something may wait for it. canvas_open ends with its own line, which has to stay there.
           const mark = this.mark(session), ends = m.params?.name === "canvas_open" ? out.text.search(/\n?\[tackboard session s\d+\]\s*$/) : -1, at = ends < 0 ? out.text.length : ends, more = mark && m.params?.name !== "canvas_comments" && this.store.waitsInT3() ? "\n\nA comment may be waiting for you. Call canvas_comments." : "";
           const text = `${out.text.slice(0, at)}${more}${out.text.slice(at)}${mark || (/\[tackboard session s\d+[^\]]*\]\s*$/.test(out.text) && m.params?.name !== "canvas_open" ? "\n." : "")}`; if (!out.image) return say(text);

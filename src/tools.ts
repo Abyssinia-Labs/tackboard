@@ -11,7 +11,7 @@ import type { Shots } from "./shots";
 import { MOST_STEPS, stepsOf, type Step } from "./steps";
 import { FIRST, slugOf, type Comment, type Design, type Differs, type Rect, type Session, type Store, TwoOf, type WriteResult } from "./store";
 
-export type Ctx = { store: Store; deliver: Deliver; shots: Shots; images: Images; phones: Phones; macs?: Macs; session: Session; signal?: AbortSignal; /** When the turn began that this call is from, if the agent says so. */ turn?: number };
+export type Ctx = { store: Store; deliver: Deliver; shots: Shots; images: Images; phones: Phones; macs?: Macs; session: Session; /** It may go on with an earlier session, and its hook hasn't said so yet. */ unknown?: boolean; signal?: AbortSignal; /** When the turn began that this call is from, if the agent says so. */ turn?: number };
 export type Out = { text: string; image?: string };
 type Tool = { name: string; title: string; description: string; readOnly?: boolean; schema: Record<string, unknown>; run: (a: any, c: Ctx) => Promise<Out> };
 
@@ -143,7 +143,7 @@ export const TOOLS: Tool[] = [
       let said = await take();
       if (!said && a.wait_seconds) { const got: Got = { comments: new Set(), boards: new Set() }, heard = await c.deliver.wait(c.session.id, a.wait_seconds * 1000, c.signal, got); said = await take(got); /* More may have come while another Mac was asked. */ if (heard) return { text: [heard, said].filter(Boolean).join("\n\n") }; }
       const passed = c.deliver.passed(c.session.id);
-      return { text: `${said || (c.session.harness === "claude" && !c.session.ext_id && c.store.waitsInT3() ? "No comments are known to be waiting for you yet. Tackboard is still finding out which session you are, so call canvas_comments once more." : "No comments are waiting for you.")}${passed && `\n\n${passed}`}` };
+      return { text: `${said || (c.unknown && c.store.waitsInT3() ? "No comments are known to be waiting for you yet. Tackboard is still finding out which session you are, so call canvas_comments once more." : "No comments are waiting for you.")}${passed && `\n\n${passed}`}` };
     },
   },
   {
@@ -158,15 +158,16 @@ export const TOOLS: Tool[] = [
       const differs = a.differs && differsOf(a.differs, c.store.get<{ w: number }>("select w from board where id=?", comment.board_id)!);
       const picture = a.picture ? await c.images.shot(a.picture) : undefined, here = () => c.store.get<Comment>("select * from comment where id=?", comment.id) ?? comment;
       // It went out again, here or on another Mac, and then it may be with another agent by now, as when this one asks for its comments.
-      // A Claude Code that just started again isn't known yet. It may be the one that has this, and then the same goes for it.
-      const as = (x: Comment) => (c.session.harness === "claude" && !c.session.ext_id && x.to_session !== null && c.store.get("select 1 from session where id=? and harness='claude' and ext_id is not null and id not in (select session_id from afar)", x.to_session) ? x.to_session : c.session.id);
-      const due = (x: Comment) => x.state === "sent" && x.handed_at === null && x.to_session === as(x), asked = here(), half = () => c.store.isShort?.(comment.id) === true, its = due(asked) ? !half() && (await c.deliver.may([{ ...asked, last: 0 }], []))[0].length > 0 : true;
-      const { same, more } = await c.store.tx(() => {
+      const due = (x: Comment) => x.state === "sent" && x.handed_at === null && x.to_session === c.session.id, asked = here(), half = () => c.store.isShort?.(comment.id) === true, its = due(asked) ? !half() && (await c.deliver.may([{ ...asked, last: 0 }], []))[0].length > 0 : true;
+      const { same, more, who } = await c.store.tx(() => {
         const now = here(); // It may have changed while the picture was read.
+        // Whoever has this may have more to read first, and whoever had it before is to leave it. Which of them this is can't be said yet.
+        if (c.unknown && c.store.dependsOnWho(now, c.session.id)) return { same: false, more: null, who: true };
         if (half() || (due(now) && (!its || !due(asked) || now.asked_at !== asked.asked_at))) throw new UserError(`#c${now.n} went out again since you read it, and another agent may have it by now. Your answer wasn't saved. Call canvas_comments: if it is yours, you get it there with what is new.`);
-        if (c.store.unread(now, as(now)) || c.deliver.early(now, c.session.id, c.turn)) { const more = describe(c.store, now); c.store.gave(now.id); c.store.answer(now, c.session.id, { state: "working", text: "" }); return { same: false, more }; }
-        return { ...c.store.answer(now, c.session.id, { state: a.state, text: a.text ?? "", options: a.options, picture, differs }), more: null };
+        if (c.store.unread(now, c.session.id) || c.deliver.early(now, c.session.id, c.turn)) { const more = describe(c.store, now); c.store.gave(now.id); c.store.answer(now, c.session.id, { state: "working", text: "" }); return { same: false, more, who: false }; }
+        return { ...c.store.answer(now, c.session.id, { state: a.state, text: a.text ?? "", options: a.options, picture, differs }), more: null, who: false };
       });
+      if (who) return { text: "Your answer wasn't saved yet: Tackboard is still finding out which session you are, and there may be something new about this comment. Call canvas_answer again." };
       if (more) return { text: `The person said more about this, or sent it again, since you read it, so your answer wasn't saved yet:\n\n${more}\n\nTake that in, then call canvas_answer again.${c.deliver.reminder(c.session.id)}` };
       const away = c.store.archived(project.id, design.id, comment.board_id);
       return { text: `${away ? `Saved, but the person archived the ${away.kind} ${away.name}, so they won't see this unless they bring it back.` : a.state === "done" ? `The person will see it as done.${slugOf(a.comment.split("#")[1] ?? "").replace(/^c/, "") === String(comment.n) ? "" : ` It is #c${comment.n} now.`}${same && comment.built ? ` ${picture ? "This is the same picture as before" : "They still see the picture from before"}, and the page tells them so. If you changed the page, answer again with a new picture of it.` : same ? ` ${comment.boards ? "None of these boards has" : "Nothing on this board has"} changed since they asked, and the page tells them so. If you meant to change ${comment.boards ? "them, edit them" : "it, edit the board"} now and answer again. If nothing needs to change, make sure your answer says why.` : comment.boards ? wentFor(c.store, comment) : ""}` : a.state === "question" ? "Asked. The answer comes to you as a comment." : "Noted."}${c.deliver.reminder(c.session.id)}` };
