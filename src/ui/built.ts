@@ -22,7 +22,7 @@ export const turn = (p: Page | null): p is Page => p?.state === "asked" || (p?.s
 /** What the list says about it when nothing there needs the person. */
 export type Made = "sent" | "building" | "unbuilt" | "made";
 export function madeOf(v: Sessions, p: Page | null, at = Date.now()): Made | null {
-  if (!p) return null; if (building(v, p, at)) return p.state === "sent" && p.handed_at === null && p.talk.every(m => m.before) ? "sent" : "building";
+  if (!p) return null; if (building(v, p, at)) return p.state === "sent" && p.handed_at === null && !p.talk.length ? "sent" : "building";
   if (p.state === "sent" || p.state === "working") return "unbuilt";
   return p.state === "out" ? (p.now ? null : "unbuilt") : p.now ? "made" : "unbuilt";
 }

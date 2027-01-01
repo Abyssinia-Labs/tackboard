@@ -57,7 +57,7 @@ export type Page = {
   undo_to: string | null;
   /** What the agent says differs from the design, as JSON. Null when it didn't list it. */ differs: string | null; /** 1 when the picture shows made-up data and not the running app as it is used. */ sample: number | null;
 };
-export type Said = { who: string; text: string; options?: string[]; /** With a picture of the page. */ built?: true; /** Said before the page was handed over this time. It went along then. */ before?: true };
+export type Said = { who: string; text: string; options?: string[]; /** With a picture of the page. */ built?: true };
 /** One thing about a built page that isn't as it was drawn: what, why, and where. `el` is in the design, `area` on the picture, in the board's pixels. */
 export type Differs = { what: string; why?: string; el?: string; area?: Rect };
 export type Msg = { id: number; comment_id: number; who: string; text: string; options: string | null; at: number };
@@ -488,7 +488,7 @@ export class Store {
   /** Programs that another one came after. Two can start in the same second, so when they began doesn't always tell. */ private retired = new Set<string>();
   programOf(id: number) { return this.get<{ pid: number; since: number }>("select pid, since from thread where session_id=?", id); }
   /** What is said there, whatever else about it changes. */
-  private saidIn(x: Comment | Page): string { return "board_id" in x && "talk" in x ? JSON.stringify([x.build_id, x.rev, x.talk]) : JSON.stringify([(x as Comment).asked_at, this.messages((x as Comment).id).map(m => [m.id, m.text])]); }
+  private saidIn(x: Comment | Page): string { return "board_id" in x && "talk" in x ? JSON.stringify([x.build_id, x.rev, (JSON.parse(x.talk) as Said[]).map(m => m.text)]) : JSON.stringify([(x as Comment).asked_at, this.messages((x as Comment).id).map(m => [m.id, m.text])]); }
   /** It is being sent to a thread. Said before that begins, and returns which try this is. */
   going(session: number, cs: Comment[], ps: Page[]): string {
     this.run("delete from going where (kind='comment' and id not in (select id from comment)) or (kind='page' and id not in (select board_id from page))"); /* What is taken back or answered can be undone, and then it is as unsure as before. */ const mine = crypto.randomUUID();
@@ -1446,15 +1446,24 @@ export class Store {
     if (!n || n < want.size) throw new UserError(n ? "One of those boards isn’t there any more. Look again, then send." : "Pick at least one board to build.");
     if (!this.get("select 1 from session where id=?", a.to)) throw new UserError("Choose who builds this first.");
     this.goesOn(design);
-    const out: number[] = [], build = this.run("insert into build(id,design_id,to_session,note,at) values(?,?,?,?,?)", this.fresh("build"), design.id, a.to, (a.note ?? "").trim(), Date.now());
+    const before = all.flatMap(b => { const p = want.has(b.slug) ? this.page(b.id) : null; return p?.state === "sent" && (p.handed_at === null || unsure(p)) ? this.answered(p, b.slug) : []; }), note = [(a.note ?? "").trim(), before.length ? `${ANSWERED}\n${before.join("\n")}` : ""].filter(Boolean).join("\n\n");
+    const out: number[] = [], build = this.run("insert into build(id,design_id,to_session,note,at) values(?,?,?,?,?)", this.fresh("build"), design.id, a.to, note, Date.now());
     for (const b of all) {
       const p = this.page(b.id);
       if (!want.has(b.slug)) { if (!p) { this.addPage(b.id, "out", b.rev); out.push(b.id); } continue; }
       this.run("delete from called_off where board_id=? and session_id=?", b.id, a.to);
-      if (p) this.putPage(p, { build_id: build, to_session: a.to, state: "sent", rev: b.rev, talk: /* What the person answered didn't go out yet, or may not have arrived. So it goes along. */ p.state === "sent" && (p.handed_at === null || unsure(p)) ? JSON.stringify((JSON.parse(p.talk) as Said[]).map(m => ({ ...m, before: true }))) : "[]", said: null, handed_at: null, undo_to: JSON.stringify({ ...p, undo_to: null } satisfies Page) });
+      if (p) this.putPage(p, { build_id: build, to_session: a.to, state: "sent", rev: b.rev, talk: "[]", said: null, handed_at: null, undo_to: JSON.stringify({ ...p, undo_to: null } satisfies Page) });
       else this.putPage(this.addPage(b.id, "sent", b.rev, build, a.to), { undo_to: "null" });
     }
     return { boards: n, decision: this.decide(design.id, all.find(b => want.has(b.slug))!.id, "build", { build, out } satisfies Built) };
+  }
+  /**
+   * What the person answered about a page, when it didn't go out yet or may not have arrived. Handed over again, it goes along in the
+   * note, which a Mac with an older Tackboard brings to its agent too.
+   */
+  private answered(p: Page, slug: string): string[] {
+    const went = noteOf(this.get<{ note: string }>("select note from build where id=?", p.build_id)?.note ?? "").before.find(x => x.split("\n")[0] === `- ${slug}`), said = (JSON.parse(p.talk) as Said[]).filter(m => m.text).map(m => `  ${m.who === "you" ? "Answer" : "Question"}: ${m.text.replaceAll("\n", "\n  ")}`);
+    return went || said.length ? [[went ?? `- ${slug}`, ...said].join("\n")] : []; // What went along the last time, and what was said since.
   }
   /**
    * Takes back what was handed over and isn't built yet, or only that of one build. Those boards are as they were before, and
@@ -1465,7 +1474,7 @@ export class Store {
     if (!on.length) throw new UserError("Everything that was sent is built or taken back already.");
     let told = false; const note = this.get<{ note: string }>("select note from build where id=?", Math.max(...builds))!.note;
     for (const p of on) {
-      if (p.to_session && (p.handed_at !== null || p.state !== "sent" || !this.isAnew(p))) { this.offFor(p.board_id, p.to_session); told = true; }
+      if (p.to_session && (p.handed_at !== null || p.state !== "sent" || p.talk !== "[]")) { this.offFor(p.board_id, p.to_session); told = true; }
       const was = p.undo_to === null ? (p.image ? { ...p, state: "kept" as const, build_id: null, handed_at: null, talk: "[]", said: null } : null) : JSON.parse(p.undo_to) as Page | null;
       if (was) { const { board_id: _, updated: __, ...rest } = was; this.putPage(p, rest); } else this.dropPage(p.board_id);
     }
@@ -1475,7 +1484,7 @@ export class Store {
       if (d && !d.undone) this.run("update decision set undone=? where id=?", Date.now(), d.id);
       if (d && !made) for (const b of (JSON.parse(d.data) as Built).out) if (this.get("select 1 from page where board_id=? and state='out' and build_id is null and talk='[]'", b)) this.dropPage(b);
     }
-    return { boards: on.length, stays, told, note };
+    return { boards: on.length, stays, told, note: noteOf(note).said };
   }
   private dropPage(board: number) { this.run("delete from page where board_id=?", board); this.toldOf(board); }
   private offFor(board: number, session: number) { this.run("insert or replace into called_off(board_id,session_id,at) values(?,?,?)", board, session, Date.now()); this.toldOf(board); }
@@ -1509,8 +1518,6 @@ export class Store {
   /** What is pointed at has to be in the design the page was built from. */
   private arePlaced(board: number, rev: number, ds: Differs[]) { for (const d of ds) if (d.el && !this.wasAt(board, rev, d.el)) throw new UserError(`Revision ${rev} of the board has no element ${d.el}, for “${d.what}”. Read the board for its elements, or give an area.`); }
   /** The person's answer to what the agent asked before it could go on. */
-  /** It was handed over and nothing was said since, though something may have been before. */
-  isAnew(p: Page): boolean { return (JSON.parse(p.talk) as Said[]).every(m => m.before); }
   answerPage(b: Board, text: string) {
     const p = this.page(b.id), said = text.trim(); if (!said) throw new UserError("The answer is empty."); if (p?.state !== "asked") throw new UserError("That was already answered.");
     this.putPage(p, { talk: JSON.stringify([...JSON.parse(p.talk) as Said[], { who: "you", text: said }]), state: "sent", handed_at: null });
@@ -1528,6 +1535,9 @@ export class Store {
 }
 
 /** A comment on its way to an agent, with the last message that goes along. */
+const ANSWERED = "What I answered before about these pages:";
+/** What the person wrote to go along, and what they had answered before, page by page. */
+function noteOf(note: string): { said: string; before: string[] } { const i = `\n${note}`.lastIndexOf(`\n${ANSWERED}\n- `); return i < 0 ? { said: note.trim(), before: [] } : { said: note.slice(0, i).trim(), before: note.slice(i + ANSWERED.length + 1).split(/\n(?=- )/) }; }
 export type Told = Comment & { last: number };
 /** What some comments said when they began to be handed over, and how often anything had been by then. */
 export type Saying = { words: Map<number, Msg[]>; since: number };
