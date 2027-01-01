@@ -200,8 +200,6 @@ export class Shared implements Refs {
   isGone(once: string): boolean { return !this.stopped && this.val(hash("comment", "phone", once), "gone") === true; }
   /** And with the words that the phone has. */
   thrown(once: string, words: string): boolean { const gid = hash("comment", "phone", once); return this.val(gid, "gone") === true && this.val(gid, "words") === words; }
-  /** Some Mac has found a place for it, with these words. */
-  isPlaced(once: string, words: string): boolean { return !this.stopped && this.val(hash("comment", "phone", once), "words") === words; }
   /** Somebody changed it on another Mac, which this one knows before it has the comment itself. That stays, whatever the phone says now that is new. */
   isChanged(once: string, words: string): boolean { if (this.stopped) return false; const text = this.val(hash("msg", "phone", once), "text"); return typeof text === "string" && ![text, this.val(hash("comment", "phone", once), "words")].includes(words); }
   private nameOf(kind: Kind, p: Parts): string | null { const v = p.made ?? p.is; return OF[kind] && v ? hash(kind, ...OF[kind].map(k => (typeof v[k] === "string" && k !== "slug" ? this.is(v[k]) : v[k]))) : null; }

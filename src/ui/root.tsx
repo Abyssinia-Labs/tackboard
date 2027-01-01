@@ -25,6 +25,7 @@ import { bring, type Side, SideCtx, holdFocus, useGlide, useSide } from "./side"
 import { Keys, Strip } from "./strip";
 import { Talk, inOrder, ofPage, quiet } from "./talk";
 import { edited, reopen as reopenEdit, shut as shutEdit, unsent, useRedraw, write as writeEdit } from "./unsent";
+import { SAME_BOARDS } from "../left-out";
 import { sameSteps } from "../steps";
 import { useUse } from "./use";
 import { AskFirst, commented, useAway } from "./bell";
@@ -272,10 +273,10 @@ function Design() {
   };
   const saying = overall ? openWide(ref) : null;
   const addAll = async (): Promise<boolean> => {
-    const w = openWide(ref); if (!w?.text.trim()) return true; const boards = v.boards.flatMap(b => (w.left.includes(b.slug) ? [] : b.slug)), c = v.comments.find(c => c.id === w.edit); if (!boards.length) { say("Pick the boards your comment is about first."); return false; } sentWide(ref);
-    // Of one that you added before, only what is different is saved.
-    const same = !!c && v.boards.every(b => boards.includes(b.slug) === c.boards!.some(x => x.id === b.id)), text = c && w.text.trim() === yourWords(c) ? undefined : w.text; if (c && same && text === undefined) return true;
-    const does = act(w.edit === undefined ? "comment" : "draft", w.edit === undefined ? { design: ref, boards, text: w.text, to: null, send: false } : { id: w.edit, text, boards: same || c?.reply ? undefined : boards }); under_way.current.add(does); void does.finally(() => under_way.current.delete(does));
+    const w = openWide(ref); if (!w?.text.trim()) return true; const boards = v.boards.flatMap(b => (w.left.includes(b.slug) ? [] : b.slug)), c = v.comments.find(c => c.id === w.edit); if (w.edit === undefined && !boards.length) { say("Pick the boards your comment is about first."); return false; } sentWide(ref);
+    // One that you added before stays about the same boards.
+    if (c && w.text.trim() === yourWords(c)) return true;
+    const does = act(w.edit === undefined ? "comment" : "draft", w.edit === undefined ? { design: ref, boards, text: w.text, to: null, send: false } : { id: w.edit, text: w.text }); under_way.current.add(does); void does.finally(() => under_way.current.delete(does));
     if (await does) { store("commented", "yes"); return true; }
     if (!openWide(ref)) writeWide(ref, w); return false;
   };
@@ -334,7 +335,7 @@ function Design() {
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null), building = !!picked && overall;
   useEffect(() => { if (picked && !building) setPicked(null); }, [building]);
   // What you are writing about all boards is kept like what you write about one.
-  const giving = building || !!saying, ticked = useMemo(() => (saying ? new Set(v.boards.flatMap(b => (saying.left.includes(b.slug) ? [] : b.slug))) : picked), [saying, picked, v]);
+  const giving = building || !!saying, ticked = useMemo(() => { const c = saying?.edit === undefined ? null : v.comments.find(c => c.id === saying.edit); return saying ? new Set(v.boards.flatMap(b => ((c ? !c.boards?.some(x => x.id === b.id) : saying.left.includes(b.slug)) ? [] : b.slug))) : picked; }, [saying, picked, v]);
   const sayAll = () => { setPicked(null); beginWide(ref); }, hush = () => { if (shutWide(ref)) say("Not added. What you wrote is kept.", () => { const w = saying!; if (w.edit === undefined) beginWide(ref); else writeWide(ref, { ...w, shut: false }); showBoard(go, ref, null); }); };
   const leavesAll = useRef(() => {}); leavesAll.current = () => { if (openWide(ref)?.text.trim()) void addAll(); else shutWide(ref); }; useEffect(() => (overall ? () => leavesAll.current() : undefined), [overall]);
   const use = useUse({ b: active, hash: pick && side === 2 ? pick.hash : active?.hash ?? "", first: start ?? [], mine: !!about || !!pick || needsYou(page), old: old || real, say, go: slug => { const to = v.boards.some(b => b.slug === slug); if (to) go({ board: slug, part: null, versions: false, version: null }); return to; } });
@@ -453,7 +454,7 @@ function Design() {
   // Less may be said below than before, and a shorter page would scroll the board away under you.
   const least = size.narrow && active && aim === active.id && scrollY ? scrollY + innerHeight : undefined;
   const versions = route.versions || old, rail = <Rail up={active ? "All boards" : versions ? v.design.name : part ? "All boards" : v.project.name} to={up} find={() => go({ ...HOME, find: true })} version={versions ? `Version ${v.version}` : null} said={has ? { of: active ? "this board" : "all boards", open, mine, flip: () => setSaid({ board: spot!, open: !open }) } : null} crew others={others} out={out} send={also} next={next} nil={only ?? undefined} />;
-  const several = overall && v.boards.length > 1, see = { face: giving ? "design" as const : face, picked: giving ? ticked : null, verb: saying ? "Comment on" : "Build", was: wasAll, before: before && overall && !real, flip: (slug: string) => saying ? !v.comments.find(c => c.id === saying.edit)?.reply && writeWide(ref, { ...saying, left: saying.left.includes(slug) ? saying.left.filter(s => s !== slug) : [...saying.left, slug] }) : setPicked(p => { const n = new Set(p); if (!n.delete(slug)) n.add(slug); return n; }) }, /** In a small window what is said about all boards comes before them, or many boards would push it out of sight. */ upper = overall && loud, under = (upper && size.narrow ? tall * .72 : tall) - (pictures || several ? strip - (size.narrow ? 0 : air) : 0);
+  const several = overall && v.boards.length > 1, see = { face: giving ? "design" as const : face, picked: giving ? ticked : null, verb: saying ? "Comment on" : "Build", was: wasAll, before: before && overall && !real, flip: (slug: string) => saying ? saying.edit !== undefined ? say(SAME_BOARDS) : writeWide(ref, { ...saying, left: saying.left.includes(slug) ? saying.left.filter(s => s !== slug) : [...saying.left, slug] }) : setPicked(p => { const n = new Set(p); if (!n.delete(slug)) n.add(slug); return n; }) }, /** In a small window what is said about all boards comes before them, or many boards would push it out of sight. */ upper = overall && loud, under = (upper && size.narrow ? tall * .72 : tall) - (pictures || several ? strip - (size.narrow ? 0 : air) : 0);
   const look = !old && page && (image || page.state !== "out") ? { face, set: (f: Face | "both") => { if (f !== "design") setBefore(false); choose(f); }, can: !!image, keyed: !was || real, both: pair ? both : undefined, url: page.url, runs: runsOn(v, page),
     says: !image ? "No picture of the built page yet" : both ? (needsYou(page) && page.differs?.length ? "Point at a line in the list to see it in both" : `${Tap} the built page to comment`) : <><Says face={face} b={active!} page={page} small={size.narrow} />{real && !draft && !size.narrow && `. ${Tap} it to comment`}</> } : null;
   // While the Mac is away, sending is offered in the corner, which says what happens then.

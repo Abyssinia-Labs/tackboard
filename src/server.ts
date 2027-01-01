@@ -11,6 +11,7 @@ import { appHere, clicked, linksHere, openInApp, placeIn, setLinksHere } from ".
 import { Mcp } from "./mcp";
 import { allowed } from "./phones/allowed";
 import { Hub } from "./hub";
+import { NO_MOVE } from "./left-out";
 import { Macs } from "./macs/macs";
 import { markOf } from "./macs/mark";
 import { Shared } from "./macs/shared";
@@ -61,7 +62,7 @@ export async function serve() {
       const c = await store.tx(() => { const c = store.comment(design, board, { el: b.el, rect: b.rect, text: String(b.text ?? ""), to: b.to, state: b.note ? "note" : "waiting", trail: b.trail, built: b.built ? { name: String(b.built.name ?? ""), el: typeof b.built.el === "string" ? b.built.el : undefined } : undefined }); if (typeof b.made === "function") b.made(c.id); if (b.send) store.send([c.id]); return c; });
       return { id: c.id, n: c.n };
     },
-    draft: b => store.tx(() => store.editDraft(the(b.id), b)),
+    draft: b => store.tx(() => { const { boards, ...to } = b, c = the(b.id); if (boards !== undefined) store.sameBoards(c, boards); return store.editDraft(c, to); }),
     /** `to`: the whole review at once, as pairs of a comment and who gets it. */
     send: b => store.tx(() => (Array.isArray(b.to) ? store.sendReview(store.resolve(String(b.design)).design, b.to.map(([id, session]: unknown[]) => [Number(id), Number(session)])) : void store.send(b.ids))),
     reply: b => store.tx(() => store.reply(the(b.id), String(b.text ?? ""), !!b.hold)),
@@ -82,7 +83,7 @@ export async function serve() {
     finish: b => store.tx(() => store.finish(store.resolve(String(b.ref)).design, !!b.done)),
     look: b => store.tx(() => { const { design, board } = boardAt(b.ref); store.look(design, board, !!b.first); }),
     /** `to`: another design, by its address. `name`: a new one. */
-    move: b => store.tx(() => store.move(String(b.ref), typeof b.name === "string" ? { name: b.name } : { design: String(b.to) })),
+    move: b => store.tx(() => { if (shared.on) throw new UserError(NO_MOVE); return store.move(String(b.ref), typeof b.name === "string" ? { name: b.name } : { design: String(b.to) }); }),
     archive: b => store.tx(() => store.putAway(String(b.ref), true)),
     "bring-back": b => store.tx(() => store.putAway(String(b.ref), false, typeof b.name === "string" ? b.name : undefined)),
     /** One after the other: both of them may write to the same place. */

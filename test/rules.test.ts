@@ -888,11 +888,6 @@ test("an answer from a turn that began before a reply was put in the queue is ab
       for (const next of [() => Date.now(), () => undefined]) { await a.tx(s => s.reply(row(a, "Red"), "Green")); await queued(); await Bun.sleep(3); expect(await answer("done", "Made it green", next())).not.toContain("said more"); expect(row(a, "Red").state).toBe("done"); }
     } finally { deliver.stop(); if (was === undefined) delete process.env.TACKBOARD_HOME; else process.env.TACKBOARD_HOME = was; } }
 });
-test("words that one Mac found no place for aren't shown as lost once another has put them somewhere, in either order", async () => {
-  for (const order of ["lost first", "placed first", "other words"]) { const { a, b, d } = await pair(); await a.write(d, "Map", BOARD); await meet(a, b); const on = ["basket", "map"].map(x => mail(a).numbers.out("board", a.at(`loaf/order-page/${x}`).board!.id)), said = { design: "loaf/order-page", boards: ["basket", "map"], on, text: "Red", once: ONCE, to: null };
-    for (const x of ["basket", "map"]) await a.tx(s => s.putAway(`loaf/order-page/${x}`, true)); if (order !== "placed first") { await mail(a).leave([said]); expect(mail(a).book.unplaced).toHaveLength(1); }
-    await mail(b).leave([order === "other words" ? { ...said, text: "Blue" } : said]); expect(mail(b).book.unplaced).toHaveLength(0); await meet(a, b); if (order === "placed first") await mail(a).leave([said]); await mail(a).again(); expect(mail(a).book.unplaced.map(u => u.text), order).toEqual(order === "other words" ? ["Red"] : []); alike(a, b); }
-});
 test("a page that waited to be claimed goes to its agent when the Macs are disconnected", async () => {
   const { a, b } = await pair(), one = await a.agent("coder", "codex"); await meet(a, b); const was = process.env.TACKBOARD_HOME; process.env.TACKBOARD_HOME = a.dir; const deliver = new Deliver(a.store, join(import.meta.dir, "fake-codex.sh")); let free = false, asked = 0; deliver.may = async (cs, ps) => { asked++; return free ? [cs, ps] : [[], []]; };
   try { await b.tx(s => s.handOver(b.at("loaf/order-page").design, { boards: ["basket"], to: session(b, a.store.get<{ task: string }>("select task from session where id=?", one.id)!.task) })); await meet(a, b); for (let i = 0; i < 100 && !asked; i++) await Bun.sleep(10); expect(asked).toBeGreaterThan(0); await Bun.sleep(150); expect(a.store.page(a.at("loaf/order-page/basket").board!.id)!.handed_at).toBeNull();
@@ -903,3 +898,11 @@ test("an agent that gets its lasting ID is told what waited for it", async () =>
   try { await a.tx(s => s.commentAll(d, ["basket"], { text: "Red", state: "waiting" })); await sends(a, "Red", one.id); await Bun.sleep(200); expect(row(a, "Red").handed_at).toBeNull(); await a.tx(s => { s.run("update session set ext_id=? where id=?", ext, one.id); s.emit({ type: "session", id: one.id } as any); }); for (let i = 0; i < 100 && row(a, "Red").handed_at === null; i++) await Bun.sleep(20); expect(row(a, "Red").handed_at).not.toBeNull(); } finally { deliver.stop(); if (was === undefined) delete process.env.TACKBOARD_HOME; else process.env.TACKBOARD_HOME = was; }
 });
 test("a phone's comment about more boards than a Mac takes is refused, never cut", async () => { const { a } = await pair(), q = live(a), id = q.numbers.out("board", a.at("loaf/order-page/basket").board!.id); for (const ask of ["comment", "draft"]) await expect(q.ask(ask, { id: 1, design: "loaf/order-page", boards: Array(501).fill("basket"), on: Array(501).fill(id), text: "Red" })).rejects.toThrow("too many boards"); expect(texts(a)).toEqual([]); });
+
+/* ---- what is left out for now ---- */
+
+test("a comment stays about the boards it was written for, also when a page names them with the new words", async () => {
+  const { a, d } = await pair(); await a.write(d, "Map", BOARD); await a.write(d, "Pay", BOARD); const c = await a.tx(s => s.commentAll(d, ["basket", "map"], { text: "Red", state: "waiting" })), no = (b: unknown) => expect(() => a.store.sameBoards(c, b), JSON.stringify(b)).toThrow("delete it and write it again");
+  a.store.sameBoards(c, ["map", "basket"]); for (const b of [["basket"], ["basket", "pay"], ["basket", "map", "pay"], [], null, "basket", ["nowhere"]]) no(b); await a.tx(s => s.putAway("loaf/order-page/map", true)); a.store.sameBoards(c, ["basket"]); no(["basket", "map"]);
+  const one = await say(a, "Blue"); expect(one.boards).toBeNull(); a.store.sameBoards(one, ["pay"]); /* One about a single board never went by this. */
+});

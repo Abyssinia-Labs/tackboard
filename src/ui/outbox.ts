@@ -29,13 +29,11 @@ export class Outbox {
 
   add(b: Words, once = this.newId(), more: Pick<Said, "going" | "had"> = {}): Said { const s: Said = { id: -++this.k.n, ref: refOf(b), once, at: Date.now(), body: b, to: null, ...more, ...(more.going && { fixed: true }) }; this.k.said.push(s); this.kept(); return s; }
   /** The same changes the service takes for a comment that wasn't sent. False: there is no such comment here any more. */
-  change(b: { id: number; text?: string; note?: boolean; boards?: string[]; on?: number[]; delete?: boolean }): boolean {
+  change(b: { id: number; text?: string; note?: boolean; delete?: boolean }): boolean {
     const s = this.k.said.find(s => s.id === b.id); if (!s || s.to !== null || s.going || s.fixed) return false;
-    if (b.delete) this.k.said = this.k.said.filter(x => x !== s); else { if (b.text !== undefined) s.body.text = b.text; if (b.note !== undefined) s.body.note = b.note; if (b.boards) { s.body.boards = b.boards; s.body.on = b.on; } }
+    if (b.delete) this.k.said = this.k.said.filter(x => x !== s); else { if (b.text !== undefined) s.body.text = b.text; if (b.note !== undefined) s.body.note = b.note; }
     this.kept(); return true;
   }
-  /** The design that it is about. */
-  about(id: number): string { return this.k.said.find(s => s.id === id)?.ref ?? ""; }
   /** The Mac has it, or didn't answer, so that it waits here like the others. */
   went(s: Said, taken: boolean) { if (taken) s.going = "taken"; else delete s.going; this.kept(); }
   /** These are being left for the Mac. */

@@ -11,7 +11,7 @@ const phone = () => { sessionStorage.removeItem("outbox"); const left: Left[] = 
 const add = async (p: ReturnType<typeof phone>, text: string) => { await p.far.api("comment", { board: `${REF}/basket`, text }); return (JSON.parse(p.kept()!).said as { id: number }[]).at(-1)!.id; };
 
 test("once it may be on the Mac, a comment can't be changed or thrown away here, and can be sent", async () => {
-  const p = phone(), id = await add(p, "Red"); await p.far.api("draft", { id, text: "Redder" }); p.o.hold = true; p.open(); await Bun.sleep(20); for (const o of [{ text: "Blue" }, { note: true }, { boards: ["map"] }, { delete: true }]) await expect(p.far.api("draft", { id, ...o })).rejects.toThrow("Studio may have this already"); p.o.hold = false; p.o.go(); await Bun.sleep(900); expect(p.left.map(l => l.b.say[0].text)).toEqual(["Redder"]); expect(p.kept()).toBeNull();
+  const p = phone(), id = await add(p, "Red"); await p.far.api("draft", { id, text: "Redder" }); p.o.hold = true; p.open(); await Bun.sleep(20); for (const o of [{ text: "Blue" }, { note: true }, { delete: true }]) await expect(p.far.api("draft", { id, ...o })).rejects.toThrow("Studio may have this already"); p.o.hold = false; p.o.go(); await Bun.sleep(900); expect(p.left.map(l => l.b.say[0].text)).toEqual(["Redder"]); expect(p.kept()).toBeNull();
   // While it is sent, nothing is accepted that wouldn't go along.
   const q = phone(), two = await add(q, "Red"); q.o.hold = true; const sent = q.far.api("send", { design: REF, to: [[two, 9]] }); await Bun.sleep(5); await expect(q.far.api("draft", { id: two, text: "Blue" })).rejects.toThrow("may have this already"); q.o.go(); await sent; expect(q.left.map(l => l.b.say[0].text)).toEqual(["Red"]);
 }, 10_000);
@@ -25,9 +25,10 @@ test("words that couldn't be left stay on the phone, also when others go", async
   const p = phone(); await add(p, "Red"); p.o.broken = true; p.open(); await Bun.sleep(20); const two = await add(p, "Green"); await expect(p.far.api("send", { design: REF, to: [[two, 9]] })).rejects.toThrow("No relay"); p.o.broken = false; await p.far.api("send", { design: REF, to: [[two, 9]] }); await Bun.sleep(1700);
   const still = p.kept() ? JSON.parse(p.kept()!).said.map((s: any) => s.body.text) : [], went = p.left.flatMap(l => l.b.say.map((s: any) => s.text)); expect(went).toContain("Green"); expect([...still, ...went]).toContain("Red");
 }, 10_000);
-test("a draft that the Mac has is changed by what its boards are, not only by their addresses", async () => {
-  const p = phone(), asked: any[] = []; (p.far as any).guest.ask = async (what: string, b: object) => { asked.push([what, b]); return { ok: 200, body: new TextEncoder().encode("{}") }; }; (p.far as any).views.set(`${REF} `, { boards: [{ id: 71, slug: "basket" }, { id: 72, slug: "map" }], comments: [{ id: 5, msgs: [] }] }); await p.far.api("draft", { id: 5, boards: ["map"] }); expect(asked).toEqual([["draft", { id: 5, boards: ["map"], on: [72] }]]);
-  await expect(p.far.api("draft", { id: 5, boards: Array(501).fill("map") })).rejects.toThrow("too many boards"); expect(asked).toHaveLength(1);
+test("which boards a comment is about can't be changed on a phone, whether the Mac has it or not, and nothing is asked of the Mac", async () => {
+  const p = phone(), asked: any[] = []; (p.far as any).guest.ask = async (what: string, b: object) => { asked.push([what, b]); return { ok: 200, body: new TextEncoder().encode("{}") }; }; (p.far as any).views.set(`${REF} `, { boards: [{ id: 71, slug: "basket" }, { id: 72, slug: "map" }], comments: [{ id: 5, msgs: [] }] });
+  await p.far.api("comment", { design: REF, boards: ["basket"], text: "Red" }); const id = JSON.parse(p.kept()!).said[0].id; for (const x of [5, id]) await expect(p.far.api("draft", { id: x, text: "Blue", boards: ["map"] })).rejects.toThrow("delete it and write it again"); expect(asked).toEqual([]); expect(JSON.parse(p.kept()!).said[0]).toMatchObject({ body: { text: "Red", boards: ["basket"] } });
+  await p.far.api("draft", { id, text: "Blue" }); expect(JSON.parse(p.kept()!).said[0]).toMatchObject({ body: { text: "Blue", boards: ["basket"], on: [71] } });
 });
 test("what nobody knows to have arrived stays on the phone, also when the page is closed or others arrive", async () => {
   const p = phone(); await add(p, "Red"); p.o.hold = true; p.open(); await Bun.sleep(20); const kept = p.kept()!; expect(JSON.parse(kept).said).toHaveLength(1);
@@ -52,10 +53,10 @@ test("what is sent while it is being left anyway goes to its agent, all of it", 
   // All that goes along by itself has arrived, and is cleared away here, before the first of what is sent has.
   p.open(); await Bun.sleep(20); const sent = p.far.api("send", { design: REF, to: ids.map(id => [id, 9]) }); for (let i = 0; i < 10; i++) { await Bun.sleep(10); for (const g of go.splice(0)) g.sent ? go.push(g) : g.ok(); } await Bun.sleep(900); for (let i = 0; i < 10; i++) { await Bun.sleep(10); for (const g of go.splice(0)) g.ok(); } await sent; for (const c of "abcd") expect(p.left.flatMap(l => l.b.say).some((s: any) => s.text[0] === c && s.to === 9), c).toBe(true);
 }, 10_000);
-test("a draft that gets more boards than the relay takes in one piece is refused, and what was written before still goes", async () => {
+test("a comment about more boards than the relay takes in one piece is refused, and what was written before still goes", async () => {
   const p = phone(), slug = (i: number) => `a-board-with-quite-a-long-name-that-goes-on-for-a-while-${i}`.padEnd(90, "x"); (p.far as any).views.set(`${REF} `, { boards: Array.from({ length: 100 }, (_, i) => ({ id: i, slug: slug(i) })), comments: [] });
-  await p.far.api("comment", { design: REF, boards: [slug(0)], text: "字".repeat(19_000) }); const id = JSON.parse(p.kept()!).said[0].id; await expect(p.far.api("draft", { id, boards: Array.from({ length: 100 }, (_, i) => slug(i)) })).rejects.toThrow("too long"); await p.far.api("draft", { id, boards: [slug(1)] }); await p.far.api("comment", { design: REF, boards: [slug(0)], text: "Short" });
-  p.open(); await Bun.sleep(900); expect(p.left.flatMap(l => l.b.say.map((s: any) => [s.text.length, s.boards]))).toEqual([[19_000, [slug(1)]], [5, [slug(0)]]]);
+  await p.far.api("comment", { design: REF, boards: [slug(0)], text: "字".repeat(19_000) }); await expect(p.far.api("comment", { design: REF, boards: Array.from({ length: 100 }, (_, i) => slug(i)), text: "字".repeat(19_000) })).rejects.toThrow("too long"); await p.far.api("comment", { design: REF, boards: [slug(0)], text: "Short" });
+  p.open(); await Bun.sleep(900); expect(p.left.flatMap(l => l.b.say.map((s: any) => [s.text.length, s.boards]))).toEqual([[19_000, [slug(0)]], [5, [slug(0)]]]);
 }, 10_000);
 test("what was never offered to a Mac can be changed again when the sending broke off before it", async () => {
   const p = phone(), ids: number[] = []; for (const c of "abcd") ids.push(await add(p, c.repeat(18_000))); p.o.broken = true; await expect(p.far.api("send", { design: REF, to: ids.map(id => [id, 9]) })).rejects.toThrow("No relay"); await expect(p.far.api("draft", { id: ids[0], text: "Other" })).rejects.toThrow("may have this"); await p.far.api("draft", { id: ids[3], text: "Other" }); expect(JSON.parse(p.kept()!).said.map((s: any) => s.body.text.slice(0, 5))).toEqual(["aaaaa", "bbbbb", "ccccc", "Other"]);

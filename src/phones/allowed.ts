@@ -78,7 +78,7 @@ export function allowed({ store, acts, numbers, ...at }: Service): (what: unknow
  */
 export type Left = { at: number; ref: string; say: With[]; send: [comment: number, session: number][]; to: number | null };
 /** Words that found no place, and what they were about: a design that is archived, has no boards any more, or isn't on this Mac. */
-export type Unplaced = { about: string; why: "archived" | "empty" | "gone" | /** It isn't here yet. */ "away" | /** The comment was deleted meanwhile. */ "deleted" | /** It was sent or changed meanwhile. */ "late"; text: string; /** The number it came under, when another Mac may still find a place for it. */ once?: string };
+export type Unplaced = { about: string; why: "archived" | "empty" | "gone" | /** It isn't here yet. */ "away" | /** The comment was deleted meanwhile. */ "deleted" | /** It was sent or changed meanwhile. */ "late"; text: string };
 /** Null when the store says no to it, which it also would the next time. What goes wrong otherwise is thrown on, so that it is tried again. */
 const said = <T>(f: () => T): T | null => { try { return f(); } catch (e) { if (e instanceof UserError) return null; throw e; } };
 /**
@@ -115,7 +115,7 @@ export function take(store: Store, b: Partial<Left>, before: Before, lose: (u: U
     }
     if (!made) {
       const of = several && !away ? (Array.isArray(was.on) ? was.on as unknown[] : []).flatMap(id => store.get<{ name: string }>("select name from board where id=?", number(id) ?? 0) ?? []).map(x => x.name) : [];
-      shown({ about: of.join(", ") || (home?.design.name ?? word(b.ref) ?? ""), why: away || of.length ? "archived" : home ? "empty" : "gone", text: words, ...(once && { once }) }); continue;
+      shown({ about: of.join(", ") || (home?.design.name ?? word(b.ref) ?? ""), why: away || of.length ? "archived" : home ? "empty" : "gone", text: words }); continue;
     }
     if (raw.changed) late("late"); if (once) before.became(once, made.id, words); if (there(goesTo)) goes(home!.design, made.id, goesTo);
   }

@@ -52,8 +52,6 @@ export class Numbers {
   isThrown(s: Said): boolean { return typeof s.once === "string" && this.shared.on && this.shared.thrown(s.once, String(s.text ?? "").trim()); }
   /** The comment that a phone made under this number was thrown away, here or on another Mac. */
   isDeleted(once: unknown): boolean { return typeof once === "string" && this.shared.on && this.shared.isGone(once); }
-  /** A comment that a phone made under this number has its place, with these words, on some Mac. */
-  isPlaced(once: string, words: string): boolean { return this.shared.on && this.shared.isPlaced(once, words); }
   private isChanged(s: Said): boolean { return typeof s.once === "string" && this.shared.on && this.shared.isChanged(s.once, String(s.text ?? "").trim()); }
   private pairs = (x: unknown[], own: boolean, sure = false) => x.slice(0, 500).flatMap(p => { if (!Array.isArray(p)) return []; const c = this.in("comment", p[0], own), s = this.in("session", p[1], own); if (sure && s === null) throw new UserError(AFAR); if (sure && c === null && this.unheard("comment", p[0], own)) throw new UserError("One of these comments isn’t on the Mac that answered yet, so nothing was sent. Try again in a moment."); return c === null || s === null ? [] : [[c, s] as [number, number]]; });
   /** What a phone left while no Mac was awake. Who gets something that isn't known here is left open, so the person sees that it wasn't sent. */

@@ -89,7 +89,7 @@ export class Book {
   firstTime(mail: string): boolean { this.run("delete from had_mail where at<?", Date.now() - 2 * MAIL_AGE); if (this.had(mail)) return false; this.run("insert into had_mail values(?,?)", mail, Date.now()); return true; }
 
   /** Which comment something with this number became, and with which words, for when more is said about it by that number. */
-  became(once: string, comment: number, words: string) { this.run("delete from had_comment where at<?", Date.now() - 2 * MAIL_AGE); this.run("insert into had_comment(once, comment_id, words, at) values(?1,?2,?3,?4) on conflict do update set comment_id=?2, words=?3, at=?4", once, comment, words, Date.now()); this.found((o, text) => o === once && text === words); }
+  became(once: string, comment: number, words: string) { this.run("delete from had_comment where at<?", Date.now() - 2 * MAIL_AGE); this.run("insert into had_comment(once, comment_id, words, at) values(?1,?2,?3,?4) on conflict do update set comment_id=?2, words=?3, at=?4", once, comment, words, Date.now()); }
   is(once: string): { id: number; words: string } | null { return this.store.get<{ id: number; words: string }>("select comment_id id, words from had_comment where once=?", once); }
 
   /** What was said on a phone and found no place here. It is kept until the person has seen it. */
@@ -97,8 +97,6 @@ export class Book {
   lose(u: Unplaced, from: string, keep?: Kept) { this.write("unplaced", [...this.unplaced, { ...u, id: toText(random(8)), from, ...(keep && { keep }) }]); }
   /** Comments that a phone sent and that aren't here yet. */
   get later(): Later[] { return this.read("later") ?? []; } set later(all: Later[]) { this.write("later", all.length ? all : null); }
-  /** What found a place after all, here or on another Mac, isn't shown as lost any more. True if there was any. */
-  found(is: (once: string, words: string) => boolean): boolean { const all = this.unplaced, left = all.filter(u => !u.once || !is(u.once, u.text)); if (left.length === all.length) return false; this.write("unplaced", left.length ? left : null); return true; }
   seenUnplaced(id: string) { const left = this.unplaced.filter(u => u.id !== id); this.write("unplaced", left.length ? left : null); }
 
   get awake(): boolean { return this.read("awake") === true; } set awake(on: boolean) { this.write("awake", on || null); }

@@ -6,6 +6,7 @@ import { Database, type Statement } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { NameTaken, UserError } from "./config";
+import { SAME_BOARDS } from "./left-out";
 import { linkTo } from "./links";
 import { trailOf } from "./steps";
 import { applyEdit, descendants, index, kindOf, nameOf, seenAt, takeBack, withIds, type Doc, type Edit } from "./html";
@@ -1144,6 +1145,8 @@ export class Store {
   /** What the person said last, as long as nothing was answered to it, or else what they said first. */
   private lastWords(ms: { who: string }[], reply = false) { return reply ? Math.max(0, ms.findLastIndex(m => m.who === "you")) : ms[ms.length - 1]?.who === "you" ? ms.length - 1 : 0; }
 
+  /** The person may say it in other words, and about the same boards. An older page names those it shows along with the words. */
+  sameBoards(c: Comment, slugs: unknown) { if (!c.boards) return; const its = this.aboutNow(c).boards.map(b => b.slug), all = new Set(Array.isArray(slugs) ? slugs.map(String) : []); if (all.size !== its.length || its.some(s => !all.has(s))) throw new UserError(SAME_BOARDS); }
   /** Until an agent has it, its words can be changed. Before it is sent it can also go to somebody else, stay with the person as a note, be about other boards, or be thrown away. A reply that is thrown away leaves the comment as it was. */
   editDraft(c: Comment, a: { text?: string; to?: number | null; note?: boolean; boards?: string[]; delete?: boolean }): { decision: number } | undefined {
     const mine = c.state === "waiting" || c.state === "note", reply = c.undo_to !== null;

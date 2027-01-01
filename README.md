@@ -73,7 +73,7 @@ One design holds the screens of one feature. The agent names it by what changes 
 
 In a design, **Look at first** is large and on top, and **Other sizes and states** is small below. Only the screens to look at first count as new. The others say so when they change after you opened them. You can put a board in the first part or take it out from its three dots, and the agent leaves that as you set it.
 
-**Move to another group**, also there, takes a board with its history and its comments to another design of the project, or to a new one. Old links lead to where it is now. **Mark as done**, beside a design's name, takes it off the first page; it stays under its project, and opens again when an agent draws on it.
+**Move to another group**, also there, takes a board with its history and its comments to another design of the project, or to a new one. Old links lead to where it is now. With a second Mac connected, a board stays in its group for now. **Mark as done**, beside a design's name, takes it off the first page; it stays under its project, and opens again when an agent draws on it.
 
 The three dots beside the name of a project, a design or a board also rename or archive it. A new name leaves its address as it was, so links and agents still find it. What you archive leaves the lists, the search and Space, and agents are told so when they try to draw on it. Nothing is deleted: **Archive**, at the end of the first page, brings it back.
 
@@ -115,7 +115,7 @@ Space finishes the design you are in first: what needs you, then the boards you 
 
 What you keep, choose or delete can be undone, in the notice right after or later under **Decided** on its board. Without a notice, ⌘ Z reaches back an hour. If an agent changed the same part since, Tackboard says so and changes nothing. What is archived has to be brought back first.
 
-Until an agent has a comment, **Edit** changes what you sent. After that, **Add to it** sends more. **Take back** withdraws the comment either way, and an agent that has it is told to leave it. A comment you took back is under **Decided**, where you can undo that too.
+Until an agent has a comment, **Edit** changes what you sent. It stays about the same boards; to say it about others, delete it and write it again. After that, **Add to it** sends more. **Take back** withdraws the comment either way, and an agent that has it is told to leave it. A comment you took back is under **Decided**, where you can undo that too.
 
 When an agent changes a board by itself, opening it says what is different since you last looked. Point at a line to see where, or press `B` for the board as it was.
 
@@ -168,6 +168,7 @@ What was on either Mac is on both then, and nothing is lost.
 - **A comment deleted on one Mac and answered or changed on the other** stays, so no words are lost.
 - **What you looked at on one Mac isn't new on the other**, and a link opens the same board on both.
 - **A built page** shows its picture on both. The page itself runs only where it was built. Pictures from a Mac's disk that a board uses go along.
+- **A board stays in its group** while your Macs are connected, for now. Ask your agent to draw it in the other group too, then archive the first.
 - **Only on this Mac**, in the menu of a project, keeps that project to itself. If it is on both already, both keep what they have, and changes stop passing.
 - **Your phone** reaches whichever Mac is awake.
 - **Disconnect**, in Settings, and that Mac gets nothing new from then on. The boards it has stay on it; nobody can delete them from afar.

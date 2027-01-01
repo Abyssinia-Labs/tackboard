@@ -3,7 +3,8 @@
  * What one page of the service would load from an address is asked for by name instead, and shown from there.
  */
 import { useEffect, useState } from "preact/hooks";
-import { ASKS, MOST_BOARDS, TOO_MANY } from "../phones/list";
+import { SAME_BOARDS } from "../left-out";
+import { ASKS } from "../phones/list";
 import { random, toText } from "../wire/bytes";
 import { type Got, type Guest, type Hello, type Line, NoAnswer } from "../wire/guest";
 import type { Overview, View } from "./lib";
@@ -56,8 +57,8 @@ export class Far implements Way {
       return here();
     }
     if (what === "comment") return this.comment({ ...(b as Words), on: this.meant(refOf(b as Words), b as Words) });
-    if (what === "draft" && b.id < 0) { const had = this.box.words(b.id), on = b.boards && { on: this.meant(this.box.about(b.id), b) as number[] | undefined }; if (had && !b.delete) this.mustFit({ ...had, ...(typeof b.text === "string" && { text: b.text }), ...(b.boards && { boards: b.boards, ...on }) }); if (!this.box.change({ ...(b as { id: number; boards?: string[] }), ...on })) throw refusal({ error: `${this.name} may have this already. You can change it once it’s there.` }); return {}; }
-    if (what === "draft" && b.boards) { if (b.boards.length > MOST_BOARDS) throw refusal({ error: TOO_MANY }); const ref = [...this.views].find(([, v]) => v.comments.some(c => c.id === b.id))?.[0].split(" ")[0]; if (ref) return this.json(what, { ...b, on: this.meant(ref, b) }); }
+    if (what === "draft" && b.boards) throw refusal({ error: SAME_BOARDS });
+    if (what === "draft" && b.id < 0) { const had = this.box.words(b.id); if (had && !b.delete) this.mustFit({ ...had, ...(typeof b.text === "string" && { text: b.text }) }); if (!this.box.change(b as { id: number })) throw refusal({ error: `${this.name} may have this already. You can change it once it’s there.` }); return {}; }
     if (what === "send") return this.send(b as { design: string; to: [number, number][] });
     if (b.id < 0) throw refusal({ error: `This is on its way already. You can change it once ${this.name} is back.` });
     if (what === "seen" && this.line !== "open") return {};

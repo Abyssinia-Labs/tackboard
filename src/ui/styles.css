@@ -499,6 +499,7 @@ body:has(.strip) .corner { bottom: calc(var(--strip) + 8px); }
 .fly { position: absolute; z-index: 1; left: calc(100% + 8px); top: -6px; width: 264px; padding: 6px; border-radius: 12px; background: var(--card); box-shadow: var(--lift), 0 0 0 1px var(--line); }
 .fly .all { max-height: 40vh; overflow-y: auto; }
 /* Where there is no room beside it, the groups open below, in the menu itself. */
+.fly p { margin: 0; padding: 6px 8px; font-size: 14px; line-height: 20px; color: var(--card-soft); }
 .fly.within { position: static; width: auto; margin: 2px 0 4px 10px; padding: 0 0 0 4px; border-radius: 0; box-shadow: none; }
 .menu .form { padding: 8px; gap: 9px; }
 .menu .form p { font-size: 14px; color: var(--card-soft); }
