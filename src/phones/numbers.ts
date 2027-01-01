@@ -8,7 +8,7 @@ import type { Shared } from "../macs/shared";
 import type { Kind } from "../macs/things";
 import type { Event, Store } from "../store";
 import type { Left } from "./allowed";
-import type { Ask } from "./list";
+import { type Ask, MOST_BOARDS } from "./list";
 
 /** Every number from here on is one that is the same on each Mac. */
 const FIRST = 2 ** 48;
@@ -39,7 +39,7 @@ export class Numbers {
    * heard of it, or can't know which one it is, as with a number that another Mac gave while it was the only one. Undefined: the phone
    * doesn't say, as an older page.
    */
-  private boards(on: unknown, own: boolean): number | null | (number | null)[] | undefined { const one = (x: unknown) => (typeof x !== "number" || (x < FIRST && !own && !this.shared.on) ? undefined : this.boardIn(x, own)); if (!Array.isArray(on)) return one(on); const all = on.slice(0, 500).map(one); return all.some(x => x === undefined) ? undefined : (all as (number | null)[]); }
+  private boards(on: unknown, own: boolean): number | null | (number | null)[] | undefined { const one = (x: unknown) => (typeof x !== "number" || (x < FIRST && !own && !this.shared.on) ? undefined : this.boardIn(x, own)); if (!Array.isArray(on)) return one(on); const all = on.slice(0, MOST_BOARDS).map(one); return all.some(x => x === undefined) ? undefined : (all as (number | null)[]); }
   /** One that nothing is drawn on yet has only half arrived. */
   private boardIn(n: number, own: boolean): number | null { const id = this.in("board", n, own); return id === null ? (this.isGone("board", n) ? GONE : null) : n < FIRST || this.store.get("select 1 from rev where board_id=? limit 1", id) ? id : null; }
   /** It was here or on another Mac, and was thrown away. */

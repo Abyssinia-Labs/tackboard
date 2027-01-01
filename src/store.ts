@@ -211,8 +211,8 @@ export class Store {
 
   /** An older version didn't keep what its agents were told. Whoever has a comment has read what it says now, other than a reply that still has to go out. */
   private readBefore() {
-    this.db.transaction(() => { for (const c of this.all<Comment>("select * from comment where to_session is not null and to_session not in (select session_id from afar) and (state in ('working','asked','done','kept') or (state='sent' and (handed_at is not null or undo_to is not null)))")) {
-      if (this.hasRead(c.id, c.to_session!)) { this.tellsOf(c, c.to_session!); continue; } const mine = this.messages(c.id).filter(m => m.who === "you"), read = c.undo_to !== null && c.handed_at === null ? mine.slice(0, -1) : mine; if (!read.length) continue; for (const m of read) this.run("insert or ignore into given values(?,?,?,?)", m.id, c.to_session, c.id, m.text); this.tellsOf(c, c.to_session!);
+    this.db.transaction(() => { for (const c of this.all<Comment>("select * from comment where to_session is not null and to_session not in (select session_id from afar) and (state in ('working','asked','done','kept') or undo_to is not null or (state='sent' and handed_at is not null))")) {
+      if (this.hasRead(c.id, c.to_session!)) { this.tellsOf(c, c.to_session!); continue; } const mine = this.messages(c.id).filter(m => m.who === "you"), read = c.undo_to !== null && (c.handed_at === null || c.state === "waiting") ? mine.slice(0, -1) : mine; if (!read.length) continue; for (const m of read) this.run("insert or ignore into given(msg_id,session_id,comment_id,text) values(?,?,?,?)", m.id, c.to_session, c.id, m.text); this.tellsOf(c, c.to_session!);
     } })();
   }
 
@@ -1121,9 +1121,9 @@ export class Store {
     if (lost) throw new UserError(`The board ${lost} isn’t there any more. Pick the boards again.`); if (!on.length) throw new UserError("Pick a board to comment on.");
     return { label: on.length === all.length ? ALL : `${on.length} of ${all.length} boards`, boards: JSON.stringify(on.map((b): About => ({ id: b.id, rev: b.rev, asked: b.rev, answer: null }))) };
   }
-  /** The person chose these for it. The ones it shows already are no choice, so it stays about what is elsewhere for now too. */
-  private chosen(c: Comment, slugs: string[]): Partial<Comment> { const now = this.aboutAll({ id: c.design_id }, slugs), its = this.about(now), was = this.aboutIn(c); return its.length === was.length && its.every(a => was.some(b => b.id === a.id)) ? { boards: JSON.stringify(this.about(c).map(a => its.find(b => b.id === a.id) ?? a)) } : now; }
-  /** A phone said it about these too, and they were moved to another design before this Mac heard of it. */
+  /** The person chose these for it. The ones it shows already are no choice, so it stays about what is elsewhere or archived for now too. */
+  private chosen(c: Comment, slugs: string[]): Partial<Comment> { const now = this.aboutAll({ id: c.design_id }, slugs), its = this.about(now), seen = new Set(this.boards(c.design_id).map(b => b.id)), was = this.about(c).filter(a => seen.has(a.id)); return its.length === was.length && its.every(a => was.some(b => b.id === a.id)) ? { boards: JSON.stringify(this.about(c).map(a => its.find(b => b.id === a.id) ?? a)) } : now; }
+  /** A phone said it about these too, and they were moved to another design or archived before this Mac heard of it. */
   isAlsoAbout(comment: number, boards: number[]) { const c = this.get<Comment>("select * from comment where id=?", comment); if (!c?.boards) return; const its = this.about(c), more = boards.filter(id => !its.some(a => a.id === id) && this.get("select 1 from board where id=?", id)); if (more.length) this.run("update comment set boards=? where id=?", JSON.stringify([...its, ...more.map((id): About => { const { rev } = this.head(id); return { id, rev, asked: rev, answer: null }; })]), comment); }
   /** What a comment on the whole design is about. */
   aboutEvery(design: number): string { return JSON.stringify(this.boards(design).map((b): About => ({ id: b.id, rev: b.rev, asked: b.rev, answer: null }))); }
@@ -1251,7 +1251,7 @@ export class Store {
   }
   /** An agent has these words now, by whichever way they got to it, and knows what they are about. */
   gave(comment: number) { const c = this.get<Comment>("select * from comment where id=?", comment); if (!c?.to_session) return; for (const m of this.messages(comment)) this.gaveWords(m.id, c.to_session, comment, m.text); this.tellsOf(c, c.to_session); this.askedAt.set(`${comment} ${c.to_session}`, ++this.asks_); }
-  private gaveWords(msg: number, to: number, comment: number, text: string) { this.run("insert or replace into given values(?,?,?,?)", msg, to, comment, text); }
+  private gaveWords(msg: number, to: number, comment: number, text: string) { this.run("insert or replace into given(msg_id,session_id,comment_id,text) values(?,?,?,?)", msg, to, comment, text); }
   /** When an agent was given a comment last, counted and not by a clock. */ private askedAt = new Map<string, number>(); private asks_ = 0;
   /** These are about to be handed over in a way that takes a while, as they are now. */
   saying(told: Told[]): Saying { return { words: new Map(told.map(c => [c.id, this.messages(c.id)])), since: this.asks_ }; }

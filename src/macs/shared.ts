@@ -66,9 +66,9 @@ const after = (a: Stamp, b: Stamp) => (a.mac === b.mac ? a.n > b.n : b.n <= (a.s
 export const roundOf = (kind: string, part: string, val: string): string | null => { if (!(kind === "comment" && part === "state") && !(kind === "page" && part === "is")) return null; const v = JSON.parse(val); return !v ? null : kind === "page" ? `${v.build_id} ${(v.talk as unknown[] | null)?.length ?? 0}` : v.phone === "first" ? "first" : String(v.asked_at); };
 /** A phone said it, and no person has changed it on a Mac. Each Mac can have heard it from the phone by itself, and whatever a person makes of it on one of them stands over that. */
 const SAID = 0, onlySaid = (p: Pick<Part, "clock">) => p.clock === SAID;
+/** Who has a comment and how far they are, beside what was known. Another choice of boards makes that list longer or shorter by itself, and nobody did anything then. A draft has none, and had one up to the trial version. Whether a phone began it, and if that was new, follows from the rest. */
+const sameHolder = (now: any, old: any) => { const its = (now.boards ?? []) as { id: string; answer?: unknown }[], was = (old.boards ?? []) as { id: string }[], both = (of: { id: string }[], other: { id: string; answer?: unknown }[]) => of.filter(b => other.some(o => o.id === b.id)).sort((a, b) => (a.id < b.id ? -1 : 1)); return stands({ ...now, phone: null, boards: both(its, was) }) === stands({ ...old, phone: null, boards: both(was, its) }) && its.every(b => (b.answer ?? null) === null || was.some(w => w.id === b.id)); };
 /** Which boards a comment is about, in no order. */
-/** Who has a comment and how far they are, beside what was known. Another choice of boards makes that list longer or shorter by itself, and nobody did anything then. */
-const sameHolder = (now: any, old: any) => { const its = (now.boards ?? []) as { id: string; answer?: unknown }[], was = (old.boards ?? []) as { id: string }[], both = (of: { id: string }[], other: { id: string; answer?: unknown }[]) => of.filter(b => other.some(o => o.id === b.id)).sort((a, b) => (a.id < b.id ? -1 : 1)); return stands({ ...now, boards: now.boards && both(its, was) }) === stands({ ...old, boards: old.boards && both(was, its) }) && its.every(b => (b.answer ?? null) === null || was.some(w => w.id === b.id)); };
 const which = (about: { id: string }[] | null) => (about ?? []).map(b => b.id).sort().join();
 const byAge = (a: { at: number; gid: string }, b: { at: number; gid: string }) => a.at - b.at || (a.gid < b.gid ? -1 : 1);
 
@@ -128,6 +128,8 @@ export class Shared implements Refs {
       this.stamps(); if (this.partly) { /* The rest won't come any more. */ this.partly = false; store.astray(); this.catchUp(); } store.run("delete from read_as"); for (const kind of KINDS) for (const r of store.all<Row>(`select * from ${THINGS[kind].table}`)) { const key = this.key(kind, r), gid = this.known(kind, key); if (!gid || (kind === "version" && r.closed_at === null)) continue; const old = this.old(gid); for (const [part, v] of Object.entries(THINGS[kind].read(r, this))) { const val = JSON.stringify(v ?? null); if (val !== (old[part] ?? "null")) store.run("insert or replace into read_as values(?,?,?)", gid, part, val); } }
       store.run("insert or replace into had values(?,?)", this.me.id, this.n);
     }
+    // Nothing more will come for what waited for the rest of it, so it goes to its agent as it is.
+    for (const c of store.all<Comment & { p: number }>("select c.*, d.project_id p from comment c join design d on d.id=c.design_id where c.state='sent' and c.handed_at is null")) store.emit({ type: "comment", project: c.p, design: c.design_id, board: c.board_id || undefined, id: c.id });
     for (const { table, kind } of WATCHED) for (const when of ["insert", "update", "delete"]) store.db.exec(`drop trigger if exists shared_${table}_${kind}_${when}`);
     const was = this.read("me") ? { me: this.me.id, n: this.n } : this.read("was"), turned = this.read("turned"), names = this.read("names"); for (const t of ["shared", "dirty"]) store.run(`delete from ${t}`); this.write("was", was); this.write("turned", turned); this.write("names", names); this.stopped = true; store.last = null; store.tail = ""; this.me.id = ""; this.n = this.clock = this.announced = 0; this.seen = {}; this.cut = null;
   }
@@ -205,7 +207,7 @@ export class Shared implements Refs {
   /** Whether another Mac said something in this comment that hasn't all arrived. Who gets it can come before what it goes out with. */
   private short(comment: number): boolean { const gid = !this.stopped && this.known("comment", comment); return !!gid && this.sayings(gid).some(m => m.p.text === undefined && m.p.gone !== true); }
   /** Something about it came, and the rest of what that Mac said is still on its way. An agent here that read it before waits until then, or what it answers may be about something that doesn't stand any more. */
-  private halfway(comment: number): boolean { const gid = !this.stopped && this.partly && this.known("comment", comment); return !!gid && this.spokenOf.has(gid) && !!this.store.get("select 1 from given where comment_id=? limit 1", comment); }
+  private halfway(comment: number): boolean { const gid = !this.stopped && this.partly && this.known("comment", comment); return !!gid && this.spokenOf.has(gid) && !!this.store.get("select 1 from comment c join given g on g.comment_id=c.id and g.session_id=c.to_session where c.id=? limit 1", comment); }
   /** Whether the comment that this decision deleted is there. */
   private hasBack(decision: number): boolean { const d = this.known("decision", decision), gid = d && this.val(d, "data")?.is?.comment?.id; return !!gid && !!this.store.get("select 1 from gid g join comment c on c.id=cast(g.id as integer) where g.kind='comment' and g.gid=?", this.is(gid)); }
   /** A comment that was deleted is there again. It is the one it was, with the same words, also if it was brought back on another Mac as well. */
@@ -391,8 +393,10 @@ export class Shared implements Refs {
 
   /** Whatever the person said, its agent here is given, also when it was said or changed where nobody had heard yet that it has the comment. */
   private catchUp() {
-    const { store } = this; this.stamps(); this.write("spoken", this.partly ? [...this.spokenOf] : null); if (this.partly) return; for (const g of this.spokenOf) {
-      const id = this.numberOf("comment", g), c = id === null ? null : store.get<Comment>("select * from comment where id=?", id); if (id !== null) store.passOn(id); if (id === null || !c?.to_session || this.afar(c.to_session) !== null) continue;
+    const { store } = this, waited = this.read("spoken") !== null; this.stamps(); this.write("spoken", this.partly ? [...this.spokenOf] : null); if (this.partly) return; for (const g of this.spokenOf) {
+      const id = this.numberOf("comment", g), c = id === null ? null : store.get<Comment>("select * from comment where id=?", id);
+      // Its agent was kept waiting for the rest, so whoever brings it there has to look again.
+      if (waited && c) store.emit({ type: "comment", project: store.get<{ p: number }>("select project_id p from design where id=?", c.design_id)!.p, design: c.design_id, board: c.board_id || undefined, id: c.id }); if (id !== null) store.passOn(id); if (id === null || !c?.to_session || this.afar(c.to_session) !== null) continue;
       // Its agent here was told to leave it, and whoever undid that didn't know. So it goes out again, once.
       const passed = hash("passed", g, this.g("session", c.to_session)), was = (part: string) => { const p = store.get<Part & { seen: string }>("select * from part where gid=? and part=?", passed, part); return p && { ...p, seen: JSON.parse(p.seen) } as Part; }, gone = was("gone"), is = was("is"); if (gone?.val === "true" && is && JSON.parse(is.val).told && !after(gone, is)) { store.stillOpen(c); this.stamp(passed, "passed", "gone", "true"); }
       // The words its agent has stay where they were said, so a copy of them that the other Mac had set aside isn't needed. Unless that Mac knew them as they stand here: then what it preferred is still on its way.

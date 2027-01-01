@@ -2,7 +2,7 @@
  * What was written on a phone and isn't known to be on its Mac: it shows on the board like any comment, and goes along as soon as it can.
  * Pure, so it is tested without a browser.
  */
-import { MOST_WORDS } from "../phones/list";
+import { MOST_BOARDS, MOST_WORDS } from "../phones/list";
 import type { Overview, View } from "./lib";
 
 /** A comment as the page hands it in. */
@@ -19,7 +19,7 @@ export const refOf = (b: Words) => (b.design ?? b.board ?? "").split("/").slice(
 /** What the relay keeps in one piece, with room for the lock around it. */
 const MOST = 60 * 1024, size = (x: unknown) => new TextEncoder().encode(JSON.stringify(x)).length;
 /** Whether it fits by itself, and the Mac takes it. */
-export const fits = (b: Words) => b.text.length <= MOST_WORDS && size(b) <= MOST - 1024;
+export const fits = (b: Words) => b.text.length <= MOST_WORDS && (b.boards?.length ?? 0) <= MOST_BOARDS && size(b) <= MOST - 1024;
 
 export class Outbox {
   private k: Kept = { n: 0, said: [], sent: [], ids: {} };

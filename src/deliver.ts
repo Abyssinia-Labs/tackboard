@@ -78,10 +78,18 @@ export class Deliver {
     store.onEvents(events => {
       for (const e of events) if (e.type === "comment") { const c = store.get<Comment>("select * from comment where id=?", e.id!); if (c?.state === "sent" && c.handed_at === null && c.to_session) this.soon(c.to_session); if (c) for (const s of store.hadBefore(c.id)) if (this.waiters.has(s) || c.withdrawn !== null || c.state === "waiting") this.soon(s); }
         else if (e.type === "page") { const p = store.page(e.board!); if (p?.state === "sent" && p.handed_at === null && p.to_session) this.soon(p.to_session); for (const s of store.calledOff(e.board!)) this.soon(s); }
+      this.look();
     });
-    for (const r of store.all<{ s: number }>("select distinct to_session s from comment where state='sent' and handed_at is null and to_session is not null union select to_session from page where state='sent' and handed_at is null and to_session is not null union select session_id from called_off where told is null union select x.session_id from passed x join comment c on c.id=x.comment_id where x.told is null and c.withdrawn is not null")) this.soon(r.s);
+    for (const r of store.all<{ s: number }>("select distinct to_session s from comment where state='sent' and handed_at is null and to_session is not null union select to_session from page where state='sent' and handed_at is null and to_session is not null union select session_id from called_off where told is null union select x.session_id from passed x join comment c on c.id=x.comment_id where x.told is null and c.withdrawn is not null")) this.soon(r.s); this.look();
   }
 
+  /** What waited for an agent at the last look. */ private knew = new Set<string>();
+  /** A comment can become due by something else than what is said in it: the rest of what another Mac says has come, its board is back, its agent is one that was here already. So what is due now and wasn't before is brought there, whatever made it so. */
+  private look() {
+    const now = new Set<string>(); for (const { s } of this.store.all<{ s: number }>("select distinct to_session s from comment where state='sent' and handed_at is null and to_session is not null")) for (const c of this.fresh(s)) { const is = `${c.id} ${s} ${c.asked_at}`; now.add(is); if (!this.knew.has(is)) this.soon(s); }
+    for (const { s } of this.store.all<{ s: number }>("select distinct to_session s from page where state='sent' and handed_at is null and to_session is not null")) for (const p of this.build(s)) { const is = `page ${p.board_id} ${s} ${p.updated}`; now.add(is); if (!this.knew.has(is)) this.soon(s); }
+    this.knew = now;
+  }
   private fresh(session: number) { return this.store.waitingFor(session).filter(c => c.handed_at === null); }
   private build(session: number) { return this.store.toBuild(session).filter(p => p.handed_at === null); }
   private has(session: number) { return this.fresh(session).length > 0 || this.build(session).length > 0 || this.stops(session); }

@@ -1,7 +1,8 @@
 /** What a phone writes while its Mac is away. */
 import { expect, test } from "bun:test";
 import type { Overview, View } from "../src/ui/lib";
-import { Outbox } from "../src/ui/outbox";
+import { MOST_BOARDS } from "../src/phones/list";
+import { Outbox, fits } from "../src/ui/outbox";
 
 const REF = "loaf/order-page", board = (id: number, slug: string) => ({ id, slug, name: slug, rev: 2, hash: `h${id}` });
 const view = (o = {}) => ({ design: { id: 7 }, version: 1, open: 1, boards: [board(1, "phone"), board(2, "desktop")], comments: [{ id: 5, n: 1, state: "waiting", to_session: null, edits: 0, msgs: [{ who: "you", text: "Bigger" }] }], ...o }) as unknown as View;
@@ -44,3 +45,5 @@ test("once the Mac shows it, it is there once, whether its answer came or not", 
   b.went(s, false); b.sent([[s.id, 9]]); expect(b.on(mac(real(7, "Rye first")), REF).comments[1]).toMatchObject({ id: 7, state: "sent", to_session: 9 });
 });
 test("after loading the page again nobody waits for that answer, so it goes with the rest", () => { const a = box(); a.box.add({ board: `${REF}/phone`, text: "Rye first" }, "a", { going: "asked", had: [] }); expect(box(a.kept).box.left().get(REF)).toHaveLength(1); });
+
+test("a comment about more boards than a Mac takes is refused before it goes", () => { const of = (n: number) => ({ design: "a/b", boards: Array.from({ length: n }, (_, i) => `b${i}`), on: Array.from({ length: n }, (_, i) => i), text: "Red" }); expect(fits(of(MOST_BOARDS))).toBe(true); expect(fits(of(MOST_BOARDS + 1))).toBe(false); });

@@ -4,7 +4,7 @@
  */
 import { UserError } from "../config";
 import type { Comment, Design, Rect, Store } from "../store";
-import { ASKS, type Ask, MOST_WORDS, UNDOES } from "./list";
+import { ASKS, type Ask, MOST_BOARDS, MOST_WORDS, UNDOES } from "./list";
 import type { Numbers } from "./numbers";
 
 export const REFUSED = "Phones can open designs, use them, comment and send. Do this on the Mac.";
@@ -25,7 +25,7 @@ export type Service = {
 
 const text = (x: unknown) => { const s = String(x ?? ""); if (s.length > MOST_WORDS) throw new UserError("That is too long to send."); return s; };
 const word = (x: unknown) => (typeof x === "string" && x.length <= 300 ? x : undefined), number = (x: unknown) => (Number.isFinite(x) ? x as number : undefined);
-const list = (x: unknown) => (Array.isArray(x) ? x.slice(0, 500) : undefined), names = (x: unknown) => list(x)?.flatMap(s => word(s) ?? []);
+const list = (x: unknown) => (Array.isArray(x) ? x.slice(0, MOST_BOARDS) : undefined), names = (x: unknown) => list(x)?.flatMap(s => word(s) ?? []);
 const area = (x: any): Rect | undefined => (x && [x.x, x.y, x.w, x.h].every(Number.isFinite) ? { x: x.x, y: x.y, w: x.w, h: x.h } : undefined);
 const to = (x: unknown) => (x === null ? null : number(x)), page = (x: any) => (x && typeof x === "object" ? { name: word(x.name) ?? "", el: word(x.el) } : undefined);
 /** A comment, as a phone may write one. */
@@ -36,12 +36,12 @@ const comment = (b: With) => ({ design: word(b.design), boards: names(b.boards),
  * `lost`: what it is about isn't on any screen of this Mac. `away`: some of it isn't here yet, or can't be known here, and then
  * nothing is guessed.
  */
-function placed(store: Store, b: With): With & { lost?: boolean; away?: boolean; /** Of several, those that were moved to another design since. */ also?: number[] } {
-  if (b.on === undefined) return b; const all = Array.isArray(b.on); if (all ? (b.on as unknown[]).includes(null) : b.on === null) return { ...b, board: undefined, boards: undefined, lost: true, away: true }; const ids = (all ? b.on as unknown[] : [b.on]).filter((x): x is number => Number.isFinite(x)), all_ = ids.flatMap(id => store.get<{ d: number }>("select design_id d from board where id=?", id)?.d ?? []);
-  // One of them may have been moved since. What is said about several stays with the others, as it does when the Mac has it by then.
+function placed(store: Store, b: With): With & { lost?: boolean; away?: boolean; /** Of several, those that were moved to another design or archived since. */ also?: number[] } {
+  if (b.on === undefined) return b; const all = Array.isArray(b.on); if (all ? (b.on as unknown[]).includes(null) : b.on === null) return { ...b, board: undefined, boards: undefined, lost: true, away: true }; const ids = (all ? b.on as unknown[] : [b.on]).filter((x): x is number => Number.isFinite(x)), in_ = ids.flatMap(id => store.get<{ d: number }>("select design_id d from board where id=?", id)?.d ?? []), seen = in_.filter(d => store.boards(d).some(x => ids.includes(x.id))), all_ = seen.length ? seen : in_;
+  // One of them may have been moved since. What is said about several stays with the others, as it does when the Mac has it by then. It is never where none of them can be seen, when another place has one.
   const design = all_.find(d => d === said(() => store.resolve(word(b.design) ?? "").design.id)) ?? all_[0];
   if (design === undefined) return { ...b, board: undefined, boards: undefined, lost: true }; const there = store.boards(design).filter(x => ids.includes(x.id)), at = store.nowAt("design", design)!;
-  return { ...b, design: at, board: !all && there.length ? `${at}/${there[0]!.slug}` : undefined, boards: all && there.length ? there.map(x => x.slug) : undefined, lost: !there.length, ...(all && there.length && { also: ids.filter(id => !there.some(x => x.id === id) && !!store.get("select 1 from board where id=? and design_id<>?", id, design)) }) };
+  return { ...b, design: at, board: !all && there.length ? `${at}/${there[0]!.slug}` : undefined, boards: all && there.length ? there.map(x => x.slug) : undefined, lost: !there.length, ...(all && there.length && { also: ids.filter(id => !there.some(x => x.id === id) && !!store.get("select 1 from board where id=?", id)) }) };
 }
 
 /** A phone that didn't hear the answer says the same thing again, under the same number. */
@@ -106,13 +106,17 @@ export function take(store: Store, b: Partial<Left>, before: Before, lose: (u: U
     }
     if (raw.away) { shown({ about: word(raw.design) ?? word(b.ref) ?? "", why: "away", text: words }); continue; }
     const c = said(() => comment(raw)), on = c?.boards ? null : at(raw.board), home = on ?? at(raw.design) ?? at(b.ref), away = home && store.archived(home.project.id, home.design.id), board = on?.board && !store.archived(on.project.id, on.design.id, on.board.id) ? on.board : null;
-    const about = c && { text: c.text, to: null, state: c.note ? "note" as const : "waiting" as const }; let made: { id: number } | null = null;
+    const about = c && { text: c.text, to: null, state: c.note ? "note" as const : "waiting" as const }, several = Array.isArray(was.boards); let made: { id: number } | null = null;
     if (c && about && home && !away) {
       const { design } = home; if (c.boards) { made = said(() => store.commentAll(design, c.boards!, about)); if (made && raw.also?.length) store.isAlsoAbout(made.id, raw.also); }
       if (board) made = said(() => store.comment(design, board, { ...about, el: c.el, rect: c.el ? undefined : c.rect, trail: c.trail, built: c.built })) ?? said(() => store.comment(design, board, { ...about, rect: c.rect ?? { x: 0, y: 0, w: board.w, h: board.h } }));
-      made ??= said(() => store.commentAll(design, store.boards(design.id).map(b => b.slug), about));
+      // About several of which none can be seen: to say it about all the others instead would be wrong.
+      if (!several) made ??= said(() => store.commentAll(design, store.boards(design.id).map(b => b.slug), about));
     }
-    if (!made) { shown({ about: home?.design.name ?? word(b.ref) ?? "", why: away ? "archived" : home ? "empty" : "gone", text: words }); continue; }
+    if (!made) {
+      const of = several && !away ? (Array.isArray(was.on) ? was.on as unknown[] : []).flatMap(id => store.get<{ name: string }>("select name from board where id=?", number(id) ?? 0) ?? []).map(x => x.name) : [];
+      shown({ about: of.join(", ") || (home?.design.name ?? word(b.ref) ?? ""), why: away || of.length ? "archived" : home ? "empty" : "gone", text: words }); continue;
+    }
     if (raw.changed) late("late"); if (once) before.became(once, made.id, words); if (there(goesTo)) goes(home!.design, made.id, goesTo);
   }
   // One that was there already may have gone to another design with its board.

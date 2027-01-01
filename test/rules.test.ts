@@ -816,3 +816,50 @@ test("the same boards in another order are no change, so what an agent is being 
   const { a, b, two, edit } = await drafted(meet, "person"); await a.design("Other"); await meet(a, b); await edit(b, { boards: ["map"] }); await edit(b, { boards: ["basket", "map"] }); await sends(b, "Red", two.id); await carry(b, a);
   await away(a, "basket"); await away(a, "map"); await codex(b, two.id, async () => { await carry(a, b); }); expect(row(b, "Red").handed_at).not.toBeNull(); await meet(a, b); alike(a, b);
 });
+
+/* ---- found by the twelfth review ---- */
+
+/** As the trial version left it: which boards a comment is about was a part of who has it, drafts too, and what agents were told wasn't kept. */
+const fromTrial = async (m: Mac) => {
+  m.store.run("update part set val=json_set(val, '$.boards', json((select json_group_array(json_set(j.value, '$.answer', null)) from part a, json_each(a.val) j where a.gid=part.gid and a.part='about'))) where kind='comment' and part='state'"); m.store.run("update part set val=json_set(val, '$.phone', 'yes') where kind='comment' and part='state' and json_extract(val, '$.phone') is not null"); m.store.run("delete from part where kind='comment' and part in ('about','words')");
+  m.store.close(); const db = new (await import("bun:sqlite")).Database(join(m.dir, "boards.db")); db.run("drop table told_of"); db.run("delete from given"); db.close(); const again = mac(m.name, m.dir); macs.splice(macs.indexOf(m), 1); await again.tx(() => { again.shared.awake(); again.shared.learn(); }); return again;
+};
+test("a draft from the trial version that is changed on one Mac keeps its agent, its answer and its words from the other", () => eachWay(async meets => {
+  for (const by of ["phone", "person"] as const) for (const how of [{ text: "Blue" }, { boards: ["map"] }]) for (const first of ["change", "send"]) { const x = await drafted(meets, by), a = await fromTrial(x.a), b = await fromTrial(x.b), { two, edit } = x; if (first === "change") await edit(a, how); await Bun.sleep(3); await sends(b, "Red", two.id); await hears(b, two.id); await answers(b, two.id, "done", "Made red"); if (first === "send") { await Bun.sleep(3); await edit(a, how); }
+    await meets(a, b); alike(a, b); const c = b.store.get<Comment>("select * from comment")!; expect(c.to_session).toBe(two.id); expect(texts(b).join()).toContain("Red"); expect(texts(b).join()).toContain("Made red"); expect(await hears(b, two.id)).toContain("text" in how ? "Blue" : "Red"); if ("boards" in how) expect(b.store.aboutNow(c).boards.map(x => x.slug)).toEqual(["map"]); }
+}));
+test("a note and other words, each from one Mac, both stand on a draft from the trial version", () => eachWay(async meets => {
+  for (const by of ["phone", "person"] as const) { const x = await drafted(meets, by), a = await fromTrial(x.a), b = await fromTrial(x.b); await x.edit(a, { note: true }); await Bun.sleep(3); await x.edit(b, { text: "Blue" }); await meets(a, b); alike(a, b); expect(row(a, "Blue").state).toBe("note"); }
+}));
+test("what an agent was told before this version is known too while a reply to it is held", async () => {
+  const x = await drafted(meet, "person"), { two, edit } = x; await sends(x.b, "Red", two.id); await hears(x.b, two.id); await answers(x.b, two.id, "done", "Made red"); await x.b.tx(s => s.reply(row(x.b, "Red"), "Dark", true)); const b = await fromTrial(x.b), a = await fromTrial(x.a); await edit(a, { text: "Blue" });
+  await meet(a, b); alike(a, b); for (const w of ["Red", "Made red", "Dark", "Blue"]) expect(texts(b).join()).toContain(w); const c = b.store.get<Comment>("select * from comment")!; await b.tx(s => s.sendReview(b.at("loaf/order-page").design, [[c.id, two.id]])); const got = await hears(b, two.id); expect(got).toContain("Dark"); expect(got).toContain("Blue"); await meet(a, b); alike(a, b);
+});
+test("a reply that had to wait for the rest of a transfer goes to its agent when that is here, also when the rest says nothing of it", async () => {
+  for (const harness of ["codex", "claude"]) { const { a, b, d } = await pair(), one = await a.agent("coder", harness); await a.tx(s => s.commentAll(d, ["basket"], { text: "Red", state: "waiting" })); await sends(a, "Red", one.id); await hears(a, one.id); await meet(a, b);
+    const log = join(a.dir, "queued"), was = process.env.TACKBOARD_HOME; process.env.TACKBOARD_HOME = a.dir; const deliver = new Deliver(a.store, join(import.meta.dir, "fake-codex.sh")), got = harness === "claude" ? deliver.wait(one.id, 5000) : null;
+    try { await b.tx(s => s.reply(row(b, "Red"), "Dark")); await b.tx(s => s.write(b.at("loaf/order-page").design, { board: "Wide", html: `<main>${"<p>A lot of it</p>".repeat(8000)}</main>` }, null)); await b.design("Later"); let held = 0;
+      await carry(b, a, 1, async () => { if (!texts(a).join().includes("Dark") || a.store.waitingFor(one.id).length) return; held++; await Bun.sleep(90); expect(await Bun.file(log).exists()).toBe(false); }); expect(held).toBeGreaterThan(0);
+      if (got) expect(await got).toContain("Dark"); else { for (let i = 0; i < 100 && !(await Bun.file(log).exists() && row(a, "Red").handed_at !== null); i++) await Bun.sleep(20); expect(await Bun.file(log).text()).toContain("Dark"); } expect(row(a, "Red").handed_at).not.toBeNull(); } finally { deliver.stop(); if (was === undefined) delete process.env.TACKBOARD_HOME; else process.env.TACKBOARD_HOME = was; } }
+});
+test("another agent that gets a comment while a transfer is on its way, and never read it, has nothing to wait for", async () => {
+  const { a, b, d, one } = await drafted(meet, "person"), three = await a.agent("three"); await meet(a, b); await sends(a, "Red", one.id); await hears(a, one.id); await meet(a, b); await b.tx(s => s.giveTo(row(b, "Red"), session(b, three.task!))); await b.write(d, "Map", `<main>${"<p>A lot of it</p>".repeat(4000)}</main>`); let got = 0;
+  await carry(b, a, 1, async () => { if (row(a, "Red").to_session === three.id && !got) { expect(await hears(a, three.id)).toContain("Red"); got++; } }); expect(got).toBe(1); await meet(a, b); alike(a, b);
+});
+test("what a phone said about some boards is about exactly those once they are back, wherever they were when a Mac took it, or the words are shown", async () => {
+  const B = ["basket", "map", "pay"], some = (n: number) => B.filter((_, i) => n >> i & 1); let put = 0, kept = 0;
+  const { a, d } = await pair(); await a.write(d, "Map", BOARD); await a.write(d, "Pay", BOARD); await a.design("Other"); const q = mail(a), on = new Map(B.map(x => [x, q.numbers.out("board", a.at(`loaf/order-page/${x}`).board!.id)] as const)); let n = 0;
+  for (let moved = 0; moved < 8; moved++) for (let hidden = 0; hidden < 8; hidden++) for (let pick = 1; pick < 8; pick++) { const chosen = some(pick), at = (x: string) => (some(moved).includes(x) ? "other" : "order-page"), text = `t${++n}`;
+    for (const x of some(moved)) await away(a, x); for (const x of some(hidden)) await a.tx(s => s.putAway(`loaf/${at(x)}/${x}`, true)); await mail(a).leave([{ design: "loaf/order-page", boards: chosen, on: chosen.map(x => on.get(x)), text, once: `o${n}`.padEnd(22, "-"), to: null }]); const c = a.store.get<Comment>("select c.* from comment c join msg m on m.comment_id=c.id where m.text=?", text);
+    const seen = chosen.filter(x => !some(hidden).includes(x)); if (!seen.length) { expect(c, text).toBeNull(); const u = mail(a).book.unplaced.at(-1)!; expect([u.text, u.why], text).toEqual([text, "archived"]); kept++; } else { expect(a.store.aboutNow(c!).boards.length, text).toBeGreaterThan(0); put++; }
+    for (const x of some(hidden)) await a.tx(s => s.putAway(`loaf/${at(x)}/${x}`, false)); for (const x of some(moved)) await home(a, x); if (c) { const now = a.store.get<Comment>("select * from comment where id=?", c.id)!; expect([...a.store.aboutNow(now).boards.map(b => b.slug)].sort(), text).toEqual(chosen); await a.tx(s => s.editDraft(now, { delete: true })); } }
+  expect(put + kept).toBe(448); expect(kept).toBeGreaterThan(50);
+});
+test("to choose the boards that are shown is no choice, so one that is archived for now stays chosen", async () => {
+  const { a, b, edit } = await drafted(meet, "person"); await edit(a, { boards: ["basket", "map"] }); await a.tx(s => s.putAway("loaf/order-page/map", true)); await edit(a, { text: "Blue", boards: ["basket"] }); await a.tx(s => s.putAway("loaf/order-page/map", false)); expect(about(a, "Blue")).toEqual(["basket", "map"]); await edit(a, { boards: ["map"] }, "Blue"); expect(about(a, "Blue")).toEqual(["map"]); await meet(a, b); alike(a, b);
+});
+test("a reply that waited for the rest of a transfer goes to its agent when the Macs are disconnected before that comes", async () => {
+  const { a, b, d, one } = await drafted(meet, "person"); await sends(a, "Red", one.id); await hears(a, one.id); await meet(a, b); await b.tx(s => s.reply(row(b, "Red"), "Dark")); await b.write(d, "Map", `<main>${"<p>A lot of it</p>".repeat(4000)}</main>`); let events = 0;
+  await carry(b, a, 1, () => { if (texts(a).join().includes("Dark") && row(a, "Red").state === "sent" && !a.store.waitingFor(one.id).length) throw new Error("enough"); }).catch(e => { if (e.message !== "enough") throw e; }); expect(a.store.waitingFor(one.id)).toEqual([]); a.store.onEvents(es => { events += es.filter(e => e.type === "comment").length; });
+  await a.tx(() => a.shared.end()); expect(events).toBeGreaterThan(0); expect(await hears(a, one.id)).toContain("Dark");
+});

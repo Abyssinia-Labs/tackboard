@@ -10,10 +10,17 @@ import { type Ctx, TOOLS } from "../src/tools";
 
 export class Mac {
   store: Store; shared: Shared; /** Added to its clock. */
-  constructor(readonly name: string, readonly dir = mkdtempSync(join(tmpdir(), "tackboard-mac-"))) { this.store = new Store(dir); this.shared = new Shared(this.store, name); }
+  constructor(readonly name: string, readonly dir = mkdtempSync(join(tmpdir(), "tackboard-mac-"))) { this.store = new Store(dir); this.shared = new Shared(this.store, name); this.store.onEvents(() => { this.spoken = true; }); /* What is due already is brought when it starts. */ this.due = this.dues(); }
   /** Each time by a new ID, as it is there. */ private begun = 0;
   begin = (tail = `-${this.name.slice(0, 2).toLowerCase()}`) => this.store.tx(() => this.shared.begin(`id-${this.name}${this.begun++ || ""}`, tail));
-  tx = <T>(f: (s: Store) => T) => this.store.tx(() => f(this.store));
+  tx = async <T>(f: (s: Store) => T) => { const r = await this.store.tx(() => f(this.store)); this.isBrought(); return r; };
+  private spoken = false; private due = new Set<string>();
+  private dues() { return new Set(this.store.all<{ id: number }>("select id from session where id not in (select session_id from afar)").flatMap(({ id }) => this.store.waitingFor(id).filter(c => c.handed_at === null).map(c => `${c.id} ${id}`).concat(this.store.toBuild(id).filter(p => p.handed_at === null).map(p => `page ${p.board_id} ${id}`)))); }
+  /** What becomes due for an agent here is brought to it at the next event, which has to come with it. Otherwise it would lie there until the agent asks by itself. */
+  private isBrought() {
+    const now = this.dues();
+    for (const x of now) if (!this.due.has(x) && !this.spoken) throw new Error(`On ${this.name} something became due, and nobody brings it to its agent.`); this.due = now; this.spoken = false;
+  }
   design = (name: string, project = "Loaf") => this.tx(s => s.design(s.project(`/${this.name}/${project}`, project).id, name));
   /** Same repository on every Mac, unless it is said otherwise. */
   repo = (project = "Loaf", origin: string | null = `origin of ${project}`) => this.tx(s => { const p = s.project(`/${this.name}/${project}`, project); s.run("insert or replace into repo values(?,?,null)", p.id, origin); return p; });
