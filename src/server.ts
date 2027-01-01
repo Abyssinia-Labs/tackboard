@@ -76,7 +76,7 @@ export async function serve() {
     /** The person doesn't want to wait until another Mac says whether it has this one. */
     "give-now": async b => { const to = macs.claims.now(String(b.id)); if (to === null) throw new UserError("An agent has that comment now."); deliver.again([to]); return {}; },
     keep: b => store.tx(() => store.keepResult(...(b.ids as unknown[]).map(the))),
-    build: b => store.tx(() => store.handOver(store.resolve(String(b.design)).design, { boards: (b.boards as unknown[]).map(String), to: Number(b.to), note: String(b.note ?? "") })),
+    build: b => store.tx(() => store.handOver(store.resolve(String(b.design)).design, { boards: (b.boards as unknown[]).map(String), to: Number(b.to), note: String(b.note ?? "") }, p => isMaybe("page", p.board_id, p))),
     "stop-build": b => store.tx(() => store.callOff(store.resolve(String(b.design)).design)),
     "answer-page": b => store.tx(() => store.answerPage(boardAt(b.board).board, String(b.text ?? ""))),
     "keep-page": b => store.tx(() => { const { design, board } = boardAt(b.board); return store.keepPage(design, board); }),

@@ -506,7 +506,9 @@ export class Store {
   isMaybe(x: Comment | Page): boolean { return x.state === "sent" && x.handed_at !== null && x.to_session !== null && !!this.tryOf(x, x.to_session)?.unsure; }
   private things(kind: string, id: number) { return kind === "page" ? this.page(id) : this.get<Comment>("select * from comment where id=?", id); }
   maybes(session: number): { kind: "comment" | "page"; id: number }[] { return this.all<{ kind: "comment" | "page"; id: number }>("select kind, id from going where session_id=? and unsure=1", session).filter(g => { const x = this.things(g.kind, g.id); return !!x && x.to_session === session && this.isMaybe(x); }); }
-  isUnsettled(session: number | null): boolean { return !!this.get("select 1 from going where unsure=0 and (?1 is null or session_id=?1)", session); }
+  isUnsettled(session: number | null): boolean { return !!this.get("select 1 from going where unsure=0 and (?1 is null or session_id=?1)", session) || (session !== null && this.backAgain(session).some(x => x.length > 0)); }
+  /** It says again what its agent may have from before, after it said something else for a while. */
+  private backAgain(session: number): [Told[], Page[]] { const is = (x: Comment | Page) => x.handed_at === null && this.isGoing(x, session); return [this.waitingFor(session).filter(is), this.toBuild(session).filter(is)]; }
   /** What was being sent when this service stopped, or couldn't save what came of it. Its agent may have it, as it was then. */
   settle(session: number | null) {
     for (const g of this.all<{ kind: string; id: number; session_id: number; said: string; try: string }>("select * from going where unsure=0 and (?1 is null or session_id=?1)", session)) {
@@ -515,6 +517,7 @@ export class Store {
       else if (x) { const then = new Map(JSON.parse(g.said)[1] as [number, string][]), ms = this.messages(g.id).flatMap(m => (then.has(m.id) ? [{ ...m, text: then.get(m.id)! }] : [])); this.handed([{ ...(x as Comment), ...as, last: Math.max(0, ...then.keys()) }], { words: new Map([[g.id, ms]]), since: this.asks_ }); }
       this.unsure(g.try);
     }
+    if (session !== null) { const [cs, ps] = this.backAgain(session); this.handed(cs); this.gotPages(ps); }
   }
   /** What goes out this time, the same on every Mac. */
   timeOf(c: Pick<Comment, "id" | "asked_at">): string { return new Bun.CryptoHasher("sha256").update(JSON.stringify([c.asked_at, this.messages(c.id).map(m => m.text)])).digest("hex").slice(0, 16); }
@@ -1437,7 +1440,7 @@ export class Store {
   }
 
   /** The person hands boards to an agent to build. The rest are noted as left out, so only a later change offers them again. */
-  handOver(design: Design, a: { boards: string[]; to: number; note?: string }) {
+  handOver(design: Design, a: { boards: string[]; to: number; note?: string }, /** Its agent may have it or not, also one on another Mac. */ unsure = (p: Page) => this.isMaybe(p)) {
     this.mustBeHere(design.project_id, design.id);
     const all = this.boards(design.id), want = new Set(a.boards), n = all.filter(b => want.has(b.slug)).length;
     if (!n || n < want.size) throw new UserError(n ? "One of those boards isn’t there any more. Look again, then send." : "Pick at least one board to build.");
@@ -1448,7 +1451,7 @@ export class Store {
       const p = this.page(b.id);
       if (!want.has(b.slug)) { if (!p) { this.addPage(b.id, "out", b.rev); out.push(b.id); } continue; }
       this.run("delete from called_off where board_id=? and session_id=?", b.id, a.to);
-      if (p) this.putPage(p, { build_id: build, to_session: a.to, state: "sent", rev: b.rev, talk: /* Its agent may not have what the person answered, so that goes along again. */ this.isMaybe(p) ? p.talk : "[]", said: null, handed_at: null, undo_to: JSON.stringify({ ...p, undo_to: null } satisfies Page) });
+      if (p) this.putPage(p, { build_id: build, to_session: a.to, state: "sent", rev: b.rev, talk: /* Its agent may not have what the person answered, so that goes along again. */ unsure(p) ? p.talk : "[]", said: null, handed_at: null, undo_to: JSON.stringify({ ...p, undo_to: null } satisfies Page) });
       else this.putPage(this.addPage(b.id, "sent", b.rev, build, a.to), { undo_to: "null" });
     }
     return { boards: n, decision: this.decide(design.id, all.find(b => want.has(b.slug))!.id, "build", { build, out } satisfies Built) };
@@ -1462,7 +1465,7 @@ export class Store {
     if (!on.length) throw new UserError("Everything that was sent is built or taken back already.");
     let told = false; const note = this.get<{ note: string }>("select note from build where id=?", Math.max(...builds))!.note;
     for (const p of on) {
-      if (p.to_session && (p.handed_at !== null || p.state !== "sent" || p.talk !== "[]")) { this.offFor(p.board_id, p.to_session); told = true; }
+      if (p.to_session && (p.handed_at !== null || p.state !== "sent" || !this.isAnew(p))) { this.offFor(p.board_id, p.to_session); told = true; }
       const was = p.undo_to === null ? (p.image ? { ...p, state: "kept" as const, build_id: null, handed_at: null, talk: "[]", said: null } : null) : JSON.parse(p.undo_to) as Page | null;
       if (was) { const { board_id: _, updated: __, ...rest } = was; this.putPage(p, rest); } else this.dropPage(p.board_id);
     }
