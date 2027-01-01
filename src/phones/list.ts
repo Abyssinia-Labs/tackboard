@@ -9,3 +9,5 @@ export type Ask = (typeof ALLOWED)[keyof typeof ALLOWED][number];
 export const ASKS: ReadonlySet<string> = new Set(Object.values(ALLOWED).flat());
 /** What can be undone from there: what a phone can't decide, it can't undo either. */
 export const UNDOES: readonly string[] = ["send", "withdraw", "delete"];
+/** How long a comment may be. The phone says so before it lets go of it. */
+export const MOST_WORDS = 20_000;

@@ -56,7 +56,7 @@ export class Far implements Way {
       return here();
     }
     if (what === "comment") return this.comment({ ...(b as Words), on: this.meant(refOf(b as Words), b as Words) });
-    if (what === "draft" && b.id < 0) { if (!this.box.change({ ...(b as { id: number; boards?: string[] }), ...(b.boards && { on: this.meant(this.box.about(b.id), b) as number[] | undefined }) })) throw refusal({ error: `${this.name} may have this already. You can change it once it’s there.` }); return {}; }
+    if (what === "draft" && b.id < 0) { const had = this.box.words(b.id); if (had && typeof b.text === "string") this.mustFit({ ...had, text: b.text }); if (!this.box.change({ ...(b as { id: number; boards?: string[] }), ...(b.boards && { on: this.meant(this.box.about(b.id), b) as number[] | undefined }) })) throw refusal({ error: `${this.name} may have this already. You can change it once it’s there.` }); return {}; }
     if (what === "draft" && b.boards) { const ref = [...this.views].find(([, v]) => v.comments.some(c => c.id === b.id))?.[0].split(" ")[0]; if (ref) return this.json(what, { ...b, on: this.meant(ref, b) }); }
     if (what === "send") return this.send(b as { design: string; to: [number, number][] });
     if (b.id < 0) throw refusal({ error: `This is on its way already. You can change it once ${this.name} is back.` });
@@ -67,9 +67,10 @@ export class Far implements Way {
   private wrote: string | null = null; private pens = new Set<() => void>(); private n = 0; private shownTo = new Map<string, number>();
   /** Which boards these are on the screen now. */
   private meant(ref: string, b: Pick<Words, "board" | "boards">): Words["on"] { const all = this.views.get(`${ref} `)?.boards, id = (slug?: string) => all?.find(x => x.slug === slug)?.id; if (!b.boards) return id(b.board?.split("/")[2]); const ids = b.boards.map(id); return ids.includes(undefined) ? undefined : (ids as number[]); }
+  private mustFit(b: Words) { if (!fits(b)) throw refusal({ error: "That is too long to send. Say it in two comments." }); }
   /** It shows at once. Whether the Mac fell asleep is only known after some seconds, and until then it would look lost. */
   private async comment(b: Words): Promise<unknown> {
-    if (!fits(b)) throw refusal({ error: "That is too long to send. Say it in two comments." }); const once = toText(random(16)), ref = refOf(b), had = (this.views.get(`${ref} `)?.comments ?? []).filter(c => c.msgs[0]?.text === b.text.trim()).map(c => c.id), s = this.box.add(b, once, { going: this.gone ? undefined : "asked", had }); if (this.gone) return {};
+    this.mustFit(b); const once = toText(random(16)), ref = refOf(b), had = (this.views.get(`${ref} `)?.comments ?? []).filter(c => c.msgs[0]?.text === b.text.trim()).map(c => c.id), s = this.box.add(b, once, { going: this.gone ? undefined : "asked", had }); if (this.gone) return {};
     this.wrote = `${ref} `; for (const f of [...this.pens]) f(); this.changed();
     // Once it is known, only the Mac says what is there: what is sent next goes by that.
     const known = () => { if (this.wrote === `${ref} ` && !this.box.asked(ref)) this.wrote = null; };
@@ -81,7 +82,8 @@ export class Far implements Way {
   /** Over the line while the Mac is there. Otherwise the relay keeps it, locked, and this phone needn't be there when the Mac is back. */
   private async send(b: { design: string; to: [number, number][] }): Promise<unknown> {
     if (this.line === "open" && b.to.every(([id]) => id > 0)) try { return await this.json("send", b); } catch (e) { if (!(e instanceof NoAnswer)) throw e; }
-    for (const to of this.box.apart(b.to, ([id]) => this.box.words(id))) { const p = this.box.parcel(b.design, to); this.box.sending(to, true); try { await this.guest.leave(p.b, p.id); } catch (e) { this.box.sending(to, false); throw e; } this.box.sent(to); } if (this.line === "open") void this.settle(); return {};
+    // All of them are held until the last has gone, or what goes along by itself meanwhile would take some away from here.
+    this.box.sending(b.to, true); try { for (const to of this.box.apart(b.to, ([id]) => this.box.words(id))) { const p = this.box.parcel(b.design, to); await this.guest.leave(p.b, p.id); this.box.sent(to); } } catch (e) { this.box.sending(b.to, false); throw e; } if (this.line === "open") void this.settle(); return {};
   }
   private flushing = false;
   /** The Mac is back. What wasn't sent goes there as it is, and what the relay kept is there already. */
@@ -89,13 +91,14 @@ export class Far implements Way {
     if (this.flushing) return; this.flushing = true;
     try {
       for (let first = true; this.line === "open"; first = false) {
-        const left = [...this.box.left().values()].map(s => s.filter(s => !this.box.isOut(s))).filter(s => s.length); if (!left.length && !first) break;
-        for (const s of left.flatMap(s => this.box.apart(s, s => s.body))) { const p = this.box.unsent(s); this.box.leaving(s); await this.guest.leave(p.b, p.id); this.box.leftIt(s); } await this.settle(); // What was written meanwhile goes after it.
+        const next = () => [...this.box.left().values()].map(s => s.filter(s => !this.box.isOut(s))).filter(s => s.length).flatMap(s => this.box.apart(s, s => s.body))[0]; let s = next(); if (!s && !first) break;
+        // What is still here can be changed or thrown away until it is its turn.
+        for (; s; s = next()) { const p = this.box.unsent(s); this.box.leaving(s); await this.guest.leave(p.b, p.id); this.box.leftIt(s); } await this.settle(); // What was written meanwhile goes after it.
       }
     } catch {} finally { this.flushing = false; }
   }
   /** Until the Mac shows them itself, they are shown from here. */
-  private async settle() { if (!this.box.empty) await wait(700); this.box.over(s => this.box.isOut(s)); this.changed(); }
+  private async settle() { if (!this.box.empty) await wait(700); this.box.over(s => this.box.isOut(s) && s.going !== "asked"); this.changed(); }
 
   hear(on: Heard) { this.ears.add(on); if (this.line === "open") on.change(); return () => { this.ears.delete(on); }; }
   watching(design: number) { this.guest.watch(design); }

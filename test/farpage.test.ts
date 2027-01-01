@@ -40,3 +40,14 @@ test("long comments go in as many pieces as the relay takes, and one that never 
   const q = phone(), ids: number[] = []; for (const t of all) ids.push(await add(q, t)); await q.far.api("send", { design: REF, to: ids.map(id => [id, 9]) }); expect(q.left.flatMap(l => l.b.say.map((s: any) => s.text))).toEqual(all); for (const l of q.left) expect(size(l)).toBeLessThan(62 * 1024);
   const r = phone(); await add(r, "\u5b57".repeat(19_000)); await expect(r.far.api("comment", { board: `${REF}/basket`, text: "\u{1f600}".repeat(20_000) })).rejects.toThrow("too long"); expect(JSON.parse(r.kept()!).said).toHaveLength(1);
 }, 10_000);
+test("a comment that the Mac wouldn't take is refused here, also when a draft grows to that", async () => {
+  const p = phone(), most = "a".repeat(20_000); await add(p, most); await expect(p.far.api("comment", { board: `${REF}/basket`, text: `${most}b` })).rejects.toThrow("too long"); const id = await add(p, "Red"); await expect(p.far.api("draft", { id, text: `${most}b` })).rejects.toThrow("too long"); await p.far.api("draft", { id, text: "Blue" }); p.open(); await Bun.sleep(900); expect(p.left.flatMap(l => l.b.say.map((s: any) => s.text))).toEqual([most, "Blue"]);
+}, 10_000);
+test("while one piece is being left, what is in the next can still be thrown away, and isn't left then", async () => {
+  const p = phone(), ids: number[] = []; for (const c of "abcd") ids.push(await add(p, c.repeat(18_000))); p.o.hold = true; p.open(); await Bun.sleep(20); expect(p.left).toHaveLength(1); await p.far.api("draft", { id: ids[3], delete: true }); p.o.hold = false; p.o.go(); await Bun.sleep(900); expect(p.left.flatMap(l => l.b.say.map((s: any) => s.text[0]))).toEqual(["a", "b", "c"]); expect(p.kept()).toBeNull();
+}, 10_000);
+test("what is sent while it is being left anyway goes to its agent, all of it", async () => {
+  const p = phone(), ids: number[] = []; for (const c of "abcd") ids.push(await add(p, c.repeat(18_000))); const { leave } = (p.far as any).guest, go: { sent: boolean; ok: () => void }[] = []; (p.far as any).guest.leave = async (b: any, no: string) => { await leave(b, no); await new Promise<void>(ok => go.push({ sent: b.say[0]?.to === 9, ok })); };
+  // All that goes along by itself has arrived, and is cleared away here, before the first of what is sent has.
+  p.open(); await Bun.sleep(20); const sent = p.far.api("send", { design: REF, to: ids.map(id => [id, 9]) }); for (let i = 0; i < 10; i++) { await Bun.sleep(10); for (const g of go.splice(0)) g.sent ? go.push(g) : g.ok(); } await Bun.sleep(900); for (let i = 0; i < 10; i++) { await Bun.sleep(10); for (const g of go.splice(0)) g.ok(); } await sent; for (const c of "abcd") expect(p.left.flatMap(l => l.b.say).some((s: any) => s.text[0] === c && s.to === 9), c).toBe(true);
+}, 10_000);

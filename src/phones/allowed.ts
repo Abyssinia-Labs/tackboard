@@ -4,7 +4,7 @@
  */
 import { UserError } from "../config";
 import type { Comment, Design, Rect, Store } from "../store";
-import { ASKS, type Ask, UNDOES } from "./list";
+import { ASKS, type Ask, MOST_WORDS, UNDOES } from "./list";
 import type { Numbers } from "./numbers";
 
 export const REFUSED = "Phones can open designs, use them, comment and send. Do this on the Mac.";
@@ -23,7 +23,6 @@ export type Service = {
   picture(name: string): Promise<{ path: string; type: string } | null>; image(name: string): { path: string; type: string } | null;
 };
 
-const MOST_WORDS = 20_000;
 const text = (x: unknown) => { const s = String(x ?? ""); if (s.length > MOST_WORDS) throw new UserError("That is too long to send."); return s; };
 const word = (x: unknown) => (typeof x === "string" && x.length <= 300 ? x : undefined), number = (x: unknown) => (Number.isFinite(x) ? x as number : undefined);
 const list = (x: unknown) => (Array.isArray(x) ? x.slice(0, 500) : undefined), names = (x: unknown) => list(x)?.flatMap(s => word(s) ?? []);
@@ -98,14 +97,14 @@ export function take(store: Store, b: Partial<Left>, before: Before, lose: (u: U
     if (!was || typeof was !== "object") continue; const raw = placed(store, was as With); const words = typeof raw.text === "string" ? raw.text.trim() : "", once = onceOf(raw); if (!words) continue; const goesTo = there(raw.to) ? raw.to : b.to;
     const had = once ? before.is(once) : null, is = had && store.get<Comment>("select * from comment where id=?", had.id);
     // What can't be put anywhere is shown to the person, once.
-    const shown = (u: Unplaced) => { if (!once || before.firstTime(`${once} ${new Bun.CryptoHasher("sha256").update(words).digest("hex")}`)) lose(u); }, late = (why: "deleted" | "late") => shown({ about: word(raw.design) ?? word(raw.board)?.split("/").slice(0, 2).join("/") ?? word(b.ref) ?? "", why, text: words.slice(0, MOST_WORDS) });
+    const shown = (u: Unplaced) => { if (!once || before.firstTime(`${once} ${new Bun.CryptoHasher("sha256").update(words).digest("hex")}`)) lose(u); }, late = (why: "deleted" | "late") => shown({ about: word(raw.design) ?? word(raw.board)?.split("/").slice(0, 2).join("/") ?? word(b.ref) ?? "", why, text: words });
     // It was thrown away, and stays so.
     if (once && (had ? !is : raw.gone)) { if (words !== had?.words) late("deleted"); continue; }
     if (once && !before.firstTime(once)) {
       if (!is) { late("late"); continue; } if (words !== had!.words && !store.messages(is.id).some(m => m.text === words)) late("late");
       if ((is.state === "waiting" || is.state === "note") && there(goesTo)) goes(store.get<Design>("select * from design where id=?", is.design_id)!, is.id, goesTo); continue;
     }
-    if (raw.away) { shown({ about: word(raw.design) ?? word(b.ref) ?? "", why: "away", text: words.slice(0, MOST_WORDS) }); continue; }
+    if (raw.away) { shown({ about: word(raw.design) ?? word(b.ref) ?? "", why: "away", text: words }); continue; }
     const c = said(() => comment(raw)), on = c?.boards ? null : at(raw.board), home = on ?? at(raw.design) ?? at(b.ref), away = home && store.archived(home.project.id, home.design.id), board = on?.board && !store.archived(on.project.id, on.design.id, on.board.id) ? on.board : null;
     const about = c && { text: c.text, to: null, state: c.note ? "note" as const : "waiting" as const }; let made: { id: number } | null = null;
     if (c && about && home && !away) {
@@ -113,7 +112,7 @@ export function take(store: Store, b: Partial<Left>, before: Before, lose: (u: U
       if (board) made = said(() => store.comment(design, board, { ...about, el: c.el, rect: c.el ? undefined : c.rect, trail: c.trail, built: c.built })) ?? said(() => store.comment(design, board, { ...about, rect: c.rect ?? { x: 0, y: 0, w: board.w, h: board.h } }));
       made ??= said(() => store.commentAll(design, store.boards(design.id).map(b => b.slug), about));
     }
-    if (!made) { shown({ about: home?.design.name ?? word(b.ref) ?? "", why: away ? "archived" : home ? "empty" : "gone", text: words.slice(0, MOST_WORDS) }); continue; }
+    if (!made) { shown({ about: home?.design.name ?? word(b.ref) ?? "", why: away ? "archived" : home ? "empty" : "gone", text: words }); continue; }
     if (raw.changed) late("late"); if (once) before.became(once, made.id, words); if (there(goesTo)) goes(home!.design, made.id, goesTo);
   }
   // One that was there already may have gone to another design with its board.

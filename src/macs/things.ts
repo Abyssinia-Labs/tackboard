@@ -24,7 +24,6 @@ export type Refs = {
   /** Null when it isn't here yet. It is looked for again later. */ soft(kind: Kind, gid: unknown): number | null;
   /** Of a board that is only what a move left for the closed versions, the board itself. */ leftOf(gid: unknown): number | null;
   /** A revision's number on its board. */ rev(gid: unknown): number | null;
-  /** The person had chosen other boards for it than its agent here was told. */ chosen(comment: number): void;
   /** What is known of one part of something. */ val(gid: string, part: string): any; /** The same by its number here. */ was(kind: Kind, id: unknown, part: string): any;
   /** The Mac a session is on, when it isn't this one. */ afar(session: number): string | null;
 };
@@ -175,15 +174,13 @@ export const THINGS: Record<Kind, Thing> = {
     put: (p, id, x) => {
       const design = x.l("design", p.on.design_id), its = p.on.board_id && x.val(p.on.board_id, "gone") === true ? x.leftOf(p.on.board_id) : null, board = its ?? (p.on.board_id ? x.l("board", p.on.board_id) : 0), rev = its === null ? x.rev(p.on.rev) : x.store.head(its).rev; if (p.on.rev && rev === null) throw new Missing(p.on.rev);
       const taken = x.store.get("select 1 from comment where design_id=? and n=? and id is not ?", design, p.n, id === null ? null : Number(id)), low = x.store.get<{ n: number }>("select min(n) n from comment where design_id=?", design)?.n ?? 0;
-      const was = id === null ? null : x.store.get<Row>("select * from comment where id=?", Number(id)), { phone, ...state } = p.state, done = (state.boards ?? []) as Row[]; if (p.about) state.boards = (p.about as Row[]).map(a => done.find(b => b.id === a.id) ?? { ...a, answer: null }); const now = unpack(state, x);
+      const was = id === null ? null : x.store.get<Row>("select * from comment where id=?", Number(id)), { phone, ...state } = p.state, done = (state.boards ?? []) as Row[]; if (p.about) state.boards = (p.about as Row[]).map(a => done.find(b => b.id === a.id) ?? { ...a, answer: null }); const now = unpack(state, x); /* One that was moved to another design isn't what it is about, until it is back. */ if (now.boards) now.boards = JSON.stringify(x.store.inDesign(design, JSON.parse(now.boards as string)));
       // Both Macs got it from a phone, and only one of them had its place. It is on a board, or about several, and never half of each.
       if (board) now.boards = null; else if (!now.boards) now.boards = x.store.aboutEvery(design);
       // What was being handed to its agent while this came isn't what it was any more, whatever the other Mac's clock says.
       if (was) now.updated = Object.keys(now).some(k => k !== "updated" && (now[k] ?? null) !== (was[k] ?? null)) ? Math.max(now.updated, was.updated + 1) : was.updated;
       const at = set(x, "comment", id, { ...((id === null || p.made.once) && { at: p.made.at }), ...p.on, ...now, design_id: design, board_id: board, rev: rev ?? 0, n: taken ? Math.min(0, low) - 1 : p.n });
       if (p.made.once) x.store.run("insert into had_comment(once,comment_id,words,at,asked) values(?1,?2,?5,?3,?4) on conflict do update set comment_id=?2, at=max(at,?3), asked=case when ?4=-1 then coalesce(asked,-1) else coalesce(?4,asked) end, words=case when ?5='' then words else ?5 end", p.made.once, Number(at), Math.max(p.made.at, Date.now()), phone === "first" ? now.asked_at : phone === "new" ? null : ASKED, p.words ?? "");
-      // Its agent here has read it, and on the other Mac the person had chosen other boards. One that left the design is nobody's choice.
-      if (was?.to_session && was.to_session === now.to_session && was.boards && now.boards && x.store.hasRead(Number(id), was.to_session)) { const ids = (s: unknown) => (json(s) as { id: number }[]).map(b => b.id), a = ids(was.boards), b = ids(now.boards), in_ = new Set(x.store.boards(design).map(b => b.id)); if (b.some(i => !a.includes(i)) || a.some(i => !b.includes(i) && in_.has(i))) x.chosen(Number(id)); }
       // Its agent here had it, and on another Mac it went to somebody else or was taken back. So the agent is told to leave it.
       if (was?.to_session && was.state !== "done" && was.state !== "kept" && (was.handed_at !== null || was.state === "working" || was.state === "asked" || x.store.hasRead(Number(id), was.to_session)) && now.state !== "done" && (now.to_session !== was.to_session || (now.withdrawn !== null && was.withdrawn === null) || now.state === "waiting") && !x.store.get("select 1 from afar where session_id=?", was.to_session)) x.store.run("insert or ignore into passed(comment_id,session_id,at) values(?,?,?)", Number(at), was.to_session, Date.now());
       if (!taken) x.store.run("update design set next_comment=max(next_comment,?) where id=?", p.n + 1, design); return at;
