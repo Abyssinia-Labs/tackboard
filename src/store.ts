@@ -143,7 +143,7 @@ create table if not exists last_id(kind text primary key, n integer not null) wi
 ${["project", "design", "board", "session", "variant", "build", "decision", "comment", "msg"].map(t => `create trigger if not exists last_${t} after delete on ${t} begin insert into last_id values('${t}', old.id) on conflict(kind) do update set n=max(n, excluded.n); end;`).join("\n")}
 `;
 /** Columns that came later. They may be empty, so an older build can still write to the same file. */
-const ADDED = [["had_comment", "asked", "integer"], ["had_comment", "as_said", "text"], ["comment", "asked_rev", "integer"], ["comment", "asked_at", "integer"], ["comment", "trail", "text"], ["comment", "built", "text"], ["comment", "undo_to", "text"], ["comment", "withdrawn", "integer"], ["comment", "boards", "text"], ["comment", "review", "integer"], ["page", "undo_to", "text"], ["page", "differs", "text"], ["page", "sample", "integer"],
+const ADDED = [["had_comment", "asked", "integer"], ["had_comment", "own", "integer"], ["comment", "asked_rev", "integer"], ["comment", "asked_at", "integer"], ["comment", "trail", "text"], ["comment", "built", "text"], ["comment", "undo_to", "text"], ["comment", "withdrawn", "integer"], ["comment", "boards", "text"], ["comment", "review", "integer"], ["page", "undo_to", "text"], ["page", "differs", "text"], ["page", "sample", "integer"],
   ["design", "about", "text"], ["design", "done", "integer"], ["design", "reopened", "integer"], ["board", "look", "integer"], ["board", "look_yours", "integer"], ["board", "why", "text"]] as const;
 /** Not archived itself. What it is in can still be. */
 const here = (kind: Kind, id: string) => `${id} not in (select id from tidy where kind='${kind}' and away is not null)`;
@@ -1144,7 +1144,7 @@ export class Store {
     if (a.boards && reply) throw new UserError("That is a reply to an agent, so it stays about the same boards.");
     if (a.note && reply) throw new UserError("That is a reply to an agent, so it can’t be a note.");
     if (a.text !== undefined) { if (!a.text.trim()) throw new UserError("The comment is empty."); const ms = this.messages(c.id); if (!ms.length) throw new UserError("Its words are still on their way from your other Mac. Try again in a moment."); this.run("update msg set text=? where id=?", a.text.trim(), ms[this.lastWords(ms, reply)]!.id); }
-    this.put(c, { ...(a.to !== undefined ? { to_session: a.to } : {}), ...(a.note !== undefined ? { state: a.note ? "note" as const : "waiting" as const } : {}), ...(a.boards && c.boards ? this.aboutAll({ id: c.design_id }, a.boards) : {}) });
+    this.put(c, { ...(a.to !== undefined ? { to_session: a.to } : {}), ...(a.note !== undefined ? { state: a.note ? "note" as const : "waiting" as const } : {}), ...(a.boards && c.boards ? this.aboutAll({ id: c.design_id }, a.boards) : {}) }); /* What a phone said of it isn't what counts any more, whichever Mac hears it again. */ if (a.boards || a.note !== undefined) this.run("update had_comment set own=1 where comment_id=? and at>=?", c.id, c.at);
     if (a.note === true && c.state === "waiting") this.unlooked(c); else if (a.note === false) this.looked(c);
   }
   /** The person's last words go, and the comment is as it was before them. */
@@ -1233,7 +1233,7 @@ export class Store {
   /** An agent was told about these, as they were then. One that was replied to since has to be told again. If it was taken back meanwhile or somebody else has it by now, the agent has to hear that. */
   handed(told: Told[], /** What they said then, if that was a while ago. */ said?: Map<number, Msg[]>) {
     for (const t of told) {
-      const had = said?.get(t.id), now = had && new Set(this.messages(t.id).map(m => m.id)); if (t.to_session) for (const m of had ?? []) if (now!.has(m.id)) this.run("insert or replace into given values(?,?,?,?)", m.id, t.to_session, t.id, m.text);
+      const had = said?.get(t.id), now = had && new Set(this.messages(t.id).map(m => m.id)); if (t.to_session) for (const m of had ?? []) if (now!.has(m.id) && /* It may have asked for them meanwhile, and got other words. */ this.get<{ text: string }>("select text from given where msg_id=? and session_id=?", m.id, t.to_session)?.text !== this.get<{ text: string }>("select text from msg where id=?", m.id)!.text) this.run("insert or replace into given values(?,?,?,?)", m.id, t.to_session, t.id, m.text);
       const c = this.get<Comment>("select * from comment where id=?", t.id); if (!c || !t.to_session) continue;
       if (c.withdrawn !== null || c.state === "waiting") this.pass(c.id, t.to_session);
       else if (c.to_session !== t.to_session) { if (c.state !== "kept") this.pass(c.id, t.to_session); }

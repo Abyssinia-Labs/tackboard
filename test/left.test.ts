@@ -87,11 +87,11 @@ test("without any place its words are kept for the person, and the others are ta
 });
 /** What a phone does while the Mac is there, and the Mac's answer never reaches it. */
 const taken = async (text: string) => { const x = await Studio.up(); const p = await x.connect(), once = toText(random(16)), say = { board: `${x.at}/basket`, el: "e1", text, once }; await p.ask("comment", { ...say, to: null, send: false }); const v = await x.get(`design?ref=${x.at}`), id = v.comments[0].id; return { x, p, say, id, to: v.sessions[0].id as number, now: async () => (await x.get(`design?ref=${x.at}`)).comments.map((c: { id: number; state: string; msgs: { text: string }[] }) => [c.id, c.state, c.msgs[0]!.text]) }; };
-test("one the Mac took just before it fell asleep is still sent, once, with the words it has on the phone by then", async () => {
+test("one the Mac took just before it fell asleep is still sent, once, and other words are shown to the person", async () => {
   const t = await taken("Rounder"), leave = (text: string, to: number | null) => t.p.guest.leave({ at: Date.now(), ref: t.x.at, to: null, say: [{ ...t.say, text, to }], send: [] });
   try {
-    await leave("Rounder", null); await leave("Rounder buns", null); await until(async () => (await t.now())[0][2] === "Rounder buns"); expect(await t.now()).toEqual([[t.id, "waiting", "Rounder buns"]]);
-    await leave("Rounder buns", t.to); await until(async () => (await t.now())[0][1] === "sent"); await leave("Too late", t.to); await Bun.sleep(300); expect(await t.now()).toEqual([[t.id, "sent", "Rounder buns"]]);
+    await leave("Rounder", null); expect(await t.now()).toEqual([[t.id, "waiting", "Rounder"]]);
+    await leave("Rounder", t.to); await until(async () => (await t.now())[0][1] === "sent"); /* A page from before this lets it be changed meanwhile. */ await leave("Too late", t.to); await until(async () => (await t.x.get("phones")).unplaced.length === 1); expect(await t.now()).toEqual([[t.id, "sent", "Rounder"]]); expect((await t.x.get("phones")).unplaced).toMatchObject([{ why: "late", text: "Too late" }]);
   } finally { await t.x.end(); }
 }, 20_000);
 test("words that were changed on the Mac meanwhile stay", async () => {

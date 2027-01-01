@@ -14,7 +14,7 @@ import type { Edit } from "../html";
 import { index } from "../html";
 import { type Comment, type Store, secondOf, slugOf } from "../store";
 import { type Beside, type Side, join, later, whole } from "./join";
-import { KINDS, type Kind, Missing, type Parts, type Refs, type Row, THINGS, WATCHED, fromPhone, isTemporary, saidAt } from "./things";
+import { KINDS, type Kind, Missing, type Parts, type Refs, type Row, THINGS, WATCHED, fromPhone, isTemporary } from "./things";
 
 export type Stamp = { mac: string; n: number; clock: number; /** How far it had heard of the others. */ seen: Record<string, number> };
 export type Part = Stamp & { gid: string; kind: string; part: string; /** As JSON. */ val: string; design: string | null; project: string | null };
@@ -98,7 +98,7 @@ export class Shared implements Refs {
     const look = (d: number, n?: number) => store.boards(d, n).map(b => `${b.slug} ${b.hash}`).sort(); for (const d of store.all<{ id: number }>("select id from design")) { const g = this.g("design", d.id)!; if (!was || this.val(g, "like") === null) this.stamp(g, "design", "like", JSON.stringify(hash(...look(d.id), ...store.versions(d.id).filter(v => v.closed_at !== null).map(v => JSON.stringify([v.n, v.name, look(d.id, v.n)])))), was ? undefined : 0); }
     store.run("delete from dirty"); this.write("n", this.n); this.cut = null;
   }
-  /** What the phone brought here as well, while something another Mac said of it still waited for the rest, and whether its words are newer. */ private readonly twice = new Map<string, boolean>(); /** Of these, what is made again of what is known. */ private readonly met = new Map<string, Kind>();
+  /** What the phone brought here as well, while something another Mac said of it still waited for the rest, and whether its words are needed. */ private readonly twice = new Map<string, boolean>(); /** Of these, what is made again of what is known. */ private readonly met = new Map<string, Kind>();
   /** What is different only by the way it is read, such as what points at something that is gone. */ private skip: Map<string, string> | null = null;
   private resume() {
     this.look(); this.stopped = false; this.watch(); this.store.last = () => this.flush(); this.store.undone = () => { this.cut = null; this.own = []; this.both = []; this.went.clear(); this.again = []; this.changed.clear(); this.mixed.clear(); this.onUndone(); if (this.read("me")) this.look(); else { this.stopped = true; this.store.last = null; this.store.tail = ""; } };
@@ -190,9 +190,9 @@ export class Shared implements Refs {
   /** A comment from a phone was thrown away, on any Mac. */
   isGone(once: string): boolean { return !this.stopped && this.val(hash("comment", "phone", once), "gone") === true; }
   /** And with the words that the phone has. */
-  thrown(once: string, words: string, at: number): boolean { const gid = hash("comment", "phone", once); return this.val(gid, "gone") === true && (this.val(gid, "words") === words || at < saidAt(this.val(gid, "said"))); }
+  thrown(once: string, words: string): boolean { const gid = hash("comment", "phone", once); return this.val(gid, "gone") === true && this.val(gid, "words") === words; }
   /** Somebody changed it on another Mac, which this one knows before it has the comment itself. That stays, whatever the phone says now that is new. */
-  isChanged(once: string, words: string, at: number): boolean { if (this.stopped) return false; const gid = hash("comment", "phone", once), was = this.val(gid, "words"), text = this.val(hash("msg", "phone", once), "text"); return text !== undefined && ![text, was].includes(words) && text !== was && at >= saidAt(this.val(gid, "said")); }
+  isChanged(once: string, words: string): boolean { if (this.stopped) return false; const text = this.val(hash("msg", "phone", once), "text"); return typeof text === "string" && ![text, this.val(hash("comment", "phone", once), "words")].includes(words); }
   private nameOf(kind: Kind, p: Parts): string | null { const v = p.made ?? p.is; return OF[kind] && v ? hash(kind, ...OF[kind].map(k => (typeof v[k] === "string" && k !== "slug" ? this.is(v[k]) : v[k]))) : null; }
   /** Everything that was said in a comment, as far as it is known, and whether it is here. */
   private sayings(comment: string) { return this.store.all<{ gid: string }>("select gid from part where kind='msg' and part='made' and instr(val, ?)>0", comment).map(m => ({ gid: m.gid, p: this.parts(m.gid), here: !!this.store.get("select 1 from gid g join msg m on m.id=cast(g.id as integer) where g.kind='msg' and g.gid=?", m.gid) })); }
@@ -203,8 +203,8 @@ export class Shared implements Refs {
   /** A comment that was deleted is there again. It is the one it was, with the same words, also if it was brought back on another Mac as well. */
   private isBack(decision: number, comment: number, msgs: number[]) {
     const d = this.known("decision", decision); if (!d) return; const gid = this.val(d, "data")?.is?.comment?.id ?? /* It was gone before the Macs met. */ hash("back", d); if (this.val(gid, "gone") === false) return; this.store.run("delete from gid where kind='comment' and gid=? and id<>?", gid, String(comment));
-    this.know("comment", String(comment), gid); const had = this.sayings(gid).filter(m => !m.here);
-    msgs.forEach((m, i) => { const r = this.store.get<Row>("select at, text from msg where id=?", m)!, j = had.findIndex(h => h.p.made.at === r.at && h.p.text === r.text), was = j < 0 ? hash("back", gid, i) : had.splice(j, 1)[0]!.gid; this.store.run("delete from gid where kind='msg' and gid=?", was); this.know("msg", String(m), was); });
+    this.know("comment", String(comment), gid); const had = this.sayings(gid).filter(m => !m.here), once = this.val(gid, "made")?.once, phones = once ? hash("msg", "phone", once) : null;
+    msgs.forEach((m, i) => { const r = this.store.get<Row>("select at, text from msg where id=?", m)!, same = had.findIndex(h => h.p.made.at === r.at && h.p.text === r.text), /* Each Mac that a phone left it with has its own time for it. */ j = same < 0 && i === 0 ? had.findIndex(h => h.gid === phones) : same, was = j < 0 ? hash("back", gid, i) : had.splice(j, 1)[0]!.gid; this.store.run("delete from gid where kind='msg' and gid=?", was); this.know("msg", String(m), was); });
     // What another Mac said in it since, or brought back, can take its place now.
     for (const m of had) if (m.p.gone !== true) this.met.set(m.gid, "msg");
   }
@@ -300,9 +300,9 @@ export class Shared implements Refs {
   }
   /** Something of it was heard here already, so what the phone brings is no change of that. */
   private meet(gid: string, kind: Kind, r: Row) {
-    const c = kind === "comment" ? r as { id: number; at: number } : this.store.get<{ id: number; at: number }>("select id, at from comment where id=?", r.comment_id)!, { once, words, as_said } = fromPhone(this.store, c)!, was = this.val(hash("comment", "phone", once), "words"), text = this.val(hash("msg", "phone", once), "text");
-    // As when it comes to the same Mac again: they are newer if the phone has others, and nobody changed them here.
-    this.twice.set(gid, this.twice.get(hash("comment", "phone", once)) ?? (text === undefined || (words !== was && text === was && saidAt(as_said) >= saidAt(this.val(hash("comment", "phone", once), "said"))))); this.met.set(gid, kind);
+    const c = kind === "comment" ? r as { id: number; at: number } : this.store.get<{ id: number; at: number }>("select id, at from comment where id=?", r.comment_id)!, { once } = fromPhone(this.store, c)!;
+    // Only its words may be needed, if those haven't arrived.
+    this.twice.set(gid, this.twice.get(hash("comment", "phone", once)) ?? this.val(hash("msg", "phone", once), "text") === undefined); this.met.set(gid, kind);
   }
   /** It was heard of, and isn't here yet. */
   private missing(x: unknown): boolean { return typeof x === "string" && /^[\w-]{22}$/.test(x) && this.val(this.is(x), "gone") !== true && !this.store.get("select 1 from gid where gid=?", this.is(x)); }
@@ -326,7 +326,7 @@ export class Shared implements Refs {
     const top = Math.min(this.had[mac] ?? 0, cap); if (top <= from) return null; const parts: Part[] = [], cut = this.cuts(); let size = 0, to = top;
     // In pages, because a read that is broken off halfway stays open.
     for (let at = from, page: (Part & { seen: string })[]; to === top && (page = this.store.all("select * from part where mac=? and n>? and n<=? order by n limit 200", mac, at, top)).length; at = page.at(-1)!.n)
-      for (const p of page) { if (cut.size && ((p.project && p.part !== "only" && cut.has(p.project)) || (p.kind === "session" && p.part === "is" && this.hidden(p.gid) && (p.val = JSON.stringify({ task: null, folder: null })) === ""))) continue; if (size > most) { to = parts.at(-1)!.n; break; } size += p.val.length + 120 + more(p); parts.push({ ...p, seen: JSON.parse(p.seen) }); }
+      for (const p of page) { if (cut.size && ((p.project && p.part !== "only" && cut.has(p.project)) || (p.kind === "session" && p.part === "is" && this.hidden(p.gid) && (p.val = JSON.stringify({ task: null, folder: null })) === ""))) continue; if (size > most && !(/* What went with a comment goes with it: halfway, the other one can't tell why it is gone. */ p.kind === "msg" && p.part === "gone" && parts.at(-1)!.part === "gone")) { to = parts.at(-1)!.n; break; } size += p.val.length + 120 + more(p); parts.push({ ...p, seen: JSON.parse(p.seen) }); }
     const eras = this.eras(mac).filter(([, n]) => n < to), at = eras.findLastIndex(([, n]) => n < from); return { mac, from, to, parts, ...(to < (this.had[mac] ?? 0) && { more: true as const }), ...(eras.length && { /* A few more, so there is one that both know. */ eras: eras.slice(Math.max(0, at - 5)) }) };
   }
 
@@ -340,7 +340,7 @@ export class Shared implements Refs {
     if (b.mac === this.me.id) return false; const eras = erasOf(b.eras), fork = this.fork(Math.min(this.seen[b.mac] ?? 0, b.to), eras, b.mac); if (fork !== null) this.split(b.mac, fork);
     if (b.from > (this.seen[b.mac] ?? 0)) return false; if (b.to <= (this.seen[b.mac] ?? 0)) return true;
     for (const [id, n] of eras) this.store.run("insert or ignore into era values(?,?,?)", b.mac, id, n);
-    this.stamps(); this.phrases = this.phrasesOf(b.parts); this.lost = []; this.stands = []; this.partly = b.more === true; const touched = new Map<string, string>(); for (const p of b.parts) { if (this.accept(p)) touched.set(p.gid, p.kind); if (!known(p.kind)) this.odd = true; }
+    this.stamps(); this.lost = []; this.stands = []; this.partly = b.more === true; const touched = new Map<string, string>(); for (const p of b.parts) { if (this.accept(p)) touched.set(p.gid, p.kind); if (!known(p.kind)) this.odd = true; }
     this.before = this.seen; this.seen = { ...this.seen, [b.mac]: b.to }; this.store.run("insert into had values(?1,?2) on conflict do update set n=?2", b.mac, b.to);
     // What stands though it wasn't the last is said again, by one that knew both. Or a third Mac, or this other one meanwhile, could choose something else.
     for (const p of this.stands) if (this.store.get<{ val: string }>("select val from part where gid=? and part=?", p.gid, p.part)!.val === p.val) this.stamp(p.gid, p.kind, p.part, p.val); this.stands = [];
@@ -392,8 +392,14 @@ export class Shared implements Refs {
     if (!revs.some(r => JSON.parse(r.made.val).hash && r.gone?.val !== "true" && !after(gone, r.made) && !after(r.made, gone))) return;
     this.stamp(board, "board", "gone", "false"); touched.set(board, "board"); for (const r of revs) { if (r.gone?.val === "true" && r.gone.mac === gone.mac) this.stamp(r.gid, "rev", "gone", "false"); touched.set(r.gid, "rev"); }
   }
+  /** A phone left it with both, and nobody did anything with it on the Mac that didn't throw it away. So nobody went on with it. */
+  private onlySaid(comment: string): boolean {
+    const words = this.val(comment, "words"), all = (gid: string, part: string) => [this.val(gid, part), ...this.lost.filter(p => p.gid === gid && p.part === part).map(p => JSON.parse(p.val))].filter(x => x !== undefined), said = this.store.all<{ gid: string }>("select gid from part where kind='msg' and part='made' and instr(val, ?)>0", comment);
+    return typeof words === "string" && this.val(comment, "gone") === true && all(comment, "state").every(s => s?.phone === "new" && !s.own) && said.every(m => all(m.gid, "text").every(t => t === words));
+  }
   /** One of them threw a comment or a message away, and the other went on with it before it heard. Then it is still wanted, as with what is on a board. */
   private goesOn(comment: string, touched: Map<string, string>) {
+    if (this.onlySaid(comment)) return;
     const { store } = this, of = (gid: string) => store.all<Part & { seen: string }>("select * from part where gid=?", gid).map((p): Part => ({ ...p, seen: JSON.parse(p.seen) })), end = (ps: Part[]) => ps.find(p => p.part === "gone" && p.val === "true"), apart = (gone: Part) => (p: Part) => !after(gone, p) && !after(p, gone);
     const said = store.all<{ gid: string }>("select gid from part where kind='msg' and part='made' and instr(val, ?)>0", comment).map(m => ({ gid: m.gid, ps: [...of(m.gid), ...this.lost.filter(p => p.gid === m.gid)] })), words = said.map(m => ({ ...m, gone: end(m.ps), ps: m.ps.filter(p => p.part !== "gone") })), its = [...of(comment), ...this.lost.filter(p => p.gid === comment)], gone = end(of(comment)), back = !!gone && [...its.filter(p => p.part === "state"), ...words.flatMap(m => m.ps)].some(apart(gone));
     if (back) { this.stamp(comment, "comment", "gone", "false"); touched.set(comment, "comment"); for (const m of words) touched.set(m.gid, "msg"); }
@@ -409,28 +415,28 @@ export class Shared implements Refs {
   }
   /** One of them gave it to somebody at that moment, and that isn't what stands. The Mac where that was done may have taken the round that stands, and hands it to nobody. So it is a new one, the same on every Mac, and another one for another clash. */
   private round(stands: Part, other: Part): Part | null {
-    const s = JSON.parse(stands.val), o = JSON.parse(other.val); if (s.state !== "sent" || s.handed_at !== null || s.phone === "first" || !o.asked_at || (s.asked_at === o.asked_at && /* Or both gave it away in the same moment, each to another one. */ this.agentOf(s) === this.agentOf(o))) return null; return { ...stands, val: JSON.stringify({ ...s, asked_at: Math.max(s.asked_at ?? 0, o.asked_at) + 1 + secondOf([stands.val, other.val].sort().join()) }) };
+    const s = JSON.parse(stands.val), o = JSON.parse(other.val);
+    // The phone sent it through one Mac, and on the other the person had changed which boards it is about.
+    if (s.phone === "first" && !s.own && s.state === "sent" && s.handed_at === null && o.phone === "new" && o.own && o.boards) return { ...stands, val: JSON.stringify({ ...s, boards: o.boards, own: true }) };
+    if (s.state !== "sent" || s.handed_at !== null || s.phone === "first" || !o.asked_at || (s.asked_at === o.asked_at && /* Or both gave it away in the same moment, each to another one. */ this.agentOf(s) === this.agentOf(o))) return null; return { ...stands, val: JSON.stringify({ ...s, asked_at: Math.max(s.asked_at ?? 0, o.asked_at) + 1 + secondOf([stands.val, other.val].sort().join()) }) };
   }
   private agentOf(state: { to_session: unknown }) { return typeof state.to_session === "string" ? this.is(state.to_session) : null; }
-  /** What a phone said of a comment, here and in what just came: the words, and when by its clock. */
-  private phrases = new Map<string, Record<"here" | "its", { words: unknown; at: number }>>();
-  private phrasesOf(ps: Part[]) { const val = (gid: string, part: string) => { const p = ps.find(p => p.gid === gid && p.part === part); return p ? JSON.parse(p.val) : this.val(gid, part); }; return new Map(ps.filter(p => p.kind === "comment" && p.part === "said").map(({ gid }) => [gid, { here: { words: this.val(gid, "words"), at: saidAt(this.val(gid, "said")) }, its: { words: val(gid, "words"), at: saidAt(val(gid, "said")) } }])); }
+  /** Comments that a phone said in two ways. */ private readonly twoWays = new Set<string>();
   /** Both changed it while neither knew. Null: the later one wins. */
   private wins(p: Part, here: Part): boolean | null {
     const a = JSON.parse(p.val), b = JSON.parse(here.val), its = later({ clock: p.clock, id: p.mac }, { clock: here.clock, id: here.mac });
-    if (p.kind === "comment" && p.part === "state") { const rank = (s: any) => (!s.phone || s.undo_to !== null || s.withdrawn !== null ? 2 : (s.state === "waiting" || s.state === "note") && s.phone === "new" ? 0 : s.phone === "first" && s.state === "sent" && s.handed_at === null ? 1 : 2);
-      // It said two things, one to each: what it said last counts. Said at once, what a Mac made of it since does.
-      if (rank(a) === rank(b) && rank(a) < 2 && a.said && b.said && a.said !== b.said) return a.said > b.said; if (rank(a) === 0 && rank(b) === 0 && a.state !== b.state) return a.state === "note";
+    if (p.kind === "comment" && p.part === "state") { const rank = (s: any) => (!s.phone || s.undo_to !== null || s.withdrawn !== null ? 3 : s.phone === "new" && (s.state === "waiting" || s.state === "note") ? (!s.own ? 0 : s.state === "note" ? 3 : 1) : s.phone === "first" && s.state === "sent" && s.handed_at === null ? 2 : 3);
       // A phone gave the same comment to both. What one of them did with it already counts.
       if (rank(a) !== rank(b)) return rank(a) > rank(b); const has = (s: any) => ["sent", "working", "asked", "done"].includes(s.state) && (s.state !== "sent" || s.handed_at !== null); if (a.to_session === b.to_session && [a, b].every(s => (has(s) || s.state === "sent") && s.undo_to === null) && has(a) !== has(b)) return has(a);
       const person = (s: any) => ["note", "waiting", "kept"].includes(s.state) || (s.state === "sent" && s.handed_at === null); return person(a) === person(b) ? null : person(a); }
-    if (p.kind === "comment" && p.part === "said" && saidAt(a) !== saidAt(b)) return saidAt(a) > saidAt(b);
     // A phone gave it to both, and only one of them had its place.
     if (p.kind === "comment" && p.part === "on" && (a.board_id === null) !== (b.board_id === null) && this.val(this.is(a.board_id ?? b.board_id), "gone") !== true) return a.board_id !== null;
     if (p.kind === "variant" && p.part === "state" && a !== "open" && b !== "open") { this.again.push(p.gid); return a === "taken"; }
     if (p.kind === "variant" && p.part === "state") return a !== "open";
-    // The same two things, as the words that they were.
-    if ((p.kind === "msg" && p.part === "text") || (p.kind === "comment" && p.part === "words")) { const x = this.phrases.get(p.kind === "comment" ? p.gid : this.is(String(this.val(p.gid, "made")?.comment ?? ""))); if (x?.here.at && x.its.at && x.here.at !== x.its.at && a === x.its.words && b === x.here.words) return x.its.at > x.here.at; }
+    // A phone that still has an older page open said it in other words to each. Both are kept.
+    if (p.kind === "comment" && p.part === "words") { this.twoWays.add(p.gid); return null; }
+    // As the phone said it is no change. What a person made of it on the other Mac is.
+    if (p.kind === "msg" && p.part === "text") { const c = this.is(String(this.val(p.gid, "made")?.comment ?? "")), w = this.val(c, "words"); if (typeof w === "string" && !this.twoWays.has(c) && p.gid === hash("msg", "phone", this.val(c, "made")?.once) && (a === w) !== (b === w)) return b === w; }
     // Two versions that an older build closed under one number, or two people's words in one place: both are kept.
     if ((p.kind === "version" && p.part === "closed" && a && b) || (p.kind === "msg" && p.part === "text")) { this.both.push(its ? here : p); return its; }
     if (p.part === "seen") return a === true; return null;

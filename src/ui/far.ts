@@ -56,7 +56,7 @@ export class Far implements Way {
       return here();
     }
     if (what === "comment") return this.comment({ ...(b as Words), on: this.meant(refOf(b as Words), b as Words) });
-    if (what === "draft" && b.id < 0) { if (!this.box.change({ ...(b as { id: number; boards?: string[] }), ...(b.boards && { on: this.meant(this.box.about(b.id), b) as number[] | undefined }) })) throw refusal({ error: "This is on its way already." }); return {}; }
+    if (what === "draft" && b.id < 0) { if (!this.box.change({ ...(b as { id: number; boards?: string[] }), ...(b.boards && { on: this.meant(this.box.about(b.id), b) as number[] | undefined }) })) throw refusal({ error: `${this.name} may have this already. You can change it once it’s there.` }); return {}; }
     if (what === "draft" && b.boards) { const ref = [...this.views].find(([, v]) => v.comments.some(c => c.id === b.id))?.[0].split(" ")[0]; if (ref) return this.json(what, { ...b, on: this.meant(ref, b) }); }
     if (what === "send") return this.send(b as { design: string; to: [number, number][] });
     if (b.id < 0) throw refusal({ error: `This is on its way already. You can change it once ${this.name} is back.` });
@@ -90,7 +90,7 @@ export class Far implements Way {
     try {
       for (let first = true; this.line === "open"; first = false) {
         const left = [...this.box.left().values()].map(s => s.filter(s => !this.box.isOut(s))).filter(s => s.length); if (!left.length && !first) break;
-        for (const s of left) { const p = this.box.unsent(s); this.box.leaving(s); try { await this.guest.leave(p.b, p.id); } catch (e) { this.box.leftIt(s, false); throw e; } this.box.leftIt(s, true); } await this.settle(); // What was changed meanwhile goes after it.
+        for (const s of left) { const p = this.box.unsent(s); this.box.leaving(s); await this.guest.leave(p.b, p.id); this.box.leftIt(s); } await this.settle(); // What was written meanwhile goes after it.
       }
     } catch {} finally { this.flushing = false; }
   }

@@ -88,8 +88,8 @@ export class Book {
   /** Runs inside the change that it is part of. False: it was here before. */
   firstTime(mail: string): boolean { this.run("delete from had_mail where at<?", Date.now() - 2 * MAIL_AGE); if (this.had(mail)) return false; this.run("insert into had_mail values(?,?)", mail, Date.now()); return true; }
 
-  /** Which comment something with this number became, and with which words, for when more is said about it by that number. `as`: which boards it was about, and whether it was a note, as the phone said it. */
-  became(once: string, comment: number, words: string, as: string | null = null) { this.run("delete from had_comment where at<?", Date.now() - 2 * MAIL_AGE); this.run("insert into had_comment(once, comment_id, words, at, as_said) values(?1,?2,?3,?4,?5) on conflict do update set comment_id=?2, words=?3, at=?4, as_said=coalesce(?5,as_said)", once, comment, words, Date.now(), as); }
+  /** Which comment something with this number became, and with which words, for when more is said about it by that number. */
+  became(once: string, comment: number, words: string) { this.run("delete from had_comment where at<?", Date.now() - 2 * MAIL_AGE); this.run("insert into had_comment(once, comment_id, words, at) values(?1,?2,?3,?4) on conflict do update set comment_id=?2, words=?3, at=?4", once, comment, words, Date.now()); }
   is(once: string): { id: number; words: string } | null { return this.store.get<{ id: number; words: string }>("select comment_id id, words from had_comment where once=?", once); }
 
   /** What was said on a phone and found no place here. It is kept until the person has seen it. */

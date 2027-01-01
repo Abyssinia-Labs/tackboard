@@ -299,7 +299,7 @@ function Design() {
   };
   const openOne = (c: Comment) => {
     const at = v.boards.find(b => b.id === c.board_id)?.slug, here = c.boards ? overall : shown.some(b => b.id === c.board_id), go_ = () => { if (!here) go({ board: c.boards ? null : at, part: null, versions: false, version: null }); };
-    if (c.going) { setHot(c.id); say("This is on its way. You can change it once it is there."); return; }
+    if (c.going || c.fixed) { setHot(c.id); say(c.going ? "This is on its way. You can change it once it is there." : "Your Mac may have this already. You can change it once it’s there."); return; }
     if (c.state !== "waiting" && c.state !== "note") { want({ id: c.id }); setHot(c.id); if (!c.boards && live) go({ board: at, part: null }); else if (here) { if (hidden) reveal(); } else go_(); return; }
     // It is open already, so it stays as you changed it.
     if (here && (c.boards ? saying?.edit === c.id : edit?.id === c.id)) { document.querySelector<HTMLElement>(c.boards ? ".give textarea" : ".pop textarea")?.focus(); return; }
