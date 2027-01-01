@@ -12,7 +12,7 @@ import type { Macs } from "../src/macs/macs";
 import { Reach } from "../src/macs/reach";
 import { browser, hasChrome } from "./browser";
 import { Agent, Service } from "./helper";
-import { building } from "../src/ui/built";
+import { building, madeOf } from "../src/ui/built";
 import { Mac, meet } from "./macs";
 
 const FAKE = join(import.meta.dir, "fake-t3.sh"), HOOK = join(import.meta.dir, "..", "hooks", "claude.sh"), THREAD = "11111111-aaaa-4bbb-8ccc-000000000001", OTHER = "11111111-aaaa-4bbb-8ccc-000000000002", DAY = 864e5;
@@ -162,12 +162,18 @@ describe("who gets it, and when", () => {
       await s.tx(() => s.handOver(d, { boards: ["pay"], to: one.id, note: "" })); await until(() => t3.sent.length === 3); expect(t3.sent[2]).not.toContain("Emerald"); // It had that.
     }
   });
+  test("what goes along says whose it was, and stays apart from what is said since, also after another hand-over was undone", async () => {
+    await v.inThread(two.id, IN(2000, OTHER)); const go = (to: number, note: string) => s.tx(() => s.handOver(d, { boards: ["pay"], to, note })), got = async (n: number) => { await until(() => t3.sent.length === n && s.page(b.id)!.handed_at); return t3.sent.at(-1)!; }; await go(one.id, ""); await got(1); await s.tx(() => s.built(d, b, one.id, { state: "question", text: "Which green?" } as any));
+    t3.up = false; await s.tx(() => s.answerPage(b, "Emerald")); await go(two.id, "Use /checkout only"); await go(one.id, "Or not"); await s.tx(() => s.callOff(d)); const shown = { ...s.view(d).pages[0]! }, here = { sessions: [{ ...who(two), failed: null, now: true, held: null }] } as any; expect(madeOf(here, shown)).toBe("sent"); t3.up = true;
+    const text = await got(2); expect(t3.to[1]).toBe(OTHER); for (const x of ["handed you a design to build", "They said: Use /checkout only", "Another agent: Which green?\nThe person: Emerald"]) expect(text).toContain(x);
+    await s.tx(() => s.built(d, b, two.id, { state: "question", text: "And the edge?" } as any)); await s.tx(() => s.answerPage(b, "Round")); const next = await got(3); expect(next).toContain("The person answered what you asked"); expect(next).toContain("Another agent: Which green?\nThe person: Emerald\nYou: And the edge?\nThe person: Round");
+  });
   test("a page that is handed over again and called off before it goes out doesn't stop its agent", async () => {
     const go = () => s.tx(() => s.handOver(d, { boards: ["pay"], to: one.id, note: "" })); await go(); await until(() => s.page(b.id)!.handed_at); await s.tx(() => s.built(d, b, one.id, { state: "question", text: "Which green?" } as any)); t3.not = "unsure"; await s.tx(() => s.answerPage(b, "Emerald")); await until(() => s.maybes(one.id).length); t3.at = { is: "busy" }; await go(); expect((await s.tx(() => s.callOff(d))).told).toBe(false); expect(s.offFrom(one.id)).toEqual([]); expect(s.isMaybe(s.page(b.id)!)).toBe(true);
   });
   test("what the person answered about a page goes along when that is handed over again", async () => {
     const go = (to = one.id) => s.tx(() => s.handOver(d, { boards: ["pay"], to, note: "Soon" })), got = async (n: number) => { await until(() => t3.sent.length === n && s.page(b.id)!.handed_at !== null); return t3.sent.at(-1)!; }; await go(); await got(1); await s.tx(() => s.built(d, b, one.id, { state: "question", text: "Which green?" } as any)); t3.not = "unsure"; await s.tx(() => s.answerPage(b, "Emerald")); expect(await got(2)).toContain("The person answered what you asked");
-    for (const n of [3, 4]) { await go(); const text = await got(n); expect(text).toContain("handed you a design to build"); expect(text).toContain("They said: Soon"); expect(text).toContain("What was asked and answered about pay before:\nThe agent: Which green?\nThe person: Emerald"); expect(v.reminder(one.id)).toContain("handed you a design"); }
+    for (const n of [3, 4]) { await go(); const text = await got(n); expect(text).toContain("handed you a design to build"); expect(text).toContain("They said: Soon"); expect(text).toContain("What was asked and answered about pay before:\nYou: Which green?\nThe person: Emerald"); expect(v.reminder(one.id)).toContain("handed you a design"); }
     t3.not = null; await s.tx(() => s.built(d, b, one.id, { state: "question", text: "And the edge?" } as any)); await s.tx(() => s.answerPage(b, "Round")); const text = await got(5); expect(text).toContain("The person answered what you asked"); expect(text).toContain("You: And the edge?\nThe person: Round");
   });
   test("another answer in place of one that was taken back is the one that counts", async () => {

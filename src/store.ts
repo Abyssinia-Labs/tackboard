@@ -57,7 +57,7 @@ export type Page = {
   undo_to: string | null;
   /** What the agent says differs from the design, as JSON. Null when it didn't list it. */ differs: string | null; /** 1 when the picture shows made-up data and not the running app as it is used. */ sample: number | null;
 };
-export type Said = { who: string; text: string; options?: string[]; /** With a picture of the page. */ built?: true };
+export type Said = { who: string; text: string; options?: string[]; /** With a picture of the page. */ built?: true; /** Said before the page was handed over this time. It went along then. */ before?: true };
 /** One thing about a built page that isn't as it was drawn: what, why, and where. `el` is in the design, `area` on the picture, in the board's pixels. */
 export type Differs = { what: string; why?: string; el?: string; area?: Rect };
 export type Msg = { id: number; comment_id: number; who: string; text: string; options: string | null; at: number };
@@ -1451,7 +1451,7 @@ export class Store {
       const p = this.page(b.id);
       if (!want.has(b.slug)) { if (!p) { this.addPage(b.id, "out", b.rev); out.push(b.id); } continue; }
       this.run("delete from called_off where board_id=? and session_id=?", b.id, a.to);
-      if (p) this.putPage(p, { build_id: build, to_session: a.to, state: "sent", rev: b.rev, talk: /* What the person answered didn't go out yet, or may not have arrived. So it goes along. */ p.state === "sent" && (p.handed_at === null || unsure(p)) ? p.talk : "[]", said: null, handed_at: null, undo_to: JSON.stringify({ ...p, undo_to: null } satisfies Page) });
+      if (p) this.putPage(p, { build_id: build, to_session: a.to, state: "sent", rev: b.rev, talk: /* What the person answered didn't go out yet, or may not have arrived. So it goes along. */ p.state === "sent" && (p.handed_at === null || unsure(p)) ? JSON.stringify((JSON.parse(p.talk) as Said[]).map(m => ({ ...m, before: true }))) : "[]", said: null, handed_at: null, undo_to: JSON.stringify({ ...p, undo_to: null } satisfies Page) });
       else this.putPage(this.addPage(b.id, "sent", b.rev, build, a.to), { undo_to: "null" });
     }
     return { boards: n, decision: this.decide(design.id, all.find(b => want.has(b.slug))!.id, "build", { build, out } satisfies Built) };
@@ -1510,7 +1510,7 @@ export class Store {
   private arePlaced(board: number, rev: number, ds: Differs[]) { for (const d of ds) if (d.el && !this.wasAt(board, rev, d.el)) throw new UserError(`Revision ${rev} of the board has no element ${d.el}, for “${d.what}”. Read the board for its elements, or give an area.`); }
   /** The person's answer to what the agent asked before it could go on. */
   /** It was handed over and nothing was said since, though something may have been before. */
-  isAnew(p: Page): boolean { return p.talk === "[]" || (p.undo_to !== null && (JSON.parse(p.undo_to) as Page | null)?.talk === p.talk); }
+  isAnew(p: Page): boolean { return (JSON.parse(p.talk) as Said[]).every(m => m.before); }
   answerPage(b: Board, text: string) {
     const p = this.page(b.id), said = text.trim(); if (!said) throw new UserError("The answer is empty."); if (p?.state !== "asked") throw new UserError("That was already answered.");
     this.putPage(p, { talk: JSON.stringify([...JSON.parse(p.talk) as Said[], { who: "you", text: said }]), state: "sent", handed_at: null });
