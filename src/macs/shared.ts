@@ -173,6 +173,8 @@ export class Shared implements Refs {
   /** The first copy of something that was here before the Macs met is known by what it is. So a Mac that was set up as a copy of another has the same things. */
   private name(kind: Kind, key: string, r: Row): string {
     const once = this.once(kind, r); if (once) { if (this.val(once, "gone") !== true && this.store.get("select 1 from part where gid=? limit 1", once)) this.meet(once, kind, r); this.know(kind, key, once); return once; }
+    // A comment was thrown away and brought back while the Macs were apart: its words are the ones they were.
+    const c = kind === "msg" ? this.known("comment", r.comment_id) : null, was = c && this.sayings(c).find(m => !m.here && m.p.made.at === r.at && m.p.text === r.text); if (was) { this.store.run("delete from gid where kind='msg' and gid=?", was.gid); this.know(kind, key, was.gid); return was.gid; }
     // Nothing says that two agents without a lasting ID are the same one.
     const run = () => [this.me.id, this.n, /* Set back to a copy, it counts from there again. */ this.eras(this.me.id).at(-1)?.[0]], alone = kind === "session" && r.ext_id === null ? run() : [];
     const gid = kind in OF ? this.nameOf(kind, THINGS[kind].read(r, this))! : hash(kind, ...([key, kind === "board" ? this.firstOf(r.id) : THINGS[kind].mark(r), ...(this.read("begun") ? run() : alone)])); this.know(kind, key, gid); return gid;
@@ -182,11 +184,15 @@ export class Shared implements Refs {
   /** Of a comment that another Mac had from the phone, its words may still be on their way. What is said here until then isn't them. */
   private firstWords(r: Row) { const c = this.store.get<{ id: number; at: number; first: number }>("select id, at, (select min(id) from msg where comment_id=c.id) first from comment c where id=?", r.comment_id); const phone = c && c.first === r.id ? fromPhone(this.store, c) : null, gid = phone && hash("comment", "phone", phone.once); return gid && !this.met.has(gid) && this.store.get("select 1 from part where gid=? and part='made' and mac<>?", gid, this.me.id) && this.known("comment", c!.id) === gid && !this.known("msg", r.id) ? null : phone; }
   private nameOf(kind: Kind, p: Parts): string | null { const v = p.made ?? p.is; return OF[kind] && v ? hash(kind, ...OF[kind].map(k => (typeof v[k] === "string" && k !== "slug" ? this.is(v[k]) : v[k]))) : null; }
+  /** Everything that was said in a comment, as far as it is known, and whether it is here. */
+  private sayings(comment: string) { return this.store.all<{ gid: string }>("select gid from part where kind='msg' and part='made' and instr(val, ?)>0", comment).map(m => ({ gid: m.gid, p: this.parts(m.gid), here: !!this.store.get("select 1 from gid g join msg m on m.id=cast(g.id as integer) where g.kind='msg' and g.gid=?", m.gid) })); }
   /** A comment that was deleted is there again. It is the one it was, with the same words, also if it was brought back on another Mac as well. */
   private isBack(decision: number, comment: number, msgs: number[]) {
     const d = this.known("decision", decision); if (!d) return; const gid = this.val(d, "data")?.is?.comment?.id ?? /* It was gone before the Macs met. */ hash("back", d); if (this.val(gid, "gone") === false) return; this.store.run("delete from gid where kind='comment' and gid=? and id<>?", gid, String(comment));
-    this.know("comment", String(comment), gid); const had = this.store.all<{ gid: string }>("select gid from part where kind='msg' and part='made' and instr(val, ?)>0", gid).map(m => ({ gid: m.gid, p: this.parts(m.gid) })).filter(m => m.p.gone === true);
+    this.know("comment", String(comment), gid); const had = this.sayings(gid).filter(m => !m.here);
     msgs.forEach((m, i) => { const r = this.store.get<Row>("select at, text from msg where id=?", m)!, j = had.findIndex(h => h.p.made.at === r.at && h.p.text === r.text), was = j < 0 ? hash("back", gid, i) : had.splice(j, 1)[0]!.gid; this.store.run("delete from gid where kind='msg' and gid=?", was); this.know("msg", String(m), was); const s = this.store.get<{ clock: number; mac: string }>("select clock, mac from part where gid=? and part='made'", was); if (s) this.spoken(was, s.clock, s.mac); });
+    // What another Mac said in it since, or brought back, can take its place now.
+    for (const m of had) if (m.p.gone !== true) this.met.set(m.gid, "msg");
   }
   /** An agent here turned out to be another one. What names the first anywhere, also what comes later, means the second. */
   private isAgent(of: number, to: number) {
@@ -394,6 +400,8 @@ export class Shared implements Refs {
       // A phone gave the same comment to both. What one of them did with it already counts.
       if (rank(a) !== rank(b)) return rank(a) > rank(b); const has = (s: any) => ["sent", "working", "asked", "done"].includes(s.state) && (s.state !== "sent" || s.handed_at !== null); if (a.to_session === b.to_session && [a, b].every(s => (has(s) || s.state === "sent") && s.undo_to === null) && has(a) !== has(b)) return has(a);
       const person = (s: any) => ["note", "waiting", "kept"].includes(s.state) || (s.state === "sent" && s.handed_at === null); return person(a) === person(b) ? null : person(a); }
+    // A phone gave it to both, and only one of them had its place.
+    if (p.kind === "comment" && p.part === "on" && (a.board_id === null) !== (b.board_id === null) && this.val(this.is(a.board_id ?? b.board_id), "gone") !== true) return a.board_id !== null;
     if (p.kind === "variant" && p.part === "state" && a !== "open" && b !== "open") { this.again.push(p.gid); return a === "taken"; }
     if (p.kind === "variant" && p.part === "state") return a !== "open";
     // Two versions that an older build closed under one number, or two people's words in one place: both are kept.
