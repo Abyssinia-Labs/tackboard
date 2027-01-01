@@ -1451,7 +1451,7 @@ export class Store {
       const p = this.page(b.id);
       if (!want.has(b.slug)) { if (!p) { this.addPage(b.id, "out", b.rev); out.push(b.id); } continue; }
       this.run("delete from called_off where board_id=? and session_id=?", b.id, a.to);
-      if (p) this.putPage(p, { build_id: build, to_session: a.to, state: "sent", rev: b.rev, talk: /* Its agent may not have what the person answered, so that goes along again. */ unsure(p) ? p.talk : "[]", said: null, handed_at: null, undo_to: JSON.stringify({ ...p, undo_to: null } satisfies Page) });
+      if (p) this.putPage(p, { build_id: build, to_session: a.to, state: "sent", rev: b.rev, talk: /* What the person answered didn't go out yet, or may not have arrived. So it goes along. */ p.state === "sent" && (p.handed_at === null || unsure(p)) ? p.talk : "[]", said: null, handed_at: null, undo_to: JSON.stringify({ ...p, undo_to: null } satisfies Page) });
       else this.putPage(this.addPage(b.id, "sent", b.rev, build, a.to), { undo_to: "null" });
     }
     return { boards: n, decision: this.decide(design.id, all.find(b => want.has(b.slug))!.id, "build", { build, out } satisfies Built) };

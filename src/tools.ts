@@ -88,7 +88,7 @@ export const TOOLS: Tool[] = [
     name: "canvas_list", title: "List projects and designs", readOnly: true,
     description: "Every project on this Mac and its designs, one for each feature, with what each is about. What the person archived isn't listed.",
     schema: obj([], {}),
-    run: async (_a, c) => { await c.macs?.early.heard(c.signal); const ps = c.store.projects().sort((a, b) => (a.slug < b.slug ? -1 : 1)), called = (x: { name: string; slug: string }) => (slugOf(x.name) === x.slug ? "" : ` “${x.name}”`); return { text: ps.map(p => `${p.slug}${called(p)}: ${c.store.designs(p.id).map(d => `${p.slug}/${d.slug}${called(d)} (${c.store.boards(d.id).length} boards${d.done ? ", done" : ""})${d.about ? `: ${d.about}` : ""}`).join(", ") || "no designs"}`).join("\n") + (c.macs?.early.line() ?? "") || "Nothing yet. Open a design with canvas_open." }; },
+    run: async (_a, c) => { await c.macs?.early.heard(c.signal); const ps = c.store.projects().sort((a, b) => (a.slug < b.slug ? -1 : 1)), called = (x: { name: string; slug: string }) => (slugOf(x.name) === x.slug ? "" : ` “${x.name}”`); return { text: (ps.map(p => `${p.slug}${called(p)}: ${c.store.designs(p.id).map(d => `${p.slug}/${d.slug}${called(d)} (${c.store.boards(d.id).length} boards${d.done ? ", done" : ""})${d.about ? `: ${d.about}` : ""}`).join(", ") || "no designs"}`).join("\n") + (c.macs?.early.line() ?? "") || "Nothing yet. Open a design with canvas_open.") + c.deliver.reminder(c.session.id) }; },
   },
   {
     name: "canvas_read", title: "Read a board", readOnly: true,
@@ -211,7 +211,7 @@ export const TOOLS: Tool[] = [
     name: "canvas_remove", title: "Remove a board",
     description: "Takes a board out of the open version. Earlier versions keep it.",
     schema: obj(["board"], { board: BOARD }),
-    run: async (a, c) => { const { design, board } = boardOf(c.store, a.board, c.session.id); await c.store.tx(() => c.store.removeBoard(design, board, c.session.id)); return { text: `Removed ${a.board}. It is still in the history.` }; },
+    run: async (a, c) => { const { design, board } = boardOf(c.store, a.board, c.session.id); await c.store.tx(() => c.store.removeBoard(design, board, c.session.id)); return { text: `Removed ${a.board}. It is still in the history.${c.deliver.reminder(c.session.id)}` }; },
   },
 ];
 
