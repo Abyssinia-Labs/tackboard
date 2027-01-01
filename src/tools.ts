@@ -156,8 +156,12 @@ export const TOOLS: Tool[] = [
       if (a.picture && a.state !== "done") throw new UserError("A picture goes with state done.");
       if (a.differs && !a.picture) throw new UserError("differs goes with a new picture of the built page.");
       const differs = a.differs && differsOf(a.differs, c.store.get<{ w: number }>("select w from board where id=?", comment.board_id)!);
-      const picture = a.picture ? await c.images.shot(a.picture) : undefined, { same, more } = await c.store.tx(() => {
-        const now = c.store.get<Comment>("select * from comment where id=?", comment.id) ?? comment; // It may have changed while the picture was read.
+      const picture = a.picture ? await c.images.shot(a.picture) : undefined, here = () => c.store.get<Comment>("select * from comment where id=?", comment.id) ?? comment;
+      // It went out again, here or on another Mac, and then it may be with another agent by now, as when this one asks for its comments.
+      const due = (x: Comment) => x.state === "sent" && x.handed_at === null && x.to_session === c.session.id, asked = here(), its = due(asked) ? (await c.deliver.may([{ ...asked, last: 0 }], []))[0].length > 0 : true;
+      const { same, more } = await c.store.tx(() => {
+        const now = here(); // It may have changed while the picture was read.
+        if (due(now) && (!its || !due(asked) || now.asked_at !== asked.asked_at)) throw new UserError(`#c${now.n} went out again since you read it, and another agent may have it by now. Your answer wasn't saved. Call canvas_comments: if it is yours, you get it there with what is new.`);
         if (c.store.unread(now, c.session.id)) { const more = describe(c.store, now); c.store.gave(now.id); c.store.answer(now, c.session.id, { state: "working", text: "" }); return { same: false, more }; }
         return { ...c.store.answer(now, c.session.id, { state: a.state, text: a.text ?? "", options: a.options, picture, differs }), more: null };
       });

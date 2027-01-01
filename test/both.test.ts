@@ -12,7 +12,8 @@ const phone = async (h: Homes, m: Home, name = "iPhone") => { await m.post("phon
 const phones = async (m: Home): Promise<string[]> => (await m.get("phones")).phones.map((p: any) => p.name).sort();
 const talks = (p: Phone, m: Home) => until(() => p.guest.line === "open" && p.hello?.name === m.name, 6000);
 /** The same as from the other Mac, apart from what each of them counts for itself. */
-const plain = (d: any) => { const { seq: _, unsure: __, ...x } = d; return JSON.parse(JSON.stringify(x, (k, v) => (["mac", "now", "failed", "seen", "sign", "folder", "progress", "handed_at"].includes(k) ? undefined : v))); };
+/** What is the same on both Macs. When something last changed is each one's own. */
+const plain = (d: any) => { const { seq: _, unsure: __, ...x } = d; return JSON.parse(JSON.stringify(x, (k, v) => (["mac", "now", "failed", "seen", "sign", "folder", "progress", "handed_at", "updated"].includes(k) ? undefined : v))); };
 const joins = async (m: Home, task: string) => { const x = await new Agent(m.s.at).join(); await x.call("open", { dir: m.dir, design: "Order page", task }); return x; };
 const REF = "loaf/order-page", BASKET = `${REF}/basket`;
 

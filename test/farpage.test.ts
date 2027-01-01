@@ -26,3 +26,10 @@ test("words that couldn't be left stay on the phone, also when others go", async
 test("a draft that the Mac has is changed by what its boards are, not only by their addresses", async () => {
   const p = phone(), asked: any[] = []; (p.far as any).guest.ask = async (what: string, b: object) => { asked.push([what, b]); return { ok: 200, body: new TextEncoder().encode("{}") }; }; (p.far as any).views.set(`${REF} `, { boards: [{ id: 71, slug: "basket" }, { id: 72, slug: "map" }], comments: [{ id: 5, msgs: [] }] }); await p.far.api("draft", { id: 5, boards: ["map"] }); expect(asked).toEqual([["draft", { id: 5, boards: ["map"], on: [72] }]]);
 });
+test("what nobody knows to have arrived stays on the phone, also when the page is closed or others arrive", async () => {
+  const p = phone(); await add(p, "Red"); p.o.hold = true; p.open(); await Bun.sleep(20); const kept = p.kept()!; expect(JSON.parse(kept).said).toHaveLength(1);
+  // The page is loaded again before that is known.
+  sessionStorage.setItem("outbox", kept); const left: any[] = [], far = new Far({ line: "asleep", leave: async (b: any, id: string) => { left.push({ id, b }); }, ask: async () => { throw new NoAnswer("Nobody"); } } as any, "Studio"); far.turned("asleep" as any); far.gone = true; far.turned("open"); await Bun.sleep(900); expect(left.map(l => l.b.say[0].text)).toEqual(["Red"]); expect(left[0].id).toBe(p.left[0]!.id); expect(p.kept()).toBeNull(); p.o.go();
+  // Another one goes meanwhile, and then the first turns out not to have arrived.
+  const q = phone(); await add(q, "Red"); let no = (_: Error) => {}; const leave = (q.far as any).guest.leave; (q.far as any).guest.leave = () => new Promise<void>((_, n) => { no = n; }); q.open(); await Bun.sleep(20); (q.far as any).guest.leave = leave; const two = await add(q, "Green"); await q.far.api("send", { design: REF, to: [[two, 9]] }); await Bun.sleep(900); no(new Error("No relay")); await Bun.sleep(20); expect(JSON.parse(q.kept()!).said.map((s: any) => s.body.text)).toEqual(["Red"]);
+}, 10_000);

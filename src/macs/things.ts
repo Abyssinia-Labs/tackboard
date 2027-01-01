@@ -87,6 +87,8 @@ function unpackData(kind: string, d: Row, x: Refs): Row {
   return d;
 }
 
+/** When the phone said it, by its clock. */
+export const saidAt = (said: unknown): number => (typeof said === "string" ? Number(JSON.parse(said)[2]) || 0 : 0);
 /** Writes some columns of a row, or makes it. Returns its number. */
 function set(x: Refs, table: string, id: string | null, cols: Row): string {
   const ks = Object.keys(cols); if (id !== null) { x.store.run(`update ${table} set ${ks.map(k => `${k}=?`).join(",")} where id=?`, ...ks.map(k => cols[k]), Number(id)); return id; }
@@ -166,11 +168,11 @@ export const THINGS: Record<Kind, Thing> = {
     table: "comment", key: ["id"], needs: ["made", "on", "n", "state"], mark: r => `${r.at}`, design: r => r.design_id,
     read: (r, x) => { const { state, to_session, handed_at, asked_rev, asked_at, answer_rev, undo_to, withdrawn, review, built, boards, updated } = r, phone = fromPhone(x.store, r as { id: number; at: number });
       if (phone && phone.asked === null && state === "sent" && asked_at) { x.store.run("update had_comment set asked=? where once=?", asked_at, phone.once); phone.asked = asked_at; }
-      return { made: { at: r.at, ...(phone && { once: phone.once }) }, /** As the phone had them last. It may bring newer ones to another Mac. */ ...(phone?.words && { words: phone.words }), ...(phone?.as_said && { said: phone.as_said }), on: { ...pack({ design_id: r.design_id, board_id: r.board_id, rev: r.rev }, x), version: r.version, el: r.el, rect: r.rect, label: r.label, trail: r.trail }, n: r.n, state: { ...pack({ state, to_session, handed_at, asked_rev, asked_at, answer_rev, undo_to, withdrawn, review, built, boards, updated }, x, r.board_id), /** `new`: no agent was ever given it. `first`: this is the first time that one is. */ ...(phone && { phone: phone.asked === null ? "new" : phone.asked === asked_at ? "first" : "yes" }) } }; },
+      return { made: { at: r.at, ...(phone && { once: phone.once }) }, /** As the phone had them last. It may bring newer ones to another Mac. */ ...(phone?.words && { words: phone.words }), ...(phone?.as_said && { said: phone.as_said }), on: { ...pack({ design_id: r.design_id, board_id: r.board_id, rev: r.rev }, x), version: r.version, el: r.el, rect: r.rect, label: r.label, trail: r.trail }, n: r.n, state: { ...pack({ state, to_session, handed_at, asked_rev, asked_at, answer_rev, undo_to, withdrawn, review, built, boards, updated }, x, r.board_id), /** `new`: no agent was ever given it. `first`: this is the first time that one is. `said`: when the phone said so, by its clock. */ ...(phone && { phone: phone.asked === null ? "new" : phone.asked === asked_at ? "first" : "yes", ...(phone.as_said && { said: saidAt(phone.as_said) }) }) } }; },
     put: (p, id, x) => {
       const design = x.l("design", p.on.design_id), its = p.on.board_id && x.val(p.on.board_id, "gone") === true ? x.leftOf(p.on.board_id) : null, board = its ?? (p.on.board_id ? x.l("board", p.on.board_id) : 0), rev = its === null ? x.rev(p.on.rev) : x.store.head(its).rev; if (p.on.rev && rev === null) throw new Missing(p.on.rev);
       const taken = x.store.get("select 1 from comment where design_id=? and n=? and id is not ?", design, p.n, id === null ? null : Number(id)), low = x.store.get<{ n: number }>("select min(n) n from comment where design_id=?", design)?.n ?? 0;
-      const was = id === null ? null : x.store.get<Row>("select * from comment where id=?", Number(id)), { phone, ...state } = p.state, now = unpack(state, x);
+      const was = id === null ? null : x.store.get<Row>("select * from comment where id=?", Number(id)), { phone, said: _, ...state } = p.state, now = unpack(state, x);
       // Both Macs got it from a phone, and only one of them had its place. It is on a board, or about several, and never half of each.
       if (board) now.boards = null; else if (!now.boards) now.boards = x.store.aboutEvery(design);
       // What was being handed to its agent while this came isn't what it was any more, whatever the other Mac's clock says.

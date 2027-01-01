@@ -7,7 +7,7 @@ import type { Overview, View } from "./lib";
 /** A comment as the page hands it in. */
 export type Words = { board?: string; design?: string; boards?: string[]; /** The same boards by their numbers, which stay when an address goes to another one. */ on?: number | number[]; el?: string; rect?: { x: number; y: number; w: number; h: number }; text: string; note?: boolean; trail?: any; built?: any };
 /** `once`: the Mac takes it one time, however often it comes. `to`: it was sent, and this session gets it. */
-export type Said = { id: number; ref: string; once: string; at: number; body: Words; to: number | null; /** The Mac was asked to take it and hasn't answered yet, or has it and hasn't shown it yet. */ going?: "asked" | "taken"; /** Comments with the same words that were there before. */ had?: number[]; /** What it says, as it was when it was last left for the Mac. */ out?: string };
+export type Said = { id: number; ref: string; once: string; at: number; body: Words; to: number | null; /** The Mac was asked to take it and hasn't answered yet, or has it and hasn't shown it yet. */ going?: "asked" | "taken"; /** Comments with the same words that were there before. */ had?: number[]; /** What it said when it was last left for the Mac, and the relay has that. */ out?: string; /** The same while nobody knows yet whether it got there. */ leaves?: string };
 /** What goes to the Mac at once, and under which number. */
 export type Parcel = { id: string; b: { at: number; ref: string; to: null; say: (Words & { once: string; to: number | null })[]; send: [number, number][] } };
 type Kept = { n: number; said: Said[]; sent: [number, number][]; ids: Record<string, string> };
@@ -24,7 +24,7 @@ export class Outbox {
   add(b: Words, once = this.newId(), more: Pick<Said, "going" | "had"> = {}): Said { const s: Said = { id: -++this.k.n, ref: refOf(b), once, at: Date.now(), body: b, to: null, ...more }; this.k.said.push(s); this.kept(); return s; }
   /** The same changes the service takes for a comment that wasn't sent. False: there is no such comment here any more. */
   change(b: { id: number; text?: string; note?: boolean; boards?: string[]; on?: number[]; delete?: boolean }): boolean {
-    const s = this.k.said.find(s => s.id === b.id); if (!s || s.to !== null || s.going || /* The Mac gets it in any case. Other words go after it. */ (b.delete && s.out !== undefined)) return false;
+    const s = this.k.said.find(s => s.id === b.id); if (!s || s.to !== null || s.going || /* The Mac gets it in any case. Other words go after it. */ (b.delete && (s.out ?? s.leaves) !== undefined)) return false;
     if (b.delete) this.k.said = this.k.said.filter(x => x !== s); else { if (b.text !== undefined) s.body.text = b.text; if (b.note !== undefined) s.body.note = b.note; if (b.boards) { s.body.boards = b.boards; s.body.on = b.on; } }
     this.kept(); return true;
   }
@@ -33,9 +33,9 @@ export class Outbox {
   /** The Mac has it, or didn't answer, so that it waits here like the others. */
   went(s: Said, taken: boolean) { if (taken) s.going = "taken"; else delete s.going; this.kept(); }
   /** These are being left for the Mac. What each says by now: it can be changed meanwhile, and then that goes too. */
-  leaving(all: Said[]): Map<Said, string | undefined> { const was = new Map(all.map(s => [s, s.out])); for (const s of all) s.out = JSON.stringify(s.body); this.kept(); return was; }
-  /** That didn't work. */
-  stayed(was: Map<Said, string | undefined>) { for (const [s, out] of was) { if (out === undefined) delete s.out; else s.out = out; } this.kept(); }
+  leaving(all: Said[]) { for (const s of all) s.leaves = JSON.stringify(s.body); this.kept(); }
+  /** It worked, or it didn't. If the page is closed before that is known, it is left again, and the Mac still takes it once. */
+  leftIt(all: Said[], there: boolean) { for (const s of all) { if (there) s.out = s.leaves; delete s.leaves; } this.kept(); }
   /** What is being sent can't be changed until that is done. */
   sending(to: [number, number][], on: boolean) { for (const [id] of to) { const s = this.k.said.find(s => s.id === id); if (s && s.to === null) { if (on) s.going = "asked"; else delete s.going; } } this.kept(); }
   /** Whether the Mac still has to answer about one of this design. */

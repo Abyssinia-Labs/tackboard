@@ -90,7 +90,7 @@ export class Far implements Way {
     try {
       for (let first = true; this.line === "open"; first = false) {
         const left = [...this.box.left().values()].map(s => s.filter(s => !this.box.isOut(s))).filter(s => s.length); if (!left.length && !first) break;
-        for (const s of left) { const p = this.box.unsent(s), was = this.box.leaving(s); try { await this.guest.leave(p.b, p.id); } catch (e) { this.box.stayed(was); throw e; } } await this.settle(); // What was changed meanwhile goes after it.
+        for (const s of left) { const p = this.box.unsent(s); this.box.leaving(s); try { await this.guest.leave(p.b, p.id); } catch (e) { this.box.leftIt(s, false); throw e; } this.box.leftIt(s, true); } await this.settle(); // What was changed meanwhile goes after it.
       }
     } catch {} finally { this.flushing = false; }
   }

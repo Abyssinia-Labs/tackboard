@@ -8,7 +8,7 @@
 import { envFor, programOf } from "./agents";
 import { join } from "node:path";
 import { forAgent, trailOf, wordsFor } from "./steps";
-import type { Comment, Page, Rect, Said, Session, Shown, Store, Told } from "./store";
+import type { Comment, Msg, Page, Rect, Said, Session, Shown, Store, Told } from "./store";
 
 const REMIND_AFTER = 120_000;
 /** Something that waits often stops and starts again. Only when nothing took its place by then has it left. */
@@ -88,7 +88,7 @@ export class Deliver {
   /** It may be at work on something the person took back. That is worth a message of its own; that a comment went to another agent can wait until it next calls. */
   private stops(session: number) { return this.store.offFrom(session).length > 0 || this.store.passedFrom(session).some(x => x.why === "whole"); }
   private words(cs: Comment[], ps: Page[]) { return [ps.length ? handover(this.store, ps) : "", cs.length ? letter(this.store, cs) : ""].filter(Boolean).join("\n\n"); }
-  private told(cs: Told[], ps: Page[]) { return this.store.tx(() => { this.store.handed(cs); this.store.gotPages(ps); }); }
+  private told(cs: Told[], ps: Page[], said?: Map<number, Msg[]>) { return this.store.tx(() => { this.store.handed(cs, said); this.store.gotPages(ps); }); }
   /** Comments sent together arrive together. */
   private soon(session: number) { if (this.due.has(session)) return; this.due.add(session); setTimeout(() => { this.due.delete(session); void this.deliver(session); }, 60); }
 
@@ -102,11 +102,11 @@ export class Deliver {
     if (w) { this.waiters.delete(session); w.hold(); for (const c of cs) w.got?.comments.add(c.id); for (const p of ps) w.got?.boards.add(p.board_id); const said = this.words(cs, ps); if (said) await this.told(cs, ps); w.done([said, this.passed(session)].filter(Boolean).join("\n\n")); return; }
     const s = this.store.get<Session>("select * from session where id=?", session);
     if (s?.harness !== "codex" || !s.ext_id) return;
-    this.busy.add(session); const off = this.stops(session) ? this.leave(session) : null, text = [this.words(cs, ps), off?.text].filter(Boolean).join("\n\n");
+    this.busy.add(session); const off = this.stops(session) ? this.leave(session) : null, text = [this.words(cs, ps), off?.text].filter(Boolean).join("\n\n"), said = new Map(cs.map(c => [c.id, this.store.messages(c.id)])); // They can be changed while Codex takes them.
     try {
       const codex = this.codex ?? programOf("codex") ?? "codex", p = Bun.spawn([codex, "queue", "--thread", s.ext_id, "--message", text], { stdin: "ignore", stdout: "ignore", stderr: "pipe", timeout: 20_000, env: envFor(codex) });
       const err = await new Response(p.stderr).text();
-      if ((await p.exited) === 0) { this.failed.delete(session); await this.told(cs, ps); await off?.told(); }
+      if ((await p.exited) === 0) { this.failed.delete(session); await this.told(cs, ps, said); await off?.told(); }
       else this.failed.set(session, err.trim().split("\n").pop()?.slice(0, 200) || "Codex didn't take the message.");
     } catch (e) { this.failed.set(session, `Codex couldn't be started: ${e instanceof Error ? e.message : e}`); }
     finally { this.busy.delete(session); this.onReach(session); }

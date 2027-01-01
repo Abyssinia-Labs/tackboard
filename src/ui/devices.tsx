@@ -9,7 +9,7 @@ import { qr, shapeOf } from "./qr";
 import { Copy, Line, Tog, saysWrong, useTall } from "./start";
 import { way } from "./wire";
 
-export type Phones = { go: string; name: string; state: "off" | "calling" | "on" | "lost" | "old"; awake: boolean; most: number; unplaced: { id: string; from: string; about: string; why: "archived" | "empty" | "gone" | "away"; text: string }[]; phones: { id: string; name: string; added: number; seen: number | null; here: boolean }[]; code: { url: string | null; until: number } | null };
+export type Phones = { go: string; name: string; state: "off" | "calling" | "on" | "lost" | "old"; awake: boolean; most: number; unplaced: { id: string; from: string; about: string; why: "archived" | "empty" | "gone" | "away" | "deleted" | "late"; text: string }[]; phones: { id: string; name: string; added: number; seen: number | null; here: boolean }[]; code: { url: string | null; until: number } | null };
 export type Macs = ReturnType<Service["view"]>;
 type Mac = Macs["macs"][number]; type Kind = "phone" | "mac";
 /** As it is now, and whenever it changes. */
