@@ -143,7 +143,7 @@ export const TOOLS: Tool[] = [
       let said = await take();
       if (!said && a.wait_seconds) { const got: Got = { comments: new Set(), boards: new Set() }, heard = await c.deliver.wait(c.session.id, a.wait_seconds * 1000, c.signal, got); said = await take(got); /* More may have come while another Mac was asked. */ if (heard) return { text: [heard, said].filter(Boolean).join("\n\n") }; }
       const passed = c.deliver.passed(c.session.id);
-      return { text: `${said || "No comments are waiting for you."}${passed && `\n\n${passed}`}` };
+      return { text: `${said || (c.session.harness === "claude" && !c.session.ext_id && c.store.unsure(null) ? "No comments are known to be waiting for you yet. Tackboard is still finding out which session you are, so call canvas_comments once more." : "No comments are waiting for you.")}${passed && `\n\n${passed}`}` };
     },
   },
   {

@@ -190,7 +190,7 @@ export function fateOf(c: Pick<Comment, "state" | "handed_at">, s: Who | undefin
   if (took) return { says: "is on it.", stuck: false };
   if (c.handed_at) return { says: "has this.", stuck: false };
   if (s?.held === "closed" && r === "failed") return { says: "gets this when T3 Code is open again.", stuck: true };
-  if (r === "now" && s?.held) return s.held === "asks" ? { says: "gets this once you’ve answered it in T3 Code.", stuck: true } : { says: "gets this when it’s done with what it’s doing.", stuck: false };
+  if (r === "now" && s?.held) return s.held === "asks" ? { says: "gets this once you’ve answered it in T3 Code.", stuck: true } : { says: "gets this when it next looks, or once its turn is over.", stuck: false };
   return r === "failed" ? { says: "couldn’t be reached. It gets this when it next uses Tackboard.", stuck: true } : { says: r === "now" ? "is getting this." : "sees this when it next looks.", stuck: false };
 }
 /** Who a comment goes to unless the person says otherwise: whoever drew this board if it's here, else whoever gets it first. */

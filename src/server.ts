@@ -36,7 +36,7 @@ export function page(html: string): string {
 
 export async function serve() {
   const ui = await screens();
-  const store = new Store(HOME), t3 = new T3(), deliver = new Deliver(store, undefined, t3), shots = new Shots(join(HOME, "pictures"), LOCAL), images = new Images(join(HOME, "images")), hub = new Hub(), shared = new Shared(store, macName()), numbers = new Numbers(store, shared), phones: Phones = new Phones({ store, name: macName, numbers, ask: (what, b, own) => forPhones(what, b, own), watch: (o, put, reload) => watch({ ...o, design: numbers.in("design", o.design) ?? 0 }, es => put(numbers.events(es)), reload), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "phones" }]); } }, hub), macs = new Macs({ store, shared, name: macName, mark: await markOf(), images: join(HOME, "images"), came: hashes => { for (const v of viewers) v([{ seq: store.seq, type: "image", hashes }]); }, key: () => phones.book.key(), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, leave: g => phones.leave(g), takes: id => { const s = store.get<Session>("select * from session where id=?", id); return !!s && deliver.now(s); }, failed: id => deliver.failed.get(id) ?? null, by: id => deliver.by({ id }), told: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, again: ids => deliver.again(ids) }, hub), mcp = new Mcp(store, deliver, shots, images, phones);
+  const store = new Store(HOME), t3 = new T3(), deliver = new Deliver(store, undefined, t3), shots = new Shots(join(HOME, "pictures"), LOCAL), images = new Images(join(HOME, "images")), hub = new Hub(), shared = new Shared(store, macName()), numbers = new Numbers(store, shared), phones: Phones = new Phones({ store, name: macName, numbers, ask: (what, b, own) => forPhones(what, b, own), watch: (o, put, reload) => watch({ ...o, design: numbers.in("design", o.design) ?? 0 }, es => put(numbers.events(es)), reload), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "phones" }]); } }, hub), macs = new Macs({ store, shared, name: macName, mark: await markOf(), images: join(HOME, "images"), came: hashes => { for (const v of viewers) v([{ seq: store.seq, type: "image", hashes }]); }, key: () => phones.book.key(), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, leave: g => phones.leave(g), takes: id => { const s = store.get<Session>("select * from session where id=?", id); return !!s && deliver.now(s); }, failed: id => deliver.why(id), by: id => deliver.by({ id }), told: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, again: ids => deliver.again(ids) }, hub), mcp = new Mcp(store, deliver, shots, images, phones);
   const flush = setInterval(() => { try { store.flushSeen(); } catch (e) { console.error(e); } }, 30_000);
   const started = Date.now();
   /** The last events, so a page that was away for a moment catches up instead of loading everything again. */
@@ -118,7 +118,7 @@ export async function serve() {
   /** One design, as a page shows it. */
   const designAt = (ref: string, version?: number) => {
     const { project, design } = store.resolve(ref), away = store.archived(project.id, design.id); if (away) throw new Archived(`The ${away.kind} ${away.name} is archived.`, away);
-    const d = store.view(design, version || undefined); return { ...d, /** This Mac's name, while there are others. */ mac: shared.on ? macs.name : null, sessions: d.sessions.map(x => { const far = macs.farFrom(x.id), r = far && macs.reach.of(x.id); return { ...x, now: far ? !!r?.now : deliver.now(x), ...(far ? { via: r?.via ?? null, held: r?.held ?? null } : deliver.by(x)), failed: far ? (r?.failed ?? null) : (deliver.failed.get(x.id) ?? null), /** The other Mac it works on. `on`: it is awake. */ mac: far }; }), /** Comments that another Mac may have given away meanwhile. */ unsure: d.comments.filter(c => macs.claims.unsure.has(String(c.id))).map(c => c.id) };
+    const d = store.view(design, version || undefined); return { ...d, /** This Mac's name, while there are others. */ mac: shared.on ? macs.name : null, sessions: d.sessions.map(x => { const far = macs.farFrom(x.id), r = far && macs.reach.of(x.id); return { ...x, now: far ? !!r?.now : deliver.now(x), ...(far ? { via: r?.via ?? null, held: r?.held ?? null } : deliver.by(x)), failed: far ? (r?.failed ?? null) : deliver.why(x.id), /** The other Mac it works on. `on`: it is awake. */ mac: far }; }), /** Comments that another Mac may have given away meanwhile. */ unsure: d.comments.filter(c => macs.claims.unsure.has(String(c.id))).map(c => c.id) };
   };
   const blob = (hash: string) => { if (!/^[0-9a-f]{40}$/.test(hash)) return null; try { return store.blob(hash); } catch { return null; } };
   const boardPage = (hash: string) => { const html = blob(hash); return html === null ? null : page(html); }, usePage = async (hash: string) => { const html = blob(hash); return html === null ? null : usable(html, await images.within(html), MOST_STEPS); };
@@ -174,16 +174,15 @@ export async function serve() {
     if (path === "/hook/claude" && r.method === "POST") {
       const h: any = await r.json(), now = t3.own(r.headers.get("x-t3-thread"), r.headers.get("x-t3-by")); if (typeof h?.session_id !== "string") return text("");
       const known = () => store.get<Session>("select * from session where harness='claude' and ext_id=?", h.session_id);
-      if (h.hook_event_name === "SessionEnd") { const s = known(); if (s && h.reason !== "clear" && !(await deliver.stopped(s.id, now))) await store.tx(() => store.endSession(s.id)); return text(""); }
+      if (h.hook_event_name === "SessionEnd") { const s = known(); if (s && h.reason !== "clear" && !deliver.inT3(s.id)) await store.tx(() => store.endSession(s.id)); return text(""); }
       // canvas_open ends with the name of its connection, also for one that was known by another session before.
-      const answer = JSON.stringify(h.tool_response ?? ""), from = mcp.from(answer) ?? (String(h.tool_name ?? "").endsWith("canvas_open") ? Number([...answer.matchAll(/\[tackboard session s(\d+)\]/g)].at(-1)?.[1] ?? 0) || null : null);
+      const answer = JSON.stringify(h.tool_response ?? ""), from = mcp.from(answer) ?? (String(h.tool_name ?? "").endsWith("canvas_open") ? Number([...answer.matchAll(/\[tackboard session s(\d+)\](?:"|\\n\[tackboard session)/g)].at(-1)?.[1] ?? 0) || null : null);
       const id = (from && (await mcp.join(from, h.session_id))) ?? known()?.id; if (id && now !== undefined) await deliver.inThread(id, now);
-      return text(id ? String(id) : "");
+      return text(id && !deliver.inT3(id) ? String(id) : "");
     }
     if (path === "/hook/wait") {
-      const id = Number(url.searchParams.get("session")); if (!store.get("select 1 from session where id=?", id)) return text("");
-      const claude = Number(url.searchParams.get("claude")), runs = () => { if (!Number.isInteger(claude) || claude < 2) return true; try { process.kill(claude, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } };
-      const said = await deliver.wait(id, 24 * 3600_000, r.signal, undefined, runs);
+      const id = Number(url.searchParams.get("session")); if (!store.get("select 1 from session where id=?", id) || deliver.inT3(id)) return text("");
+      const said = await deliver.wait(id, 24 * 3600_000, r.signal);
       return said === null && deliver.stopping ? text("Restarting", 503) : text(said ?? ""); // On a restart the hook asks again; when a newer hook took over, it leaves.
     }
     if (path === "/api/call" && r.method === "POST") {

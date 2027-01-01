@@ -44,12 +44,12 @@ export class Mcp {
    */
   private mark(s: Session): string {
     if (s.harness !== "claude" || this.store.get<Session>("select * from session where id=?", s.id)?.ext_id !== null) return ""; if (this.marks.size > 10_000) this.marks.clear();
-    const m = this.marks.get(s.id) ?? { word: crypto.randomUUID().replaceAll("-", "").slice(0, 12), times: 0 }; if (++m.times > 3) return ""; /* It has no hook. */ this.marks.set(s.id, m); return `\n[tackboard session s${s.id} ${m.word}]`;
+    const m = this.marks.get(s.id) ?? { word: crypto.randomUUID().replaceAll("-", "").slice(0, 12), times: 0, hook: false }; if (++m.times > 3 && !m.hook) return ""; /* It has no hook. */ this.marks.set(s.id, m); return `\n[tackboard session s${s.id} ${m.word}]`;
   }
-  /** What is on a board can look like that line, but nobody who draws one knows the word in it. */
-  private marks = new Map<number, { word: string; times: number }>();
-  /** Which connection an answer came from, by that line. */
-  from(answer: string): number | null { for (const [, id, word] of answer.matchAll(/\[tackboard session s(\d+) ([0-9a-f]{12})\]/g)) if (this.marks.get(Number(id))?.word === word) return Number(id); return null; }
+  /** What is on a board can look like that line, or be a copy of a real one. Nobody can guess the word, and only the real one is where an answer ends. */
+  private marks = new Map<number, { word: string; times: number; hook: boolean }>();
+  /** Which connection an answer came from, by the line that it ends with. `answer` is as JSON: a quote that isn't escaped ends what was said. */
+  from(answer: string): number | null { const all = [...answer.matchAll(/\[tackboard session s(\d+) ([0-9a-f]{12})\]"/g)], [, id, word] = all.at(-1) ?? [], m = this.marks.get(Number(id)); if (!m || m.word !== word) return null; m.hook = true; return Number(id); }
   private calls = new Map<number, number>();
   /** Nobody joins a session with another while something it called is under way: that would answer as one that isn't there any more. */
   private async during<T>(who: () => Promise<Session>, f: (s: Session) => Promise<T>): Promise<T> {
@@ -67,7 +67,7 @@ export class Mcp {
     if (r.method === "DELETE") {
       const id = r.headers.get("mcp-session-id"), m = id && this.store.mcp(id);
       if (id) this.fresh.delete(id);
-      if (m && !this.deliver.stays(m.session_id)) await this.store.tx(() => this.store.endSession(m.session_id));
+      if (m && !this.deliver.inT3(m.session_id)) await this.store.tx(() => this.store.endSession(m.session_id));
       return new Response(null, { status: 200 });
     }
     if (r.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST, DELETE" } });
@@ -90,7 +90,7 @@ export class Mcp {
         try {
           const id = r.headers.get("mcp-session-id") ?? `none-${harnessOf(r.headers.get("user-agent") ?? "agent")}`;
           const [session, out] = await this.during(() => this.who(id, r.headers.get("user-agent") ?? "agent", m.params?._meta), async session => [session, await call(m.params?.name, m.params?.arguments, { store: this.store, deliver: this.deliver, shots: this.shots, images: this.images, phones: this.phones, macs: this.macs, session, signal: r.signal, turn: number(m.params?._meta?.["x-codex-turn-metadata"]?.turn_started_at_unix_ms) })] as const);
-          const text = `${out.text}${this.mark(session)}`; if (!out.image) return say(text);
+          const mark = this.mark(session), text = `${out.text}${mark || (/\[tackboard session s\d+[^\]]*\]\s*$/.test(out.text) && m.params?.name !== "canvas_open" ? "\n." : "")}`; if (!out.image) return say(text);
           return ok({ content: [{ type: "text", text }, { type: "image", data: Buffer.from(await Bun.file(out.image).arrayBuffer()).toString("base64"), mimeType: "image/png" }] });
         } catch (e) {
           if (e instanceof UserError) return say(e.message, true);
