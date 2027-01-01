@@ -84,7 +84,6 @@ export class Deliver {
   early(c: Comment, session: number, turn: number | undefined): boolean { return turn !== undefined && c.state === "sent" && c.handed_at !== null && c.to_session === session && turn < (this.queued.get(`${c.id} ${session}`) ?? 0); }
   /** Why the last try failed, for the person to see. */
   private readonly failed = new Map<number, string>();
-  /** The same, also when a thread may have something and nobody knows. That stays so until its agent took it, whatever else gets there. */
   why(session: number): string | null { return this.failed.get(session) ?? null; }
   /** Told when a session turns out to be reachable or not, which nothing in the store shows. */
   onReach: (session: number) => void = () => {};
