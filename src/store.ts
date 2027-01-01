@@ -189,7 +189,7 @@ export class Store {
   seq = Date.now() * 1000; // Never goes back, even across restarts.
   commits = 0; writes = 0;
   /** What the IDs of new elements end with here, while there is another Mac that draws too. */ tail = "";
-  /** Whether something that was said in this comment on another Mac is still on its way here. */ isShort: ((comment: number) => boolean) | null = null;
+  /** Whether something that was said in this comment on another Mac is still on its way here. */ isShort: ((comment: number) => boolean) | null = null; /** The same for many at once. */ areShort: (() => (comment: number) => boolean) | null = null;
   /** Whether the comment that was deleted is there again already: another Mac had gone on with it. */ isBack: ((decision: number) => boolean) | null = null;
   /** A comment that was deleted is there again, with these messages. */ back: ((decision: number, comment: number, msgs: number[]) => void) | null = null;
   /** Runs at the end of every commit, as a part of it. */ last: (() => void) | null = null;
@@ -1091,7 +1091,7 @@ export class Store {
   messages(comment: number): Msg[] { return this.all(`select m.* from msg m ${inTurn} where m.comment_id=? order by ${told}`, comment); }
   comments(design: number): Comment[] { return this.all("select * from comment where design_id=? order by n", design); }
   /** What this agent still has to get. What is on a board that is just becoming one with another Mac’s waits until it is there, and so does one whose words are still on their way. */
-  waitingFor(session: number): Told[] { return this.all<Told>(`select c.*, (select max(id) from msg where comment_id=c.id) last from comment c join design d on d.id=c.design_id where c.to_session=? and c.state='sent' and exists (select 1 from msg where comment_id=c.id) and (c.board_id=0 or c.board_id in (select id from board)) and ${aboutHere} and ${here("design", "d.id")} and ${here("project", "d.project_id")} order by c.id`, session).filter(c => !this.isShort?.(c.id)); }
+  waitingFor(session: number): Told[] { const all = this.all<Told>(`select c.*, (select max(id) from msg where comment_id=c.id) last from comment c join design d on d.id=c.design_id where c.to_session=? and c.state='sent' and exists (select 1 from msg where comment_id=c.id) and (c.board_id=0 or c.board_id in (select id from board)) and ${aboutHere} and ${here("design", "d.id")} and ${here("project", "d.project_id")} order by c.id`, session), short = all.length ? this.areShort?.() : null; return short ? all.filter(c => !short(c.id)) : all; }
   private put(c: Comment, set: Partial<Comment>) {
     const keys = Object.keys(set) as (keyof Comment)[];
     this.run(`update comment set ${keys.map(k => `${k}=?, `).join("")}updated=? where id=?`, ...keys.map(k => set[k]), Math.max(Date.now(), c.updated + 1), c.id); // Always later, so "the same as when it was read" can be told from it.

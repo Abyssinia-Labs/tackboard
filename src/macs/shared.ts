@@ -80,7 +80,7 @@ export class Shared implements Refs {
   /** Added to this Mac's clock, when the relay says that it is off. */ off = 0;
   private soften = false; private own: [string, string][] = []; /** What came last is only a part of what that Mac says. */ private partly = false; /** Comments that something came for. */ private spokenOf = new Set<string>(); private both: Part[] = []; /** What two of them said while neither knew of the other, in this batch, as each of them said it. */ private lost: Part[] = []; /** And where both threw the same away. */ private ends: Part[] = []; private again: string[] = []; /** What stands here for another reason than that it came last. */ private stands: Part[] = []; private changed = new Set<number>(); private mixed = new Set<number>(); /** Things that became another, by the numbers they had here. */ private went = new Map<string, number>();
   /** Something here was stamped, and is there for the others. */ onNew: () => void = () => {}; onUndone: () => void = () => {};
-  constructor(readonly store: Store, name: string) { store.db.exec(SCHEMA); this.me.name = name; store.became = (of, to) => this.isAgent(of, to); store.back = (...x) => this.isBack(...x); store.isBack = d => this.hasBack(d); store.isShort = id => this.short(id) || this.halfway(id); if (this.read("me")) this.resume(); }
+  constructor(readonly store: Store, name: string) { store.db.exec(SCHEMA); this.me.name = name; store.became = (of, to) => this.isAgent(of, to); store.back = (...x) => this.isBack(...x); store.isBack = d => this.hasBack(d); store.isShort = id => this.short(id) || this.halfway(id); store.areShort = () => { const s = this.shorts(); return id => s.has(id) || this.halfway(id); }; if (this.read("me")) this.resume(); }
 
   read<T = string>(key: string): T | null { const r = this.store.get<{ value: string }>("select value from shared where key=?", key); return r && JSON.parse(r.value) as T; }
   write(key: string, value: unknown) { if (value === null) this.store.run("delete from shared where key=?", key); else this.store.run("insert into shared values(?1,?2) on conflict do update set value=?2", key, JSON.stringify(value)); }
@@ -130,6 +130,7 @@ export class Shared implements Refs {
     }
     // Nothing more will come for what waited for the rest of it, so it goes to its agent as it is.
     for (const c of store.all<Comment & { p: number }>("select c.*, d.project_id p from comment c join design d on d.id=c.design_id where c.state='sent' and c.handed_at is null")) store.emit({ type: "comment", project: c.p, design: c.design_id, board: c.board_id || undefined, id: c.id });
+    for (const p of store.all<{ b: number; d: number; p: number }>("select x.board_id b, d.id d, d.project_id p from page x join board b on b.id=x.board_id join design d on d.id=b.design_id where x.state='sent' and x.handed_at is null")) store.emit({ type: "page", project: p.p, design: p.d, board: p.b });
     for (const { table, kind } of WATCHED) for (const when of ["insert", "update", "delete"]) store.db.exec(`drop trigger if exists shared_${table}_${kind}_${when}`);
     const was = this.read("me") ? { me: this.me.id, n: this.n } : this.read("was"), turned = this.read("turned"), names = this.read("names"); for (const t of ["shared", "dirty"]) store.run(`delete from ${t}`); this.write("was", was); this.write("turned", turned); this.write("names", names); this.stopped = true; store.last = null; store.tail = ""; this.me.id = ""; this.n = this.clock = this.announced = 0; this.seen = {}; this.cut = null;
   }
@@ -199,6 +200,8 @@ export class Shared implements Refs {
   isGone(once: string): boolean { return !this.stopped && this.val(hash("comment", "phone", once), "gone") === true; }
   /** And with the words that the phone has. */
   thrown(once: string, words: string): boolean { const gid = hash("comment", "phone", once); return this.val(gid, "gone") === true && this.val(gid, "words") === words; }
+  /** Some Mac has found a place for it, with these words. */
+  isPlaced(once: string, words: string): boolean { return !this.stopped && this.val(hash("comment", "phone", once), "words") === words; }
   /** Somebody changed it on another Mac, which this one knows before it has the comment itself. That stays, whatever the phone says now that is new. */
   isChanged(once: string, words: string): boolean { if (this.stopped) return false; const text = this.val(hash("msg", "phone", once), "text"); return typeof text === "string" && ![text, this.val(hash("comment", "phone", once), "words")].includes(words); }
   private nameOf(kind: Kind, p: Parts): string | null { const v = p.made ?? p.is; return OF[kind] && v ? hash(kind, ...OF[kind].map(k => (typeof v[k] === "string" && k !== "slug" ? this.is(v[k]) : v[k]))) : null; }
@@ -206,6 +209,11 @@ export class Shared implements Refs {
   private sayings(comment: string) { return this.store.all<{ gid: string }>("select gid from part where kind='msg' and part='made' and instr(val, ?)>0", comment).map(m => ({ gid: m.gid, p: this.parts(m.gid), here: !!this.store.get("select 1 from gid g join msg m on m.id=cast(g.id as integer) where g.kind='msg' and g.gid=?", m.gid) })); }
   /** Whether another Mac said something in this comment that hasn't all arrived. Who gets it can come before what it goes out with. */
   private short(comment: number): boolean { const gid = !this.stopped && this.known("comment", comment); return !!gid && this.sayings(gid).some(m => m.p.text === undefined && m.p.gone !== true); }
+  /** All of those, found in one go. */
+  private shorts(): Set<number> {
+    if (this.stopped) return new Set(); const of = this.store.all<{ val: string }>("select val from part p where kind='msg' and part='made' and not exists (select 1 from part t where t.gid=p.gid and (t.part='text' or (t.part='gone' and t.val='true')))").map(m => JSON.parse(m.val).comment as string);
+    return new Set([...new Set(of)].flatMap(g => this.numberOf("comment", g) ?? []));
+  }
   /** Something about it came, and the rest of what that Mac said is still on its way. An agent here that read it before waits until then, or what it answers may be about something that doesn't stand any more. */
   private halfway(comment: number): boolean { const gid = !this.stopped && this.partly && this.known("comment", comment); return !!gid && this.spokenOf.has(gid) && !!this.store.get("select 1 from comment c join given g on g.comment_id=c.id and g.session_id=c.to_session where c.id=? limit 1", comment); }
   /** Whether the comment that this decision deleted is there. */

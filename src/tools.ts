@@ -11,7 +11,7 @@ import type { Shots } from "./shots";
 import { MOST_STEPS, stepsOf, type Step } from "./steps";
 import { FIRST, slugOf, type Comment, type Design, type Differs, type Rect, type Session, type Store, TwoOf, type WriteResult } from "./store";
 
-export type Ctx = { store: Store; deliver: Deliver; shots: Shots; images: Images; phones: Phones; macs?: Macs; session: Session; signal?: AbortSignal };
+export type Ctx = { store: Store; deliver: Deliver; shots: Shots; images: Images; phones: Phones; macs?: Macs; session: Session; signal?: AbortSignal; /** When the turn began that this call is from, if the agent says so. */ turn?: number };
 export type Out = { text: string; image?: string };
 type Tool = { name: string; title: string; description: string; readOnly?: boolean; schema: Record<string, unknown>; run: (a: any, c: Ctx) => Promise<Out> };
 
@@ -162,7 +162,7 @@ export const TOOLS: Tool[] = [
       const { same, more } = await c.store.tx(() => {
         const now = here(); // It may have changed while the picture was read.
         if (half() || (due(now) && (!its || !due(asked) || now.asked_at !== asked.asked_at))) throw new UserError(`#c${now.n} went out again since you read it, and another agent may have it by now. Your answer wasn't saved. Call canvas_comments: if it is yours, you get it there with what is new.`);
-        if (c.store.unread(now, c.session.id)) { const more = describe(c.store, now); c.store.gave(now.id); c.store.answer(now, c.session.id, { state: "working", text: "" }); return { same: false, more }; }
+        if (c.store.unread(now, c.session.id) || c.deliver.early(now, c.session.id, c.turn)) { const more = describe(c.store, now); c.store.gave(now.id); c.store.answer(now, c.session.id, { state: "working", text: "" }); return { same: false, more }; }
         return { ...c.store.answer(now, c.session.id, { state: a.state, text: a.text ?? "", options: a.options, picture, differs }), more: null };
       });
       if (more) return { text: `The person said more about this, or sent it again, since you read it, so your answer wasn't saved yet:\n\n${more}\n\nTake that in, then call canvas_answer again.${c.deliver.reminder(c.session.id)}` };

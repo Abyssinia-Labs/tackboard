@@ -27,6 +27,7 @@ test("words that couldn't be left stay on the phone, also when others go", async
 }, 10_000);
 test("a draft that the Mac has is changed by what its boards are, not only by their addresses", async () => {
   const p = phone(), asked: any[] = []; (p.far as any).guest.ask = async (what: string, b: object) => { asked.push([what, b]); return { ok: 200, body: new TextEncoder().encode("{}") }; }; (p.far as any).views.set(`${REF} `, { boards: [{ id: 71, slug: "basket" }, { id: 72, slug: "map" }], comments: [{ id: 5, msgs: [] }] }); await p.far.api("draft", { id: 5, boards: ["map"] }); expect(asked).toEqual([["draft", { id: 5, boards: ["map"], on: [72] }]]);
+  await expect(p.far.api("draft", { id: 5, boards: Array(501).fill("map") })).rejects.toThrow("too many boards"); expect(asked).toHaveLength(1);
 });
 test("what nobody knows to have arrived stays on the phone, also when the page is closed or others arrive", async () => {
   const p = phone(); await add(p, "Red"); p.o.hold = true; p.open(); await Bun.sleep(20); const kept = p.kept()!; expect(JSON.parse(kept).said).toHaveLength(1);

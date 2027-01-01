@@ -4,7 +4,7 @@
  */
 import { UserError } from "../config";
 import type { Comment, Design, Rect, Store } from "../store";
-import { ASKS, type Ask, MOST_BOARDS, MOST_WORDS, UNDOES } from "./list";
+import { ASKS, type Ask, MOST_BOARDS, MOST_WORDS, TOO_MANY, UNDOES } from "./list";
 import type { Numbers } from "./numbers";
 
 export const REFUSED = "Phones can open designs, use them, comment and send. Do this on the Mac.";
@@ -37,11 +37,11 @@ const comment = (b: With) => ({ design: word(b.design), boards: names(b.boards),
  * nothing is guessed.
  */
 function placed(store: Store, b: With): With & { lost?: boolean; away?: boolean; /** Of several, those that were moved to another design or archived since. */ also?: number[] } {
-  if (b.on === undefined) return b; const all = Array.isArray(b.on); if (all ? (b.on as unknown[]).includes(null) : b.on === null) return { ...b, board: undefined, boards: undefined, lost: true, away: true }; const ids = (all ? b.on as unknown[] : [b.on]).filter((x): x is number => Number.isFinite(x)), in_ = ids.flatMap(id => store.get<{ d: number }>("select design_id d from board where id=?", id)?.d ?? []), seen = in_.filter(d => store.boards(d).some(x => ids.includes(x.id))), all_ = seen.length ? seen : in_;
+  if (b.on === undefined) return b; const all = Array.isArray(b.on); if (all ? (b.on as unknown[]).includes(null) : b.on === null) return { ...b, board: undefined, boards: undefined, lost: true, away: true }; const ids = (all ? b.on as unknown[] : [b.on]).filter((x): x is number => Number.isFinite(x)), in_ = ids.flatMap(id => store.get<{ d: number }>("select design_id d from board where id=?", id)?.d ?? []), isAway = (d: number) => !!store.archived(store.get<{ p: number }>("select project_id p from design where id=?", d)!.p, d), seen = in_.filter(d => !isAway(d) && store.boards(d).some(x => ids.includes(x.id))), all_ = seen.length ? seen : in_;
   // One of them may have been moved since. What is said about several stays with the others, as it does when the Mac has it by then. It is never where none of them can be seen, when another place has one.
   const design = all_.find(d => d === said(() => store.resolve(word(b.design) ?? "").design.id)) ?? all_[0];
   if (design === undefined) return { ...b, board: undefined, boards: undefined, lost: true }; const there = store.boards(design).filter(x => ids.includes(x.id)), at = store.nowAt("design", design)!;
-  return { ...b, design: at, board: !all && there.length ? `${at}/${there[0]!.slug}` : undefined, boards: all && there.length ? there.map(x => x.slug) : undefined, lost: !there.length, ...(all && there.length && { also: ids.filter(id => !there.some(x => x.id === id) && !!store.get("select 1 from board where id=?", id)) }) };
+  return { ...b, design: at, board: !all && there.length ? `${at}/${there[0]!.slug}` : undefined, boards: all && there.length ? there.map(x => x.slug) : undefined, lost: !there.length || isAway(design), ...(all && there.length && { also: ids.filter(id => !there.some(x => x.id === id) && !!store.get("select 1 from board where id=?", id)) }) };
 }
 
 /** A phone that didn't hear the answer says the same thing again, under the same number. */
@@ -69,7 +69,7 @@ export function allowed({ store, acts, numbers, ...at }: Service): (what: unknow
     send: b => { const of = list(b.to)?.flatMap(p => (Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [[p[0], p[1]]] : [])); if (!of) throw new UserError("Choose who gets this first."); return act("send", { design: word(b.design), to: of }); },
     give: b => act("give", { id: number(b.id), to: number(b.to) }),
   };
-  return async (what, b, own = true) => { if (typeof what !== "string" || !ASKS.has(what)) throw new UserError(REFUSED); return can[what as Ask](numbers.asked(what as Ask, b && typeof b === "object" ? b : {}, own)); };
+  return async (what, b, own = true) => { if (typeof what !== "string" || !ASKS.has(what)) throw new UserError(REFUSED); /* Never only some of them. */ for (const x of [b?.boards, b?.on]) if (Array.isArray(x) && x.length > MOST_BOARDS) throw new UserError(TOO_MANY); return can[what as Ask](numbers.asked(what as Ask, b && typeof b === "object" ? b : {}, own)); };
 }
 
 /**
@@ -78,7 +78,7 @@ export function allowed({ store, acts, numbers, ...at }: Service): (what: unknow
  */
 export type Left = { at: number; ref: string; say: With[]; send: [comment: number, session: number][]; to: number | null };
 /** Words that found no place, and what they were about: a design that is archived, has no boards any more, or isn't on this Mac. */
-export type Unplaced = { about: string; why: "archived" | "empty" | "gone" | /** It isn't here yet. */ "away" | /** The comment was deleted meanwhile. */ "deleted" | /** It was sent or changed meanwhile. */ "late"; text: string };
+export type Unplaced = { about: string; why: "archived" | "empty" | "gone" | /** It isn't here yet. */ "away" | /** The comment was deleted meanwhile. */ "deleted" | /** It was sent or changed meanwhile. */ "late"; text: string; /** The number it came under, when another Mac may still find a place for it. */ once?: string };
 /** Null when the store says no to it, which it also would the next time. What goes wrong otherwise is thrown on, so that it is tried again. */
 const said = <T>(f: () => T): T | null => { try { return f(); } catch (e) { if (e instanceof UserError) return null; throw e; } };
 /**
@@ -115,7 +115,7 @@ export function take(store: Store, b: Partial<Left>, before: Before, lose: (u: U
     }
     if (!made) {
       const of = several && !away ? (Array.isArray(was.on) ? was.on as unknown[] : []).flatMap(id => store.get<{ name: string }>("select name from board where id=?", number(id) ?? 0) ?? []).map(x => x.name) : [];
-      shown({ about: of.join(", ") || (home?.design.name ?? word(b.ref) ?? ""), why: away || of.length ? "archived" : home ? "empty" : "gone", text: words }); continue;
+      shown({ about: of.join(", ") || (home?.design.name ?? word(b.ref) ?? ""), why: away || of.length ? "archived" : home ? "empty" : "gone", text: words, ...(once && { once }) }); continue;
     }
     if (raw.changed) late("late"); if (once) before.became(once, made.id, words); if (there(goesTo)) goes(home!.design, made.id, goesTo);
   }

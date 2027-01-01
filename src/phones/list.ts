@@ -13,3 +13,4 @@ export const UNDOES: readonly string[] = ["send", "withdraw", "delete"];
 export const MOST_WORDS = 20_000;
 /** How many boards one comment from a phone can name. */
 export const MOST_BOARDS = 500;
+export const TOO_MANY = "That is about too many boards to send. Say it in two comments.";

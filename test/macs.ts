@@ -18,6 +18,7 @@ export class Mac {
   private dues() { return new Set(this.store.all<{ id: number }>("select id from session where id not in (select session_id from afar)").flatMap(({ id }) => this.store.waitingFor(id).filter(c => c.handed_at === null).map(c => `${c.id} ${id}`).concat(this.store.toBuild(id).filter(p => p.handed_at === null).map(p => `page ${p.board_id} ${id}`)))); }
   /** What becomes due for an agent here is brought to it at the next event, which has to come with it. Otherwise it would lie there until the agent asks by itself. */
   private isBrought() {
+    const short = this.store.areShort?.(); for (const { id } of this.store.all<{ id: number }>("select id from comment")) if (short && short(id) !== this.store.isShort!(id)) throw new Error(`${this.name}: whether all of comment ${id} is here depends on how that is asked`);
     const now = this.dues();
     for (const x of now) if (!this.due.has(x) && !this.spoken) throw new Error(`On ${this.name} something became due, and nobody brings it to its agent.`); this.due = now; this.spoken = false;
   }
@@ -35,7 +36,7 @@ export class Mac {
 export const claims = (ms: Mac[]) => { const gave = new Map<string, string>(), off = new Set<Mac>(), told: string[] = []; return { off, told, of: (m: Mac) => new Claims({ store: m.store, shared: m.shared, me: m.name, links: new Map(), circle: { any: true, get: (id: string) => ms.find(x => x.name === id) ?? null, all: () => ms.filter(x => x !== m).map(x => ({ self: x.shared.me.id, had: x.shared.had })) }, get ready() { return !off.has(m); }, ask: async ({ key }: { key: string }) => { if (off.has(m)) return null; if (!gave.has(key)) gave.set(key, m.name); return { t: "claimed", who: gave.get(key) }; }, afar: (s: number | null) => s !== null && !!m.store.get("select 1 from afar where session_id=?", s), told: (id: string) => told.push(id), news() {}, host: { takes: () => true, again: () => {} } } as unknown as Macs) }; };
 /** An agent on this Mac uses one of its tools, as it does over MCP. `may`: what is asked before something is handed over. */
 export async function uses(m: Mac, by: number, tool: string, args: Record<string, unknown>, may: Ctx["deliver"]["may"] = async (cs, ps) => [cs, ps]): Promise<string> {
-  const session = m.store.get<Session>("select * from session where id=?", by)!, run = TOOLS.find(t => t.name === `canvas_${tool}`)!.run, quiet = { may, reminder: () => "", passed: () => "", wait: async () => null } as unknown as Ctx["deliver"];
+  const session = m.store.get<Session>("select * from session where id=?", by)!, run = TOOLS.find(t => t.name === `canvas_${tool}`)!.run, quiet = { may, early: () => false, reminder: () => "", passed: () => "", wait: async () => null } as unknown as Ctx["deliver"];
   try { return (await run(args, { store: m.store, session, deliver: quiet, images: { take: async (html: string) => html, edits: async (e: unknown) => e } } as unknown as Ctx)).text; } catch (e) { if (e instanceof TwoOf) await m.tx(s => s.heard(e)); throw e; }
 }
 const bodies = (b: Batch) => b.parts.flatMap(p => (p.part === "made" && (p.kind === "rev" || p.kind === "variant") ? [JSON.parse(p.val).hash as string | null] : [])).filter(h => h !== null);

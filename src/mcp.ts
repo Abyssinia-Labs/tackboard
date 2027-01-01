@@ -11,6 +11,8 @@ import { call, INSTRUCTIONS, TOOLS } from "./tools";
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const harnessOf = (client: string) => { const c = client.toLowerCase(); return c.includes("claude") ? "claude" : c.includes("codex") ? "codex" : c.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "agent"; };
 
+const number = (x: unknown) => (Number.isFinite(x) ? x as number : undefined);
+
 export class Mcp {
   /** Connections that haven't called anything yet. Every agent on the Mac connects; few draw. */
   private fresh = new Map<string, string>();
@@ -63,7 +65,7 @@ export class Mcp {
         try {
           const id = r.headers.get("mcp-session-id") ?? `none-${harnessOf(r.headers.get("user-agent") ?? "agent")}`;
           const session = await this.who(id, r.headers.get("user-agent") ?? "agent", m.params?._meta);
-          const out = await call(m.params?.name, m.params?.arguments, { store: this.store, deliver: this.deliver, shots: this.shots, images: this.images, phones: this.phones, macs: this.macs, session, signal: r.signal });
+          const out = await call(m.params?.name, m.params?.arguments, { store: this.store, deliver: this.deliver, shots: this.shots, images: this.images, phones: this.phones, macs: this.macs, session, signal: r.signal, turn: number(m.params?._meta?.["x-codex-turn-metadata"]?.turn_started_at_unix_ms) });
           if (!out.image) return say(out.text);
           return ok({ content: [{ type: "text", text: out.text }, { type: "image", data: Buffer.from(await Bun.file(out.image).arrayBuffer()).toString("base64"), mimeType: "image/png" }] });
         } catch (e) {

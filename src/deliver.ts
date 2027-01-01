@@ -70,6 +70,9 @@ export class Deliver {
   /** Looks again whether something can go to them. */
   again(sessions: number[]) { for (const s of sessions) if (this.has(s)) this.soon(s); }
   private busy = new Set<number>();
+  /** When a comment was last put in Codex's queue. What is in there is read once the turn that runs is over. */ private queued = new Map<string, number>();
+  /** Its agent was told by way of a queue, and this is from a turn that began before that. So what it says is about what it read before. */
+  early(c: Comment, session: number, turn: number | undefined): boolean { return turn !== undefined && c.state === "sent" && c.handed_at !== null && c.to_session === session && turn < (this.queued.get(`${c.id} ${session}`) ?? 0); }
   /** Why the last try failed, for the person to see. */
   readonly failed = new Map<number, string>();
   /** Told when a session turns out to be reachable or not, which nothing in the store shows. */
@@ -86,10 +89,12 @@ export class Deliver {
   /** What waited for an agent at the last look. */ private knew = new Set<string>();
   /** A comment can become due by something else than what is said in it: the rest of what another Mac says has come, its board is back, its agent is one that was here already. So what is due now and wasn't before is brought there, whatever made it so. */
   private look() {
-    const now = new Set<string>(); for (const { s } of this.store.all<{ s: number }>("select distinct to_session s from comment where state='sent' and handed_at is null and to_session is not null")) for (const c of this.fresh(s)) { const is = `${c.id} ${s} ${c.asked_at}`; now.add(is); if (!this.knew.has(is)) this.soon(s); }
-    for (const { s } of this.store.all<{ s: number }>("select distinct to_session s from page where state='sent' and handed_at is null and to_session is not null")) for (const p of this.build(s)) { const is = `page ${p.board_id} ${s} ${p.updated}`; now.add(is); if (!this.knew.has(is)) this.soon(s); }
+    const now = new Set<string>(); for (const { s, known } of this.due_("comment")) for (const c of this.fresh(s)) { const is = `${c.id} ${s} ${known} ${c.asked_at}`; now.add(is); if (!this.knew.has(is)) this.soon(s); }
+    for (const { s, known } of this.due_("page")) for (const p of this.build(s)) { const is = `page ${p.board_id} ${s} ${known} ${p.updated}`; now.add(is); if (!this.knew.has(is)) this.soon(s); }
     this.knew = now;
   }
+  /** Who something may wait for, and whether that is an agent that can be found again: one that gets its lasting ID can be told from then on. */
+  private due_(table: "comment" | "page") { return this.store.all<{ s: number; known: number }>(`select distinct x.to_session s, s.ext_id is not null known from ${table} x join session s on s.id=x.to_session where x.state='sent' and x.handed_at is null`); }
   private fresh(session: number) { return this.store.waitingFor(session).filter(c => c.handed_at === null); }
   private build(session: number) { return this.store.toBuild(session).filter(p => p.handed_at === null); }
   private has(session: number) { return this.fresh(session).length > 0 || this.build(session).length > 0 || this.stops(session); }
@@ -107,14 +112,14 @@ export class Deliver {
     // Asking another Mac takes a moment, and something may have been changed or taken back by then.
     if (this.stopping) return; const same = <T extends { updated: number }>(now: T[], key: (x: T) => number, had: T[]) => now.filter(x => had.some(y => key(y) === key(x) && y.updated === x.updated)); cs = same(this.fresh(session), c => c.id, cs); ps = same(this.build(session), p => p.board_id, ps);
     const w = this.waiters.get(session); if (!cs.length && !ps.length && !this.stops(session) && !(w && this.store.passedFrom(session).length)) return;
-    if (w) { this.waiters.delete(session); w.hold(); for (const c of cs) w.got?.comments.add(c.id); for (const p of ps) w.got?.boards.add(p.board_id); const said = this.words(cs, ps); if (said) await this.told(cs, ps); w.done([said, this.passed(session)].filter(Boolean).join("\n\n")); return; }
+    if (w) { this.waiters.delete(session); w.hold(); for (const c of cs) this.queued.delete(`${c.id} ${session}`); for (const c of cs) w.got?.comments.add(c.id); for (const p of ps) w.got?.boards.add(p.board_id); const said = this.words(cs, ps); if (said) await this.told(cs, ps); w.done([said, this.passed(session)].filter(Boolean).join("\n\n")); return; }
     const s = this.store.get<Session>("select * from session where id=?", session);
     if (s?.harness !== "codex" || !s.ext_id) return;
-    this.busy.add(session); const off = this.stops(session) ? this.leave(session) : null, text = [this.words(cs, ps), off?.text].filter(Boolean).join("\n\n"), said = this.store.saying(cs); // They can be changed while Codex takes them.
+    this.busy.add(session); const off = this.stops(session) ? this.leave(session) : null, text = [this.words(cs, ps), off?.text].filter(Boolean).join("\n\n"), said = this.store.saying(cs), began = Date.now(); // They can be changed while Codex takes them.
     try {
       const codex = this.codex ?? programOf("codex") ?? "codex", p = Bun.spawn([codex, "queue", "--thread", s.ext_id, "--message", text], { stdin: "ignore", stdout: "ignore", stderr: "pipe", timeout: 20_000, env: envFor(codex) });
       const err = await new Response(p.stderr).text();
-      if ((await p.exited) === 0) { this.failed.delete(session); await this.told(cs, ps, said); await off?.told(); }
+      if ((await p.exited) === 0) { this.failed.delete(session); for (const c of cs) this.queued.set(`${c.id} ${session}`, began); await this.told(cs, ps, said); await off?.told(); }
       else this.failed.set(session, err.trim().split("\n").pop()?.slice(0, 200) || "Codex didn't take the message.");
     } catch (e) { this.failed.set(session, `Codex couldn't be started: ${e instanceof Error ? e.message : e}`); }
     finally { this.busy.delete(session); this.onReach(session); }

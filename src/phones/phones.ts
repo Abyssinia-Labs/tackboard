@@ -83,7 +83,7 @@ export class Phones implements Ear {
     const c = this.code;
     return { go: new URL(this.go).host, name: this.host.name(), state: this.state, awake: this.book.awake, most: LIMITS.devices,
       phones: this.book.all().map(p => ({ id: p.id, name: p.name, added: p.added, seen: p.seen, here: this.here(p.id) })),
-      /** Said on a phone, and without a place here. */ unplaced: this.book.unplaced.map(({ keep: _, ...u }) => u),
+      /** Said on a phone, and without a place here. */ unplaced: this.book.unplaced.map(({ keep: _, once: _o, ...u }) => u),
       /** `url` only once the relay knows the code, or whoever is quick finds nobody. */
       code: c && !c.used ? { url: this.line?.state === "on" ? `${this.go}/#${codeText(c.code)}` : null, until: c.until } : null };
   }
@@ -206,7 +206,7 @@ export class Phones implements Ear {
     if (this.book.unplaced.length !== n) this.host.changed();
   }
   /** Something came from another Mac. What was left about it can take its place now. */
-  async arrived() { const waits = this.book.unplaced.some(u => u.keep) || this.book.later.length > 0; if (waits && !this.stopped && (await this.host.store.tx(() => takeWaiting(this.host.store, this.host.numbers, this.book)))) this.host.changed(); }
+  async arrived() { const waits = this.book.unplaced.some(u => u.keep || u.once) || this.book.later.length > 0; if (waits && !this.stopped && (await this.host.store.tx(() => takeWaiting(this.host.store, this.host.numbers, this.book)))) this.host.changed(); }
   /** One after the other, in the order the relay has them. What still stands in line when the line to the relay ends comes again with the next. */
   private inTurn(on: Caller, from: string, b: Bytes) { const n = this.drops.get(on); this.mails = this.mails.then(() => (n === this.drops.get(on) ? this.taken(on, from, b) : undefined)); }
   /** Whether something the same phone left before this one is still to be saved. One that never can be doesn't hold up the others for good. */
