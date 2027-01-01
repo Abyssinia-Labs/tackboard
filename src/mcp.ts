@@ -38,11 +38,24 @@ export class Mcp {
     return s;
   }
 
+  /**
+   * Claude Code doesn't say who it is, only its hook does, after a call. One that goes on with an earlier session connects anew and
+   * needn't open a design again. So until it is known, its answers say which connection this is, and the hook joins the two.
+   */
+  private mark(s: Session, said: string): string {
+    const mark = `[tackboard session s${s.id}]`; if (said.includes(mark) || s.harness !== "claude" || this.store.get<Session>("select * from session where id=?", s.id)?.ext_id !== null) return ""; const n = (this.marked.get(s.id) ?? 0) + 1; if (n > 3) return ""; // It has no hook.
+    if (this.marked.size > 10_000) this.marked.clear(); this.marked.set(s.id, n); return `\n${mark}`;
+  }
+  private marked = new Map<number, number>(); private calls = new Map<number, number>();
+  private async during<T>(session: number, f: () => Promise<T>): Promise<T> { this.calls.set(session, (this.calls.get(session) ?? 0) + 1); try { return await f(); } finally { const n = this.calls.get(session)! - 1; if (n) this.calls.set(session, n); else this.calls.delete(session); } }
+  /** Whether nothing that it called is still under way, or soon isn't. Until then it can't become another one. */
+  async quiet(session: number): Promise<boolean> { for (let i = 0; i < 100 && this.calls.has(session); i++) await Bun.sleep(50); return !this.calls.has(session); }
+
   async handle(r: Request): Promise<Response> {
     if (r.method === "DELETE") {
       const id = r.headers.get("mcp-session-id"), m = id && this.store.mcp(id);
       if (id) this.fresh.delete(id);
-      if (m) await this.store.tx(() => this.store.endSession(m.session_id));
+      if (m && !(await this.deliver.stopped(m.session_id))) await this.store.tx(() => this.store.endSession(m.session_id));
       return new Response(null, { status: 200 });
     }
     if (r.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST, DELETE" } });
@@ -65,9 +78,9 @@ export class Mcp {
         try {
           const id = r.headers.get("mcp-session-id") ?? `none-${harnessOf(r.headers.get("user-agent") ?? "agent")}`;
           const session = await this.who(id, r.headers.get("user-agent") ?? "agent", m.params?._meta);
-          const out = await call(m.params?.name, m.params?.arguments, { store: this.store, deliver: this.deliver, shots: this.shots, images: this.images, phones: this.phones, macs: this.macs, session, signal: r.signal, turn: number(m.params?._meta?.["x-codex-turn-metadata"]?.turn_started_at_unix_ms) });
-          if (!out.image) return say(out.text);
-          return ok({ content: [{ type: "text", text: out.text }, { type: "image", data: Buffer.from(await Bun.file(out.image).arrayBuffer()).toString("base64"), mimeType: "image/png" }] });
+          const out = await this.during(session.id, () => call(m.params?.name, m.params?.arguments, { store: this.store, deliver: this.deliver, shots: this.shots, images: this.images, phones: this.phones, macs: this.macs, session, signal: r.signal, turn: number(m.params?._meta?.["x-codex-turn-metadata"]?.turn_started_at_unix_ms) }));
+          const text = `${out.text}${this.mark(session, out.text)}`; if (!out.image) return say(text);
+          return ok({ content: [{ type: "text", text }, { type: "image", data: Buffer.from(await Bun.file(out.image).arrayBuffer()).toString("base64"), mimeType: "image/png" }] });
         } catch (e) {
           if (e instanceof UserError) return say(e.message, true);
           console.error(e); return say(`Tackboard had a problem: ${e instanceof Error ? e.message : e}. Your change may not be saved; read the board to check.`, true);

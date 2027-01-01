@@ -19,6 +19,7 @@ import { Both } from "./phones/both";
 import { Numbers } from "./phones/numbers";
 import { Phones } from "./phones/phones";
 import { Shots, browserHere } from "./shots";
+import { T3 } from "./t3";
 import { Store, type Comment, type Event, type Session } from "./store";
 import { MOST_STEPS } from "./steps";
 import { call } from "./tools";
@@ -35,7 +36,7 @@ export function page(html: string): string {
 
 export async function serve() {
   const ui = await screens();
-  const store = new Store(HOME), deliver = new Deliver(store), shots = new Shots(join(HOME, "pictures"), LOCAL), images = new Images(join(HOME, "images")), hub = new Hub(), shared = new Shared(store, macName()), numbers = new Numbers(store, shared), phones: Phones = new Phones({ store, name: macName, numbers, ask: (what, b, own) => forPhones(what, b, own), watch: (o, put, reload) => watch({ ...o, design: numbers.in("design", o.design) ?? 0 }, es => put(numbers.events(es)), reload), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "phones" }]); } }, hub), macs = new Macs({ store, shared, name: macName, mark: await markOf(), images: join(HOME, "images"), came: hashes => { for (const v of viewers) v([{ seq: store.seq, type: "image", hashes }]); }, key: () => phones.book.key(), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, leave: g => phones.leave(g), takes: id => { const s = store.get<Session>("select * from session where id=?", id); return !!s && deliver.now(s); }, failed: id => deliver.failed.get(id) ?? null, told: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, again: ids => deliver.again(ids) }, hub), mcp = new Mcp(store, deliver, shots, images, phones);
+  const store = new Store(HOME), t3 = new T3(), deliver = new Deliver(store, undefined, t3), shots = new Shots(join(HOME, "pictures"), LOCAL), images = new Images(join(HOME, "images")), hub = new Hub(), shared = new Shared(store, macName()), numbers = new Numbers(store, shared), phones: Phones = new Phones({ store, name: macName, numbers, ask: (what, b, own) => forPhones(what, b, own), watch: (o, put, reload) => watch({ ...o, design: numbers.in("design", o.design) ?? 0 }, es => put(numbers.events(es)), reload), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "phones" }]); } }, hub), macs = new Macs({ store, shared, name: macName, mark: await markOf(), images: join(HOME, "images"), came: hashes => { for (const v of viewers) v([{ seq: store.seq, type: "image", hashes }]); }, key: () => phones.book.key(), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, leave: g => phones.leave(g), takes: id => { const s = store.get<Session>("select * from session where id=?", id); return !!s && deliver.now(s); }, failed: id => deliver.failed.get(id) ?? null, by: id => deliver.by({ id }), told: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, again: ids => deliver.again(ids) }, hub), mcp = new Mcp(store, deliver, shots, images, phones);
   const flush = setInterval(() => { try { store.flushSeen(); } catch (e) { console.error(e); } }, 30_000);
   const started = Date.now();
   /** The last events, so a page that was away for a moment catches up instead of loading everything again. */
@@ -117,7 +118,7 @@ export async function serve() {
   /** One design, as a page shows it. */
   const designAt = (ref: string, version?: number) => {
     const { project, design } = store.resolve(ref), away = store.archived(project.id, design.id); if (away) throw new Archived(`The ${away.kind} ${away.name} is archived.`, away);
-    const d = store.view(design, version || undefined); return { ...d, /** This Mac's name, while there are others. */ mac: shared.on ? macs.name : null, sessions: d.sessions.map(x => { const far = macs.farFrom(x.id), r = far && macs.reach.of(x.id); return { ...x, now: far ? !!r?.now : deliver.now(x), failed: far ? (r?.failed ?? null) : (deliver.failed.get(x.id) ?? null), /** The other Mac it works on. `on`: it is awake. */ mac: far }; }), /** Comments that another Mac may have given away meanwhile. */ unsure: d.comments.filter(c => macs.claims.unsure.has(String(c.id))).map(c => c.id) };
+    const d = store.view(design, version || undefined); return { ...d, /** This Mac's name, while there are others. */ mac: shared.on ? macs.name : null, sessions: d.sessions.map(x => { const far = macs.farFrom(x.id), r = far && macs.reach.of(x.id); return { ...x, now: far ? !!r?.now : deliver.now(x), ...(far ? { via: r?.via ?? null, held: r?.held ?? null } : deliver.by(x)), failed: far ? (r?.failed ?? null) : (deliver.failed.get(x.id) ?? null), /** The other Mac it works on. `on`: it is awake. */ mac: far }; }), /** Comments that another Mac may have given away meanwhile. */ unsure: d.comments.filter(c => macs.claims.unsure.has(String(c.id))).map(c => c.id) };
   };
   const blob = (hash: string) => { if (!/^[0-9a-f]{40}$/.test(hash)) return null; try { return store.blob(hash); } catch { return null; } };
   const boardPage = (hash: string) => { const html = blob(hash); return html === null ? null : page(html); }, usePage = async (hash: string) => { const html = blob(hash); return html === null ? null : usable(html, await images.within(html), MOST_STEPS); };
@@ -172,14 +173,18 @@ export async function serve() {
     }
     if (path === "/hook/claude" && r.method === "POST") {
       const h: any = await r.json(); if (typeof h?.session_id !== "string") return text("");
-      if (h.hook_event_name === "SessionEnd") { const s = store.get<Session>("select * from session where harness='claude' and ext_id=?", h.session_id); if (s && h.reason !== "clear") await store.tx(() => store.endSession(s.id)); return text(""); }
-      const said = String(h.tool_name ?? "").endsWith("canvas_open") ? /\[tackboard session s(\d+)\]/.exec(JSON.stringify(h.tool_response ?? ""))?.[1] : undefined;
-      const id = said ? await store.tx(() => store.bindSession(Number(said), h.session_id)) : store.get<Session>("select * from session where harness='claude' and ext_id=?", h.session_id)?.id;
+      if (h.hook_event_name === "SessionEnd") { const s = store.get<Session>("select * from session where harness='claude' and ext_id=?", h.session_id); if (s && h.reason !== "clear" && !(await deliver.stopped(s.id))) await store.tx(() => store.endSession(s.id)); return text(""); }
+      // What is on a board can say the same words. Only canvas_open may say it of an agent that is known already; any other answer says it at its end, and only until then.
+      const opened = String(h.tool_name ?? "").endsWith("canvas_open"), marks = [...JSON.stringify(h.tool_response ?? "").matchAll(/\[tackboard session s(\d+)\]/g)].map(m => Number(m[1])), last = marks.at(-1), fits = async (n: number) => !!store.get("select 1 from session where id=? and harness='claude' and ext_id is null", n) && (await mcp.quiet(n));
+      const said = opened ? marks[0] : last !== undefined && (await fits(last)) ? last : undefined;
+      const id = said ? await store.tx(() => store.bindSession(said, h.session_id)) : store.get<Session>("select * from session where harness='claude' and ext_id=?", h.session_id)?.id;
+      if (id) await deliver.inThread(id, t3.own(r.headers.get("x-t3-thread"), r.headers.get("x-t3-by")));
       return text(id ? String(id) : "");
     }
     if (path === "/hook/wait") {
       const id = Number(url.searchParams.get("session")); if (!store.get("select 1 from session where id=?", id)) return text("");
-      const said = await deliver.wait(id, 24 * 3600_000, r.signal);
+      const claude = Number(url.searchParams.get("claude")), runs = () => { if (!Number.isInteger(claude) || claude < 2) return true; try { process.kill(claude, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } };
+      const said = await deliver.wait(id, 24 * 3600_000, r.signal, undefined, runs);
       return said === null && deliver.stopping ? text("Restarting", 503) : text(said ?? ""); // On a restart the hook asks again; when a newer hook took over, it leaves.
     }
     if (path === "/api/call" && r.method === "POST") {

@@ -2,6 +2,7 @@
  * Gets a sent comment to the agent it was sent to, by whichever way that agent can be reached:
  *  - something is waiting for it (the Claude Code hook, `tackboard comments`, a waiting MCP call): answer that;
  *  - Codex: queue a message on its thread, which an open session picks up by itself;
+ *  - an agent in T3 Code: send it to its thread, between two turns, when nothing of it runs here (`t3.ts`);
  *  - anything else: it stays in the store, and the agent is told about it the next time it calls.
  * A comment stays "sent" until the agent fetches or answers it, so a lost message is never a lost comment.
  */
@@ -9,10 +10,17 @@ import { envFor, programOf } from "./agents";
 import { join } from "node:path";
 import { forAgent, trailOf, wordsFor } from "./steps";
 import type { Comment, Page, Rect, Said, Saying, Session, Shown, Store, Told } from "./store";
+import { T3 } from "./t3";
 
 const REMIND_AFTER = 120_000;
 /** Something that waits often stops and starts again. Only when nothing took its place by then has it left. */
 const LEFT_AFTER = 1500;
+/** An agent that stopped this soon after it was handed something hasn't read it. Later, it has: sending it again would start a turn that the person may have just stopped. */
+const UNREAD = 10_000;
+/** An agent in T3 Code that wasn't here for so long isn't sent anything by itself. The page doesn't offer it either. */
+const LATELY = 2 * 864e5;
+/** Why something waits for an agent in T3 Code: it is in the middle of a turn, it waits for the person's answer there, or T3 Code is closed. */
+export type Held = "busy" | "asks" | "closed";
 
 const saidOn = (store: Store, c: Comment) => store.messages(c.id).map(m => { const on = m.who === "you" && store.saidOn(m.id); return `${m.who === "you" ? `The person${on ? `, on ${on}` : ""}` : "You"}: ${m.text}`; }).join("\n");
 export function describe(store: Store, c: Comment): string {
@@ -58,7 +66,7 @@ As soon as a page is there, and before you go on to the next, take a picture of 
   return out.join("\n\n");
 }
 
-type Waiter = { done: (text: string | null) => void; /** What is handed over stays handed over, so it isn't given up in the middle of that. */ hold: () => void; got?: Got };
+type Waiter = { done: (text: string | null) => void; /** What is handed over stays handed over, so it isn't given up in the middle of that. */ hold: () => void; got?: Got; /** The agent it belongs to still runs. */ runs: () => boolean };
 /** What somebody who waited was told about. */
 export type Got = { comments: Set<number>; boards: Set<number> };
 
@@ -77,7 +85,7 @@ export class Deliver {
   readonly failed = new Map<number, string>();
   /** Told when a session turns out to be reachable or not, which nothing in the store shows. */
   onReach: (session: number) => void = () => {};
-  constructor(private store: Store, private codex = process.env.TACKBOARD_CODEX) {
+  constructor(private store: Store, private codex = process.env.TACKBOARD_CODEX, private t3 = new T3(), /** How soon a thread that can't take anything now is looked at again, at first. */ private every = 4000) {
     store.onEvents(events => {
       for (const e of events) if (e.type === "comment") { const c = store.get<Comment>("select * from comment where id=?", e.id!); if (c?.state === "sent" && c.handed_at === null && c.to_session) this.soon(c.to_session); if (c) for (const s of store.hadBefore(c.id)) if (this.waiters.has(s) || c.withdrawn !== null || c.state === "waiting") this.soon(s); }
         else if (e.type === "page") { const p = store.page(e.board!); if (p?.state === "sent" && p.handed_at === null && p.to_session) this.soon(p.to_session); for (const s of store.calledOff(e.board!)) this.soon(s); }
@@ -107,30 +115,71 @@ export class Deliver {
 
   private async deliver(session: number) {
     // Nothing is asked for that couldn't be handed over from here.
-    if (this.stopping || (!this.waiters.has(session) && !this.store.get("select 1 from session where id=? and harness='codex' and ext_id is not null", session))) return; if (this.busy.has(session)) { this.missed.add(session); return; }
+    if (this.stopping || (!this.waiting(session) && !this.thread(session) && !this.store.get("select 1 from session where id=? and harness='codex' and ext_id is not null", session))) return; if (this.busy.has(session)) { this.missed.add(session); return; }
+    const thread = await this.free(session); if (thread === false || this.stopping) return; const looked = Date.now();
     this.busy.add(session); let cs: Told[], ps: Page[]; try { [cs, ps] = await this.may(this.fresh(session), this.build(session)); } finally { this.busy.delete(session); if (this.missed.delete(session)) this.soon(session); }
     // Asking another Mac takes a moment, and something may have been changed or taken back by then.
     if (this.stopping) return; const same = <T extends { updated: number }>(now: T[], key: (x: T) => number, had: T[]) => now.filter(x => had.some(y => key(y) === key(x) && y.updated === x.updated)); cs = same(this.fresh(session), c => c.id, cs); ps = same(this.build(session), p => p.board_id, ps);
-    const w = this.waiters.get(session); if (!cs.length && !ps.length && !this.stops(session) && !(w && this.store.passedFrom(session).length)) return;
-    if (w) { this.waiters.delete(session); w.hold(); for (const c of cs) this.queued.delete(`${c.id} ${session}`); for (const c of cs) w.got?.comments.add(c.id); for (const p of ps) w.got?.boards.add(p.board_id); const said = this.words(cs, ps); if (said) await this.told(cs, ps); w.done([said, this.passed(session)].filter(Boolean).join("\n\n")); return; }
+    if (thread && Date.now() - looked > 1000) { this.soon(session); return; } // It may be doing something else by now. This Mac has been told that it may, so the next time is quick.
+    const w = thread ? undefined : this.waiting(session); if (!cs.length && !ps.length && !this.stops(session) && !(w && this.store.passedFrom(session).length)) return;
+    if (w) { this.waiters.delete(session); w.hold(); for (const c of cs) this.queued.delete(`${c.id} ${session}`); for (const c of cs) w.got?.comments.add(c.id); for (const p of ps) w.got?.boards.add(p.board_id); const said = this.words(cs, ps); if (said) await this.told(cs, ps); if (!w.got && this.thread(session)) this.took.set(session, { at: Date.now(), comments: cs.map(c => c.id), boards: ps.map(p => p.board_id) }); w.done([said, this.passed(session)].filter(Boolean).join("\n\n")); return; }
     const s = this.store.get<Session>("select * from session where id=?", session);
-    if (s?.harness !== "codex" || !s.ext_id) return;
-    this.busy.add(session); const off = this.stops(session) ? this.leave(session) : null, text = [this.words(cs, ps), off?.text].filter(Boolean).join("\n\n"), said = this.store.saying(cs), began = Date.now(); // They can be changed while Codex takes them.
+    if (!s || (!thread && (s.harness !== "codex" || !s.ext_id))) return;
+    this.busy.add(session); const off = this.stops(session) ? this.leave(session) : null, text = [this.words(cs, ps), off?.text].filter(Boolean).join("\n\n"), said = this.store.saying(cs), began = Date.now(); // They can be changed while that is under way.
     try {
-      const codex = this.codex ?? programOf("codex") ?? "codex", p = Bun.spawn([codex, "queue", "--thread", s.ext_id, "--message", text], { stdin: "ignore", stdout: "ignore", stderr: "pipe", timeout: 20_000, env: envFor(codex) });
-      const err = await new Response(p.stderr).text();
-      if ((await p.exited) === 0) { this.failed.delete(session); for (const c of cs) this.queued.set(`${c.id} ${session}`, began); await this.told(cs, ps, said); await off?.told(); }
-      else this.failed.set(session, err.trim().split("\n").pop()?.slice(0, 200) || "Codex didn't take the message.");
-    } catch (e) { this.failed.set(session, `Codex couldn't be started: ${e instanceof Error ? e.message : e}`); }
+      const why = await (thread ? this.t3.send(thread, text) : this.queue(s.ext_id!, text));
+      if (why === null) { this.failed.delete(session); if (!thread) for (const c of cs) this.queued.set(`${c.id} ${session}`, began); await this.told(cs, ps, said); await off?.told(); } else this.failed.set(session, why);
+    } catch (e) { this.failed.set(session, e instanceof Error ? e.message : String(e)); } // It has it, and that couldn't be written down.
     finally { this.busy.delete(session); this.onReach(session); }
     if (!this.failed.has(session) && (this.missed.delete(session) || this.stops(session) || (await this.may(this.fresh(session), this.build(session))).some(x => x.length))) this.soon(session);
   }
 
+  /** The T3 Code thread it works in, if a comment can go there. */
+  private thread(session: number) { const s = this.store.get<Session>("select * from session where id=?", session); return s && Date.now() - this.store.lastSeen(s) < LATELY ? this.store.threadOf(session) : null; }
+  /** Who waits for it, unless the agent that started it is gone, which nobody would hear it from. */
+  private waiting(session: number) { const w = this.waiters.get(session); if (w && !w.runs()) { w.done(null); return undefined; } return w; }
+  /** Why something waits for an agent in T3 Code, and how often that was looked at. */ private held = new Map<number, { is: Held; times: number }>(); private later = new Map<number, Timer>();
+  /** What an agent in T3 Code was handed last by its hook. */ private took = new Map<number, { at: number; comments: number[]; boards: number[] }>();
+  /**
+   * The thread to send it to, when nothing goes on there. Null: it goes the usual way. False: not now. In the middle of a turn its hook
+   * can have it. That it is to leave something isn't worth a turn of its own, so that waits for its next call. While it asks the person something, a message would be taken for the answer, so nothing is ever sent then.
+   */
+  private async free(session: number): Promise<string | null | false> {
+    const thread = this.thread(session); if (!thread || this.waiters.get(session)?.got || (!this.fresh(session).length && !this.build(session).length)) { this.holds(session, null); return null; }
+    this.busy.add(session); let l; try { l = await this.t3.look(thread); } finally { this.busy.delete(session); this.missed.delete(session); } if (this.stopping) return false; // It is all read again after this.
+    if (l.is === "idle") { this.holds(session, null); return thread; } if (this.waiting(session)) { this.holds(session, null); return null; }
+    if (l.is === "gone") { this.holds(session, null); await this.store.tx(() => { this.store.inThread(session, null); this.store.endSession(session); }); return false; }
+    if (l.is === "failed") { this.holds(session, null); this.failed.set(session, l.why); this.onReach(session); return false; }
+    this.holds(session, l.is); return false;
+  }
+  private holds(session: number, is: Held | null) {
+    const was = this.held.get(session); clearTimeout(this.later.get(session)); this.later.delete(session); if (!is) { if (this.held.delete(session)) this.onReach(session); return; } if (this.stopping) return;
+    const times = was?.is === is ? was.times + 1 : 0; this.held.set(session, { is, times }); if (is !== "closed") this.failed.delete(session); if (!times) this.onReach(session);
+    this.later.set(session, setTimeout(() => { this.later.delete(session); this.soon(session); }, Math.min(this.every * 1.5 ** times, this.every * (is === "asks" ? 15 : 5))));
+  }
+  /** How it gets its comments, and why it doesn't now, for the page. */
+  by(s: Pick<Session, "id">): { via: "t3" | null; held: Held | null } { const t3 = this.thread(s.id) !== null; return { via: t3 ? "t3" : null, held: !t3 ? null : this.held.get(s.id)?.is ?? (this.t3.open ? null : "closed") }; }
+  /** Its hook says which thread of T3 Code it is in, or that it is in none. */
+  async inThread(session: number, thread: string | null) { if (this.store.threadOf(session) === thread) { if (thread && this.failed.delete(session)) this.onReach(session); return; } this.failed.delete(session); await this.store.tx(() => this.store.inThread(session, thread)); this.onReach(session); }
+  /** Its program stopped. True: it is in T3 Code, which starts it again for the next message. So it isn't closed, and what it was only just handed goes out again. */
+  async stopped(session: number): Promise<boolean> {
+    if (!this.store.threadOf(session)) return false; const w = this.waiters.get(session), took = this.took.get(session); if (w && !w.got) w.done(null); this.took.delete(session);
+    if (took && Date.now() - took.at < UNREAD) await this.store.tx(() => this.store.notRead(took.comments, took.boards, session)); if (this.has(session)) this.soon(session); return true;
+  }
+
+  /** Codex's own queue for a thread. Null: it has it. Otherwise why not. */
+  private async queue(thread: string, text: string): Promise<string | null> {
+    try {
+      const codex = this.codex ?? programOf("codex") ?? "codex", p = Bun.spawn([codex, "queue", "--thread", thread, "--message", text], { stdin: "ignore", stdout: "ignore", stderr: "pipe", timeout: 20_000, env: envFor(codex) }), err = await new Response(p.stderr).text();
+      return (await p.exited) === 0 ? null : err.trim().split("\n").pop()?.slice(0, 200) || "Codex didn't take the message.";
+    } catch (e) { return `Codex couldn't be started: ${e instanceof Error ? e.message : e}`; }
+  }
+
   /** Waits for the next comments. A newer waiter for the same session takes over from an older one. */
-  wait(session: number, ms: number, signal?: AbortSignal, got?: Got): Promise<string | null> {
+  wait(session: number, ms: number, signal?: AbortSignal, got?: Got, runs: () => boolean = () => true): Promise<string | null> {
     this.waiters.get(session)?.done(null);
     return new Promise(resolve => {
-      const w: Waiter = { done: text => { clearTimeout(timer); if (this.waiters.get(session) === w) this.waiters.delete(session); this.left(session); resolve(text); }, hold: () => clearTimeout(timer), got };
+      const w: Waiter = { done: text => { clearTimeout(timer); if (this.waiters.get(session) === w) this.waiters.delete(session); this.left(session); resolve(text); }, hold: () => clearTimeout(timer), got, runs };
       const timer = setTimeout(() => w.done(null), Math.min(ms, 2 ** 31 - 1));
       signal?.addEventListener("abort", () => w.done(null), { once: true });
       this.waiters.set(session, w); this.came(session);
@@ -143,12 +192,12 @@ export class Deliver {
   private came(session: number) { clearTimeout(this.leaving.get(session)); this.leaving.delete(session); if (!this.here.has(session)) { this.here.add(session); this.tell(session); } }
   private left(session: number) { if (this.stopping || !this.here.has(session)) return; clearTimeout(this.leaving.get(session)); this.leaving.set(session, setTimeout(() => { this.leaving.delete(session); if (!this.waiters.has(session) && this.here.delete(session)) this.tell(session); }, LEFT_AFTER)); }
   private tell(session: number) { const s = this.store.get<Session>("select * from session where id=?", session); if (s && !this.takes(s)) this.onReach(session); }
-  /** Codex takes a message whether or not something waits for it. */
-  private takes(s: Pick<Session, "id" | "harness">) { return s.harness === "codex" && !this.failed.has(s.id); }
+  /** Codex takes a message whether or not something waits for it, and so does a thread in T3 Code while that is open. */
+  private takes(s: Pick<Session, "id" | "harness">) { if (this.failed.has(s.id)) return false; if (s.harness === "codex") return true; const by = this.by(s); return by.via !== null && by.held !== "closed"; }
   /** Would it get a comment at once? */
   now(s: Pick<Session, "id" | "harness">) { if (this.store.get("select 1 from afar where session_id=?", s.id)) return false; return this.takes(s) || this.here.has(s.id); }
   stopping = false;
-  stop() { this.stopping = true; for (const t of this.leaving.values()) clearTimeout(t); this.leaving.clear(); for (const w of [...this.waiters.values()]) w.done(null); }
+  stop() { this.stopping = true; for (const t of this.leaving.values()) clearTimeout(t); this.leaving.clear(); for (const t of this.later.values()) clearTimeout(t); this.later.clear(); for (const w of [...this.waiters.values()]) w.done(null); }
 
   /** Tells an agent, once, what it is to leave: what the person took back, and which of its comments went to another agent. */
   passed(session: number): string { const { text, told } = this.leave(session); if (text) void told().catch(() => {}); /* Then it is told again. */ return text; }

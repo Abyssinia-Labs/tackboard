@@ -4,6 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 
+/** Tests may run in a thread of T3 Code themselves, and nothing they send may ever get there. */
+for (const k of Object.keys(process.env)) if (k.startsWith("T3CODE_") || k === "CLAUDE_PID") delete process.env[k];
+process.env.TACKBOARD_T3 = "/nowhere/t3";
+
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 export const freePort = () => new Promise<number>(ok => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = (s.address() as { port: number }).port; s.close(() => ok(p)); }); });
 

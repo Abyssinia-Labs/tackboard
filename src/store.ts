@@ -96,6 +96,8 @@ create table if not exists mark(board_id integer not null, el text not null, own
 create table if not exists variant(id integer primary key, op text, board_id integer not null, el text, base integer not null, head integer not null, session_id integer, hash text not null, edits text, state text not null, at integer not null);
 create index if not exists variant_open on variant(board_id) where state = 'open';
 create table if not exists session(id integer primary key, harness text not null, ext_id text, task text, dir text, seen integer not null, ended integer, unique(harness, ext_id));
+/* The T3 Code thread that an agent of this Mac works in. Only its newest agent has it. Other Macs don't get this. */
+create table if not exists thread(session_id integer primary key, id text not null unique);
 create table if not exists mcp(id text primary key, session_id integer not null, client text not null, at integer not null) without rowid;
 create table if not exists comment(id integer primary key, design_id integer not null, n integer not null, version integer not null, board_id integer not null, el text, rect text, label text not null, rev integer not null, answer_rev integer, to_session integer, state text not null, handed_at integer, at integer not null, updated integer not null, unique(design_id, n));
 create index if not exists comment_to on comment(to_session, state);
@@ -467,9 +469,15 @@ export class Store {
     this.run("update or replace called_off set session_id=? where session_id=?", to, id);
     const its = (q: string) => `replace(replace(${q}, '"to_session":${id},', '"to_session":${to},'), '"to_session":${id}}', '"to_session":${to}}')`; this.run("update msg set who=? where who=?", `s${to}`, `s${id}`); this.run("update build set to_session=? where to_session=?", to, id);
     this.run(`update page set talk=replace(talk, '"who":"s${id}"', '"who":"s${to}"') where talk like '%"who":"s${id}"%'`); for (const [t, q] of [["comment", "undo_to"], ["page", "undo_to"], ["decision", "data"]] as const) this.run(`update ${t} set ${q}=${its(q)} where ${q} like '%"to_session":${id}%'`);
-    for (const t of ["knew", "named", "visit"]) { this.run(`update or ignore ${t} set session_id=? where session_id=?`, to, id); this.run(`delete from ${t} where session_id=?`, id); }
+    this.run("update or replace thread set session_id=? where session_id=?", to, id); for (const t of ["knew", "named", "visit"]) { this.run(`update or ignore ${t} set session_id=? where session_id=?`, to, id); this.run(`delete from ${t} where session_id=?`, id); }
   }
   endSession(id: number) { this.run("update session set ended=? where id=?", Date.now(), id); this.emit({ type: "session", id }); }
+  /** The T3 Code thread it works in, as its hook says each time. Whoever had that thread before isn't there any more. Null: none. */
+  inThread(id: number, thread: string | null) {
+    const had = thread && this.get<{ session_id: number }>("select session_id from thread where id=? and session_id<>?", thread, id)?.session_id; this.run("delete from thread where session_id=? or id=?", id, thread);
+    if (thread) this.run("insert into thread values(?,?)", id, thread); if (had) this.endSession(had);
+  }
+  threadOf(id: number): string | null { return this.get<{ id: string }>("select t.id from thread t join session s on s.id=t.session_id where s.id=? and s.ended is null and s.id not in (select session_id from afar)", id)?.id ?? null; }
   /** Being seen is worth remembering but not worth a disk write each time. */
   touch(id: number, at = Date.now()) { if (at > (this.seenAt.get(id) ?? 0)) this.seenAt.set(id, at); }
   lastSeen(s: Session) { return Math.max(s.seen, this.seenAt.get(s.id) ?? 0); }
@@ -1270,6 +1278,11 @@ export class Store {
       else if (c.state === "sent" && c.updated === t.updated) { if (!had) this.gave(c.id); this.put(c, { handed_at: Date.now(), undo_to: null }); }
       else if (!this.get("select 1 from msg where id=? and comment_id=?", t.last, c.id)) this.pass(c.id, t.to_session);
     }
+  }
+  /** Whoever had been handed these a moment ago stopped before it could read them, so they go out again. */
+  notRead(comments: Iterable<number>, boards: Iterable<number>, session: number) {
+    for (const id of comments) { const c = this.get<Comment>("select * from comment where id=? and to_session=? and state='sent' and handed_at is not null", id, session); if (c) this.put(c, { handed_at: null }); }
+    for (const id of boards) { const p = this.page(id); if (p?.to_session === session && p.state === "sent" && p.handed_at !== null) this.putPage(p, { handed_at: null }); }
   }
   /** It was given to another agent while nobody could say whether the first one had it. It did, so that one is told to leave it. */
   hadIt(c: Comment, session: number) { if (c.to_session !== session) this.pass(c.id, session); }
