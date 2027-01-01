@@ -20,6 +20,8 @@ const LEFT_AFTER = 1500;
 const FRESH = 3000;
 /** An agent in T3 Code that wasn't here for so long isn't sent anything by itself. The page doesn't offer it either. */
 const LATELY = 2 * 864e5;
+/** Said of an agent whose thread may have something. Other Macs tell by these words which of its comments that is, so they stay as they are. */
+export const MAYBE = "T3 Code may have the message, and nobody knows.";
 /** Why something waits for an agent in T3 Code: it is in the middle of a turn, it waits for the person's answer there, or T3 Code is closed. */
 export type Held = "busy" | "asks" | "closed";
 
@@ -85,7 +87,9 @@ export class Deliver {
   /** Why the last try failed, for the person to see. */
   private readonly failed = new Map<number, string>();
   /** The same, also when a thread may have something and nobody knows. That stays so until its agent took it, whatever else gets there. */
-  why(session: number): string | null { return this.failed.get(session) ?? (!this.sending.has(session) && this.store.unsure(session) ? "T3 Code may have the message, and nobody knows." : null); }
+  why(session: number): string | null { return this.failed.get(session) ?? (!this.sending.has(session) && this.store.unsure(session) ? MAYBE : null); }
+  /** This one is such a thing. It isn't sent again unless the person says so. */
+  maybe(comment: number): boolean { const c = this.store.get<Comment>("select * from comment where id=? and state='sent' and handed_at is null", comment); return !!c?.to_session && !this.sending.has(c.to_session) && this.store.isGoing(c, c.to_session); }
   /** Told when a session turns out to be reachable or not, which nothing in the store shows. */
   onReach: (session: number) => void = () => {};
   constructor(private store: Store, private codex = process.env.TACKBOARD_CODEX, private t3 = new T3(), /** How soon a thread that can't take anything now is looked at again, at first. */ private every = 4000) {
@@ -150,8 +154,11 @@ export class Deliver {
   private async toThread(session: number, thread: string) {
     if (this.busy.has(session)) { this.missed.add(session); return; } if (!this.fresh(session).length && !this.build(session).length) { this.holds(session, null); return; }
     this.busy.add(session); let again = false; try { again = await this.sends(session, thread); } catch (e) { if (!this.stopping) { console.error(e); this.failed.set(session, "Tackboard couldn’t send it."); } } finally { this.busy.delete(session); if (!this.stopping) this.onReach(session); }
-    if (!this.stopping && (this.missed.delete(session) || again)) this.soon(session);
+    if (this.stopping) return; if (!this.failed.has(session)) this.tries.delete(session); if (this.missed.delete(session) || again) this.soon(session); else if (this.failed.has(session) && !this.held.has(session) && this.has(session)) this.retry(session);
   }
+  /** It may have been a moment's trouble, and nobody may call for hours. So it is tried again, after longer each time: at most a quarter of an hour. */
+  private retry(session: number) { const n = this.tries.get(session) ?? 0; this.tries.set(session, n + 1); clearTimeout(this.later.get(session)); this.later.set(session, setTimeout(() => { this.later.delete(session); this.soon(session); }, Math.min(this.every * 4 * 2 ** n, this.every * 225))); }
+  private tries = new Map<number, number>();
   /** True: look again at once, as something changed meanwhile. */
   private async sends(session: number, thread: string): Promise<boolean> {
     const began = Date.now(), look = await this.t3.look(thread); if (this.stopping) return false; if (this.thread(session) !== thread) return true;
@@ -173,11 +180,11 @@ export class Deliver {
   }
   /** How it gets its comments, and why it doesn't now, for the page. */
   by(s: Pick<Session, "id">): { via: "t3" | null; held: Held | null } { const t3 = this.thread(s.id) !== null; return { via: t3 ? "t3" : null, held: !t3 ? null : this.held.get(s.id)?.is ?? (this.t3.open ? null : "closed") }; }
-  /** Its hook says which thread of T3 Code it is in, or that it is in none. */
-  async inThread(session: number, now: In | null) {
-    const is = this.store.programOf(session); if (now ? this.store.threadOf(session) === now.thread && is?.pid === now.pid && is.since === now.since : !is) { if (now && this.failed.delete(session)) this.onReach(session); return; }
-    const had = await this.store.tx(() => this.store.inThread(session, now)); if (had === false) return; this.failed.delete(session); this.holds(session, null); if (had !== null) this.holds(had, null);
-    if (now) for (const s of [session, had]) { const w = s !== null && this.waiters.get(s); if (w && !w.got) w.done(null); } this.onReach(session); if (this.has(session)) this.soon(session);
+  /** Its hook says which thread of T3 Code it is in, or that it is in none. False: that hook is from a program that another one came after. */
+  async inThread(session: number, now: In | null): Promise<boolean> {
+    const is = this.store.programOf(session); if (now ? this.store.threadOf(session) === now.thread && is?.pid === now.pid && is.since === now.since : !is) { if (now && this.failed.delete(session)) { this.onReach(session); if (this.has(session)) this.soon(session); } return true; }
+    const had = await this.store.tx(() => this.store.inThread(session, now)); if (had === false) return false; this.tries.delete(session); this.failed.delete(session); this.holds(session, null); if (had !== null) this.holds(had, null);
+    if (now) for (const s of [session, had]) { const w = s !== null && this.waiters.get(s); if (w && !w.got) w.done(null); } this.onReach(session); if (this.has(session)) this.soon(session); return true;
   }
   /** It is in T3 Code, which starts it again for the next message. So when its program stops it isn't closed, and no hook of it waits. */
   inT3(session: number): boolean { return this.store.threadOf(session) !== null; }

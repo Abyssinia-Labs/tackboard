@@ -90,7 +90,9 @@ export class Mcp {
         try {
           const id = r.headers.get("mcp-session-id") ?? `none-${harnessOf(r.headers.get("user-agent") ?? "agent")}`;
           const [session, out] = await this.during(() => this.who(id, r.headers.get("user-agent") ?? "agent", m.params?._meta), async session => [session, await call(m.params?.name, m.params?.arguments, { store: this.store, deliver: this.deliver, shots: this.shots, images: this.images, phones: this.phones, macs: this.macs, session, signal: r.signal, turn: number(m.params?._meta?.["x-codex-turn-metadata"]?.turn_started_at_unix_ms) })] as const);
-          const mark = this.mark(session), text = `${out.text}${mark || (/\[tackboard session s\d+[^\]]*\]\s*$/.test(out.text) && m.params?.name !== "canvas_open" ? "\n." : "")}`; if (!out.image) return say(text);
+          // One that T3 Code started again isn't known yet, and something may wait for it. canvas_open ends with its own line, which has to stay there.
+          const mark = this.mark(session), ends = m.params?.name === "canvas_open" ? out.text.search(/\n?\[tackboard session s\d+\]\s*$/) : -1, at = ends < 0 ? out.text.length : ends, more = mark && m.params?.name !== "canvas_comments" && this.store.waitsInT3() ? "\n\nA comment may be waiting for you. Call canvas_comments." : "";
+          const text = `${out.text.slice(0, at)}${more}${out.text.slice(at)}${mark || (/\[tackboard session s\d+[^\]]*\]\s*$/.test(out.text) && m.params?.name !== "canvas_open" ? "\n." : "")}`; if (!out.image) return say(text);
           return ok({ content: [{ type: "text", text }, { type: "image", data: Buffer.from(await Bun.file(out.image).arrayBuffer()).toString("base64"), mimeType: "image/png" }] });
         } catch (e) {
           if (e instanceof UserError) return say(e.message, true);

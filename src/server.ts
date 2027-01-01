@@ -3,7 +3,7 @@ import { readdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { ADDRESS_FOR_AGENTS, agents, connect, disconnect, isAgent } from "./agents";
 import { APP, DEV, HOME, LOCAL, NameTaken, PORT, UserError, VERSION } from "./config";
-import { Deliver } from "./deliver";
+import { Deliver, MAYBE } from "./deliver";
 import { boardCsp, usableCsp } from "./frames";
 import { Images } from "./images";
 import { usable } from "./inside";
@@ -118,7 +118,7 @@ export async function serve() {
   /** One design, as a page shows it. */
   const designAt = (ref: string, version?: number) => {
     const { project, design } = store.resolve(ref), away = store.archived(project.id, design.id); if (away) throw new Archived(`The ${away.kind} ${away.name} is archived.`, away);
-    const d = store.view(design, version || undefined); return { ...d, /** This Mac's name, while there are others. */ mac: shared.on ? macs.name : null, sessions: d.sessions.map(x => { const far = macs.farFrom(x.id), r = far && macs.reach.of(x.id); return { ...x, now: far ? !!r?.now : deliver.now(x), ...(far ? { via: r?.via ?? null, held: r?.held ?? null } : deliver.by(x)), failed: far ? (r?.failed ?? null) : deliver.why(x.id), /** The other Mac it works on. `on`: it is awake. */ mac: far }; }), /** Comments that another Mac may have given away meanwhile. */ unsure: d.comments.filter(c => macs.claims.unsure.has(String(c.id))).map(c => c.id) };
+    const d = store.view(design, version || undefined); return { ...d, /** This Mac's name, while there are others. */ mac: shared.on ? macs.name : null, comments: d.comments.map(c => (c.state === "sent" && c.handed_at === null && c.to_session !== null && (macs.farFrom(c.to_session) ? macs.reach.of(c.to_session)?.failed === MAYBE : deliver.maybe(c.id)) ? { ...c, maybe: true } : c)), sessions: d.sessions.map(x => { const far = macs.farFrom(x.id), r = far && macs.reach.of(x.id); return { ...x, now: far ? !!r?.now : deliver.now(x), ...(far ? { via: r?.via ?? null, held: r?.held ?? null } : deliver.by(x)), failed: far ? (r?.failed ?? null) : deliver.why(x.id), /** The other Mac it works on. `on`: it is awake. */ mac: far }; }), /** Comments that another Mac may have given away meanwhile. */ unsure: d.comments.filter(c => macs.claims.unsure.has(String(c.id))).map(c => c.id) };
   };
   const blob = (hash: string) => { if (!/^[0-9a-f]{40}$/.test(hash)) return null; try { return store.blob(hash); } catch { return null; } };
   const boardPage = (hash: string) => { const html = blob(hash); return html === null ? null : page(html); }, usePage = async (hash: string) => { const html = blob(hash); return html === null ? null : usable(html, await images.within(html), MOST_STEPS); };
@@ -177,8 +177,9 @@ export async function serve() {
       if (h.hook_event_name === "SessionEnd") { const s = known(); if (s && h.reason !== "clear" && !deliver.inT3(s.id)) await store.tx(() => store.endSession(s.id)); return text(""); }
       // canvas_open ends with the name of its connection, also for one that was known by another session before.
       const answer = JSON.stringify(h.tool_response ?? ""), from = mcp.from(answer) ?? (String(h.tool_name ?? "").endsWith("canvas_open") ? Number([...answer.matchAll(/\[tackboard session s(\d+)\](?:"|\\n\[tackboard session)/g)].at(-1)?.[1] ?? 0) || null : null);
-      const id = (from && (await mcp.join(from, h.session_id))) ?? known()?.id; if (id && now !== undefined) await deliver.inThread(id, now);
-      return text(id && !deliver.inT3(id) ? String(id) : "");
+      const id = (from && (await mcp.join(from, h.session_id))) ?? known()?.id; if (!id || (now !== undefined && !(await deliver.inThread(id, now))) || deliver.inT3(id)) return text("");
+      // Nobody can say any more which program this is from. If its session is over, nothing is to wait for it.
+      const inIt = r.headers.get("x-t3-thread") ?? "none"; return text(now === undefined && inIt !== "none" && store.get<Session>("select * from session where id=?", id)?.ended ? "" : String(id));
     }
     if (path === "/hook/wait") {
       const id = Number(url.searchParams.get("session")); if (!store.get("select 1 from session where id=?", id) || deliver.inT3(id)) return text("");

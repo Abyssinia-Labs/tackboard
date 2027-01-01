@@ -41,10 +41,11 @@ export class T3 {
 
   private async run(args: string[], stdin?: string): Promise<Ran> {
     const t3 = this.program(); if (!t3) return { ok: false, out: "", err: "", ran: false };
+    const start = () => Bun.spawn([t3, ...args], { stdin: stdin === undefined ? "ignore" : Buffer.from(stdin), stdout: "pipe", stderr: "pipe", timeout: 30_000, env: envFor(t3) }); let p: ReturnType<typeof start>; try { p = start(); } catch (e) { console.error(e); return { ok: false, out: "", err: "", ran: false }; }
     try {
-      const p = Bun.spawn([t3, ...args], { stdin: stdin === undefined ? "ignore" : Buffer.from(stdin), stdout: "pipe", stderr: "pipe", timeout: 30_000, env: envFor(t3) }), [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]), code = await p.exited;
+      const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]), code = await p.exited;
       if (code !== 0) console.error(`t3 ${args[0]} ${args[1]}: ${err.trim().slice(0, 500) || p.signalCode || code}`); return { ok: code === 0, out, err, ran: true };
-    } catch (e) { console.error(e); return { ok: false, out: "", err: "", ran: false }; }
+    } catch (e) { console.error(e); return { ok: false, out: "", err: "", ran: true }; /* It was started, so T3 Code may have what it was given. */ }
   }
   /** What the thread is doing. Anything that isn't understood is a failure, so nothing is sent on a guess. Its own words stay in the log: they can name the thread, and why it failed goes to other Macs. */
   async look(thread: string): Promise<Look> {

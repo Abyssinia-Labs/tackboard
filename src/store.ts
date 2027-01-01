@@ -496,6 +496,10 @@ export class Store {
   isGoing(x: Comment | Page, session: number): boolean { const page = "talk" in x; return this.get<{ said: string }>("select said from going where kind=? and id=? and session_id=?", page ? "page" : "comment", page ? x.board_id : (x as Comment).id, session)?.said === this.saidIn(x); }
   /** What is on its way to a thread, or may be there: nobody knows which, once nothing sends it any more. Null: to any of them. */
   unsure(session: number | null): boolean { return !!this.get("select 1 from going g where (?1 is null or g.session_id=?1) and ((g.kind='comment' and g.id in (select id from comment where state='sent' and handed_at is null and to_session=g.session_id)) or (g.kind='page' and g.id in (select board_id from page where state='sent' and handed_at is null and to_session=g.session_id)))", session); }
+  /** A thread may have it, but as it was before the person changed it. */
+  private isOlder(c: Comment, session: number) { return !!this.get("select 1 from going where kind='comment' and id=? and session_id=?", c.id, session) && !this.isGoing(c, session); }
+  /** Something waits for an agent in T3 Code. One that just started again, and isn't known yet, may be the one. */
+  waitsInT3(): boolean { return !!this.get("select 1 from thread t where t.session_id in (select to_session from comment where state='sent' and handed_at is null union select to_session from page where state='sent' and handed_at is null)"); }
   threadOf(id: number): string | null { return this.get<{ id: string }>("select t.id from thread t join session s on s.id=t.session_id where s.id=? and s.ended is null and s.id not in (select session_id from afar)", id)?.id ?? null; }
   /** Being seen is worth remembering but not worth a disk write each time. */
   touch(id: number, at = Date.now()) { if (at > (this.seenAt.get(id) ?? 0)) this.seenAt.set(id, at); }
@@ -1188,7 +1192,7 @@ export class Store {
     }
     if (a.boards && reply) throw new UserError("That is a reply to an agent, so it stays about the same boards.");
     if (a.note && reply) throw new UserError("That is a reply to an agent, so it can’t be a note.");
-    if (a.text !== undefined) { if (!a.text.trim()) throw new UserError("The comment is empty."); const ms = this.messages(c.id); if (!ms.length) throw new UserError("Its words are still on their way from your other Mac. Try again in a moment."); this.run("update msg set text=? where id=?", a.text.trim(), ms[this.lastWords(ms, reply)]!.id); }
+    if (a.text !== undefined) { if (!a.text.trim()) throw new UserError("The comment is empty."); const ms = this.messages(c.id); if (!ms.length) throw new UserError("Its words are still on their way from your other Mac. Try again in a moment."); /* It may be on its way to its agent just now, and the same words again are nothing new. */ if (!mine && ms[this.lastWords(ms, reply)]!.text === a.text.trim()) return; this.run("update msg set text=? where id=?", a.text.trim(), ms[this.lastWords(ms, reply)]!.id); }
     this.put(c, { ...(a.to !== undefined ? { to_session: a.to } : {}), ...(a.note !== undefined ? { state: a.note ? "note" as const : "waiting" as const } : {}), ...(a.boards && c.boards ? this.chosen(c, a.boards) : {}) }); /* From here on it is what a person made of it, and not only what a phone said. */ this.run("update had_comment set own=1 where comment_id=? and at>=?", c.id, c.at);
     if (a.note === true && c.state === "waiting") this.unlooked(c); else if (a.note === false) this.looked(c);
   }
@@ -1307,7 +1311,7 @@ export class Store {
     if (c.state === "done" || c.state === "kept") throw new UserError("That one is finished."); if (!this.get("select 1 from session where id=?", session)) throw new UserError("That agent isn't known on this Mac.");
     if (c.to_session && c.to_session !== session && (had || c.handed_at !== null || c.undo_to !== null || c.state === "working" || c.state === "asked" || this.hasRead(c.id, c.to_session))) this.pass(c.id, c.to_session);
     this.run("delete from passed where comment_id=? and session_id=?", c.id, session);
-    this.put(c, { to_session: session, state: "sent", handed_at: null, undo_to: null, ...(c.state === "note" || c.state === "waiting" ? this.asks(c) : { /* A new round, also for the same agent: the Mac where the person did this may have taken the last one. */ asked_at: Date.now() > (c.asked_at ?? 0) ? Date.now() : c.asked_at! + 1 + this.odd() }) }); this.looked(c);
+    this.put(c, { to_session: session, state: "sent", handed_at: null, undo_to: /* Sent once more to the same one, which may not have it, a reply is still one. */ c.to_session === session && c.state === "sent" && c.handed_at === null ? c.undo_to : null, ...(c.state === "note" || c.state === "waiting" ? this.asks(c) : { /* A new round, also for the same agent: the Mac where the person did this may have taken the last one. */ asked_at: Date.now() > (c.asked_at ?? 0) ? Date.now() : c.asked_at! + 1 + this.odd() }) }); this.looked(c);
   }
   private pass(comment: number, from: number) { this.run("insert or replace into passed(comment_id,session_id,at) values(?,?,?)", comment, from, Date.now()); }
   /** The comments a session had that it is to leave, and wasn't told so yet: the person took them back (`whole`, or only their last words), or they went to another agent. */
@@ -1347,7 +1351,7 @@ export class Store {
   /** What its agent was given stays where it was said. While only a reply waits to go out, the person can change that one, and nothing before it. */
   keepsWords(c: Pick<Comment, "state" | "handed_at" | "undo_to" | "to_session">) { return c.to_session !== null && (!this.editable(c) || c.undo_to !== null); }
   /** The person sent it out again, and this agent hasn't read it since. What it answers is about what it read before, so it gets this first. */
-  unread(c: Comment, session: number) { return c.state === "sent" && c.handed_at === null && c.to_session === session && (c.undo_to !== null || this.hasRead(c.id, session)); }
+  unread(c: Comment, session: number) { return c.state === "sent" && c.handed_at === null && c.to_session === session && (c.undo_to !== null || this.hasRead(c.id, session) || this.isOlder(c, session)); }
   /** Kept together, so they are undone together too. */
   keepResult(...cs: Comment[]): { decision: number } {
     if (!cs.length) throw new UserError("There is no result to keep yet.");

@@ -143,7 +143,7 @@ export const TOOLS: Tool[] = [
       let said = await take();
       if (!said && a.wait_seconds) { const got: Got = { comments: new Set(), boards: new Set() }, heard = await c.deliver.wait(c.session.id, a.wait_seconds * 1000, c.signal, got); said = await take(got); /* More may have come while another Mac was asked. */ if (heard) return { text: [heard, said].filter(Boolean).join("\n\n") }; }
       const passed = c.deliver.passed(c.session.id);
-      return { text: `${said || (c.session.harness === "claude" && !c.session.ext_id && c.store.unsure(null) ? "No comments are known to be waiting for you yet. Tackboard is still finding out which session you are, so call canvas_comments once more." : "No comments are waiting for you.")}${passed && `\n\n${passed}`}` };
+      return { text: `${said || (c.session.harness === "claude" && !c.session.ext_id && c.store.waitsInT3() ? "No comments are known to be waiting for you yet. Tackboard is still finding out which session you are, so call canvas_comments once more." : "No comments are waiting for you.")}${passed && `\n\n${passed}`}` };
     },
   },
   {
@@ -158,11 +158,13 @@ export const TOOLS: Tool[] = [
       const differs = a.differs && differsOf(a.differs, c.store.get<{ w: number }>("select w from board where id=?", comment.board_id)!);
       const picture = a.picture ? await c.images.shot(a.picture) : undefined, here = () => c.store.get<Comment>("select * from comment where id=?", comment.id) ?? comment;
       // It went out again, here or on another Mac, and then it may be with another agent by now, as when this one asks for its comments.
-      const due = (x: Comment) => x.state === "sent" && x.handed_at === null && x.to_session === c.session.id, asked = here(), half = () => c.store.isShort?.(comment.id) === true, its = due(asked) ? !half() && (await c.deliver.may([{ ...asked, last: 0 }], []))[0].length > 0 : true;
+      // A Claude Code that just started again isn't known yet. It may be the one that has this, and then the same goes for it.
+      const as = (x: Comment) => (c.session.harness === "claude" && !c.session.ext_id && x.to_session !== null && c.store.get("select 1 from session where id=? and harness='claude' and ext_id is not null and id not in (select session_id from afar)", x.to_session) ? x.to_session : c.session.id);
+      const due = (x: Comment) => x.state === "sent" && x.handed_at === null && x.to_session === as(x), asked = here(), half = () => c.store.isShort?.(comment.id) === true, its = due(asked) ? !half() && (await c.deliver.may([{ ...asked, last: 0 }], []))[0].length > 0 : true;
       const { same, more } = await c.store.tx(() => {
         const now = here(); // It may have changed while the picture was read.
         if (half() || (due(now) && (!its || !due(asked) || now.asked_at !== asked.asked_at))) throw new UserError(`#c${now.n} went out again since you read it, and another agent may have it by now. Your answer wasn't saved. Call canvas_comments: if it is yours, you get it there with what is new.`);
-        if (c.store.unread(now, c.session.id) || c.deliver.early(now, c.session.id, c.turn)) { const more = describe(c.store, now); c.store.gave(now.id); c.store.answer(now, c.session.id, { state: "working", text: "" }); return { same: false, more }; }
+        if (c.store.unread(now, as(now)) || c.deliver.early(now, c.session.id, c.turn)) { const more = describe(c.store, now); c.store.gave(now.id); c.store.answer(now, c.session.id, { state: "working", text: "" }); return { same: false, more }; }
         return { ...c.store.answer(now, c.session.id, { state: a.state, text: a.text ?? "", options: a.options, picture, differs }), more: null };
       });
       if (more) return { text: `The person said more about this, or sent it again, since you read it, so your answer wasn't saved yet:\n\n${more}\n\nTake that in, then call canvas_answer again.${c.deliver.reminder(c.session.id)}` };

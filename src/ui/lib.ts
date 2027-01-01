@@ -8,7 +8,7 @@ type Raw = ReturnType<Store["view"]>;
 export type Who = Raw["sessions"][number] & { now: boolean; failed: string | null; /** It works in T3 Code, where a comment goes to its thread. */ via?: "t3" | null; /** And why it doesn't get one now. */ held?: "busy" | "asks" | "closed" | null; /** The other Mac it works on. `on`: it is awake. */ mac?: { name: string; on: boolean; ours: boolean } | null };
 export type View = Omit<Raw, "sessions"> & { sessions: Who[]; /** The name of the Mac this comes from, while there are others. */ mac?: string | null; /** Comments that may have gone to an agent on another Mac meanwhile. */ unsure?: number[] };
 export type Board = View["boards"][number];
-export type Comment = View["comments"][number] & { /** Written on this phone a moment ago, and its Mac hasn't answered yet. */ going?: boolean; /** And it may have it, so it can only be sent until then. */ fixed?: boolean };
+export type Comment = View["comments"][number] & { /** T3 Code may have given it to its agent, and didn’t say. */ maybe?: boolean; /** Written on this phone a moment ago, and its Mac hasn't answered yet. */ going?: boolean; /** And it may have it, so it can only be sent until then. */ fixed?: boolean };
 export type Variant = View["variants"][number];
 export type Overview = ReturnType<Store["overview"]>;
 export type Box = { x: number; y: number; w: number; h: number };
@@ -183,12 +183,13 @@ export function reachLine(v: Sessions, to: number | null, at = Date.now()): stri
   }
 }
 /** What became of a comment that was sent: the words after the agent's name. `stuck`: it won't be picked up as things are. */
-export function fateOf(c: Pick<Comment, "state" | "handed_at">, s: Who | undefined, at = Date.now()): { says: string; stuck: boolean } {
+export function fateOf(c: Pick<Comment, "state" | "handed_at" | "maybe">, s: Who | undefined, at = Date.now()): { says: string; stuck: boolean } {
   const r = reachOf(s, at), safe = "Your comment is safe here.", took = c.state === "working";
   if (r === "gone") return { stuck: true, says: !s ? `isn’t here any more. ${safe}` : s.ended ? (took ? `closed before it finished. ${safe}` : `is closed. ${safe}`) : `${took ? "was on it, but " : ""}hasn’t been here since ${when(s.seen)}. ${safe}` };
   const off = asleepOn(s); if (off) return { stuck: true, says: took || c.handed_at ? `has this, and ${off} is asleep. ${safe}` : `gets this when ${off} is awake.` };
   if (took) return { says: "is on it.", stuck: false };
   if (c.handed_at) return { says: "has this.", stuck: false };
+  if (c.maybe) return { says: "may have this already. T3 Code didn’t say.", stuck: true };
   if (s?.held === "closed" && r === "failed") return { says: "gets this when T3 Code is open again.", stuck: true };
   if (r === "now" && s?.held) return s.held === "asks" ? { says: "gets this once you’ve answered it in T3 Code.", stuck: true } : { says: "gets this when it next looks, or once its turn is over.", stuck: false };
   return r === "failed" ? { says: "couldn’t be reached. It gets this when it next uses Tackboard.", stuck: true } : { says: r === "now" ? "is getting this." : "sees this when it next looks.", stuck: false };
