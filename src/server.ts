@@ -19,6 +19,7 @@ import { Both } from "./phones/both";
 import { Numbers } from "./phones/numbers";
 import { Phones } from "./phones/phones";
 import { Shots, browserHere } from "./shots";
+import { T3 } from "./t3";
 import { Store, type Comment, type Event, type Session } from "./store";
 import { MOST_STEPS } from "./steps";
 import { call } from "./tools";
@@ -35,7 +36,7 @@ export function page(html: string): string {
 
 export async function serve() {
   const ui = await screens();
-  const store = new Store(HOME), deliver = new Deliver(store), shots = new Shots(join(HOME, "pictures"), LOCAL), images = new Images(join(HOME, "images")), hub = new Hub(), shared = new Shared(store, macName()), numbers = new Numbers(store, shared), phones: Phones = new Phones({ store, name: macName, numbers, ask: (what, b, own) => forPhones(what, b, own), watch: (o, put, reload) => watch({ ...o, design: numbers.in("design", o.design) ?? 0 }, es => put(numbers.events(es)), reload), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "phones" }]); } }, hub), macs = new Macs({ store, shared, name: macName, mark: await markOf(), images: join(HOME, "images"), came: hashes => { for (const v of viewers) v([{ seq: store.seq, type: "image", hashes }]); }, key: () => phones.book.key(), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, leave: g => phones.leave(g), takes: id => { const s = store.get<Session>("select * from session where id=?", id); return !!s && deliver.now(s); }, failed: id => deliver.failed.get(id) ?? null, told: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, again: ids => deliver.again(ids) }, hub), mcp = new Mcp(store, deliver, shots, images, phones);
+  const store = new Store(HOME), t3 = new T3(), deliver = new Deliver(store, undefined, t3), shots = new Shots(join(HOME, "pictures"), LOCAL), images = new Images(join(HOME, "images")), hub = new Hub(), shared = new Shared(store, macName()), numbers = new Numbers(store, shared), phones: Phones = new Phones({ store, name: macName, numbers, ask: (what, b, own) => forPhones(what, b, own), watch: (o, put, reload) => watch({ ...o, design: numbers.in("design", o.design) ?? 0 }, es => put(numbers.events(es)), reload), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "phones" }]); } }, hub), macs = new Macs({ store, shared, name: macName, mark: await markOf(), images: join(HOME, "images"), came: hashes => { for (const v of viewers) v([{ seq: store.seq, type: "image", hashes }]); }, key: () => phones.book.key(), changed: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, leave: g => phones.leave(g), takes: id => { const s = store.get<Session>("select * from session where id=?", id); return !!s && deliver.now(s); }, failed: id => deliver.why(id), by: id => deliver.by({ id }), maybe: id => store.maybes(id), told: () => { for (const v of viewers) v([{ seq: store.seq, type: "macs" }]); }, again: ids => deliver.again(ids) }, hub), mcp = new Mcp(store, deliver, shots, images, phones);
   const flush = setInterval(() => { try { store.flushSeen(); } catch (e) { console.error(e); } }, 30_000);
   const started = Date.now();
   /** The last events, so a page that was away for a moment catches up instead of loading everything again. */
@@ -67,11 +68,15 @@ export async function serve() {
     send: b => store.tx(() => (Array.isArray(b.to) ? store.sendReview(store.resolve(String(b.design)).design, b.to.map(([id, session]: unknown[]) => [Number(id), Number(session)])) : void store.send(b.ids))),
     reply: b => store.tx(() => store.reply(the(b.id), String(b.text ?? ""), !!b.hold)),
     "take-back": b => store.tx(() => store.takeBack(the(b.id))),
-    give: async b => { const c = the(b.id), free = await macs.claims.take(c); return store.tx(() => store.giveTo(the(b.id), Number(b.to), !free)); },
+    /** `again`: once more to the same agent, which may have it or not, and what of it the page showed. If it got on meanwhile, nothing happens. */
+    give: async b => {
+      const still = () => { const x = the(b.id); return b.again === undefined || (isMaybe("comment", x.id, x) && x.to_session === Number(b.to) && store.timeOf(x) === b.again); }; if (!still()) return {};
+      const free = await macs.claims.take(the(b.id)); return store.tx(() => { if (still()) store.giveTo(the(b.id), Number(b.to), !free); });
+    },
     /** The person doesn't want to wait until another Mac says whether it has this one. */
     "give-now": async b => { const to = macs.claims.now(String(b.id)); if (to === null) throw new UserError("An agent has that comment now."); deliver.again([to]); return {}; },
     keep: b => store.tx(() => store.keepResult(...(b.ids as unknown[]).map(the))),
-    build: b => store.tx(() => store.handOver(store.resolve(String(b.design)).design, { boards: (b.boards as unknown[]).map(String), to: Number(b.to), note: String(b.note ?? "") })),
+    build: b => store.tx(() => store.handOver(store.resolve(String(b.design)).design, { boards: (b.boards as unknown[]).map(String), to: Number(b.to), note: String(b.note ?? "") }, p => isMaybe("page", p.board_id, p))),
     "stop-build": b => store.tx(() => store.callOff(store.resolve(String(b.design)).design)),
     "answer-page": b => store.tx(() => store.answerPage(boardAt(b.board).board, String(b.text ?? ""))),
     "keep-page": b => store.tx(() => { const { design, board } = boardAt(b.board); return store.keepPage(design, board); }),
@@ -114,10 +119,12 @@ export async function serve() {
     "mac-seen": async () => { macs.seenJoined(); return macs.view(); },
     "keep-awake": async b => { phones.keepAwake(b.on === true); return phones.view(); },
   };
+  /** Its agent may have it, and nobody knows. */
+  const isMaybe = (kind: "comment" | "page", id: number, x: { state: string; handed_at: number | null; to_session: number | null }) => x.state === "sent" && x.handed_at !== null && x.to_session !== null && (macs.farFrom(x.to_session) ? macs.reach.isMaybe(x.to_session, kind, id) : store.maybes(x.to_session).some(g => g.kind === kind && g.id === id));
   /** One design, as a page shows it. */
   const designAt = (ref: string, version?: number) => {
     const { project, design } = store.resolve(ref), away = store.archived(project.id, design.id); if (away) throw new Archived(`The ${away.kind} ${away.name} is archived.`, away);
-    const d = store.view(design, version || undefined); return { ...d, /** This Mac's name, while there are others. */ mac: shared.on ? macs.name : null, sessions: d.sessions.map(x => { const far = macs.farFrom(x.id), r = far && macs.reach.of(x.id); return { ...x, now: far ? !!r?.now : deliver.now(x), failed: far ? (r?.failed ?? null) : (deliver.failed.get(x.id) ?? null), /** The other Mac it works on. `on`: it is awake. */ mac: far }; }), /** Comments that another Mac may have given away meanwhile. */ unsure: d.comments.filter(c => macs.claims.unsure.has(String(c.id))).map(c => c.id) };
+    const d = store.view(design, version || undefined); return { ...d, /** This Mac's name, while there are others. */ mac: shared.on ? macs.name : null, comments: d.comments.map(c => (isMaybe("comment", c.id, c) ? { ...c, maybe: store.timeOf(c) } : c)), pages: d.pages.map(p => (isMaybe("page", p.board_id, p) ? { ...p, maybe: true } : p)), sessions: d.sessions.map(x => { const far = macs.farFrom(x.id), r = far && macs.reach.of(x.id); return { ...x, now: far ? !!r?.now : deliver.now(x), ...(far ? { via: r?.via ?? null, held: r?.held ?? null } : deliver.by(x)), failed: far ? (r?.failed ?? null) : deliver.why(x.id), /** The other Mac it works on. `on`: it is awake. */ mac: far }; }), /** Comments that another Mac may have given away meanwhile. */ unsure: d.comments.filter(c => macs.claims.unsure.has(String(c.id))).map(c => c.id) };
   };
   const blob = (hash: string) => { if (!/^[0-9a-f]{40}$/.test(hash)) return null; try { return store.blob(hash); } catch { return null; } };
   const boardPage = (hash: string) => { const html = blob(hash); return html === null ? null : page(html); }, usePage = async (hash: string) => { const html = blob(hash); return html === null ? null : usable(html, await images.within(html), MOST_STEPS); };
@@ -171,14 +178,17 @@ export async function serve() {
       }), { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
     }
     if (path === "/hook/claude" && r.method === "POST") {
-      const h: any = await r.json(); if (typeof h?.session_id !== "string") return text("");
-      if (h.hook_event_name === "SessionEnd") { const s = store.get<Session>("select * from session where harness='claude' and ext_id=?", h.session_id); if (s && h.reason !== "clear") await store.tx(() => store.endSession(s.id)); return text(""); }
-      const said = String(h.tool_name ?? "").endsWith("canvas_open") ? /\[tackboard session s(\d+)\]/.exec(JSON.stringify(h.tool_response ?? ""))?.[1] : undefined;
-      const id = said ? await store.tx(() => store.bindSession(Number(said), h.session_id)) : store.get<Session>("select * from session where harness='claude' and ext_id=?", h.session_id)?.id;
-      return text(id ? String(id) : "");
+      const h: any = await r.json(), now = t3.own(r.headers.get("x-t3-thread"), r.headers.get("x-t3-by")); if (typeof h?.session_id !== "string") return text("");
+      const known = () => store.get<Session>("select * from session where harness='claude' and ext_id=?", h.session_id);
+      // Once nobody can say any more which program this is from, or another one came after it, nothing of it brings its session back.
+      const inIt = (r.headers.get("x-t3-thread") ?? "none") !== "none", its = t3.by(r.headers.get("x-t3-by")), over = () => { const s = known(); return !!s && (now ? store.isPast(s.id, now) : now === undefined && inIt && (its ? store.isRetired(s.id, its) : s.ended !== null)); }; if (h.hook_event_name !== "SessionEnd" && over()) return text("");
+      if (h.hook_event_name === "SessionEnd") { const s = known(); if (s && h.reason !== "clear" && !deliver.inT3(s.id)) await store.tx(() => store.endSession(s.id)); return text(""); }
+      // canvas_open ends with the name of its connection, also for one that was known by another session before.
+      const answer = JSON.stringify(h.tool_response ?? ""), from = mcp.from(answer) ?? (String(h.tool_name ?? "").endsWith("canvas_open") ? Number([...answer.matchAll(/\[tackboard session s(\d+)\](?:"|\\n\[tackboard session)/g)].at(-1)?.[1] ?? 0) || null : null);
+      const id = (from && (await mcp.join(from, h.session_id, over))) ?? known()?.id; if (!id || over() || (now !== undefined && !(await deliver.inThread(id, now))) || deliver.inT3(id)) return text(""); return text(String(id));
     }
     if (path === "/hook/wait") {
-      const id = Number(url.searchParams.get("session")); if (!store.get("select 1 from session where id=?", id)) return text("");
+      const id = Number(url.searchParams.get("session")); if (!store.get("select 1 from session where id=?", id) || deliver.inT3(id)) return text("");
       const said = await deliver.wait(id, 24 * 3600_000, r.signal);
       return said === null && deliver.stopping ? text("Restarting", 503) : text(said ?? ""); // On a restart the hook asks again; when a newer hook took over, it leaves.
     }

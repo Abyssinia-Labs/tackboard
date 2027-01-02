@@ -96,6 +96,12 @@ create table if not exists mark(board_id integer not null, el text not null, own
 create table if not exists variant(id integer primary key, op text, board_id integer not null, el text, base integer not null, head integer not null, session_id integer, hash text not null, edits text, state text not null, at integer not null);
 create index if not exists variant_open on variant(board_id) where state = 'open';
 create table if not exists session(id integer primary key, harness text not null, ext_id text, task text, dir text, seen integer not null, ended integer, unique(harness, ext_id));
+/* The T3 Code thread that an agent of this Mac works in. Only its newest agent has it. Other Macs don't get this. */
+create table if not exists thread(session_id integer primary key, id text not null unique, pid integer not null, since integer not null);
+/* What is on its way to a T3 Code thread, as it was said. After a crash nobody knows whether it arrived, so it isn't sent again by itself. */
+create table if not exists going(kind text not null, id integer not null, session_id integer not null, said text not null, try text not null, unsure integer not null default 0, primary key(kind, id, session_id, said)) without rowid;
+/* What was asked and answered about a page before it was handed over again, when that may not have arrived. Only this Mac knows it. */
+create table if not exists before(build_id integer not null, board_id integer not null, said text not null, primary key(build_id, board_id)) without rowid;
 create table if not exists mcp(id text primary key, session_id integer not null, client text not null, at integer not null) without rowid;
 create table if not exists comment(id integer primary key, design_id integer not null, n integer not null, version integer not null, board_id integer not null, el text, rect text, label text not null, rev integer not null, answer_rev integer, to_session integer, state text not null, handed_at integer, at integer not null, updated integer not null, unique(design_id, n));
 create index if not exists comment_to on comment(to_session, state);
@@ -451,7 +457,7 @@ export class Store {
     const other = this.get<Session>("select * from session where harness=? and ext_id=?", s.harness, ext);
     if (!other) { this.run("update session set ext_id=?, ended=null where id=?", ext, id); this.emit({ type: "session", id }); return id; }
     this.became?.(id, other.id); this.isAlso(id, other.id);
-    this.run("update session set task=coalesce(?,task), dir=coalesce(?,dir), ended=null where id=?", s.task, s.dir, other.id); this.run("delete from session where id=?", id);
+    this.run("update session set task=coalesce(?,task), dir=coalesce(?,dir), seen=max(seen,?), ended=null where id=?", s.task, s.dir, s.seen, other.id); this.touch(other.id, this.lastSeen(s)); this.run("delete from session where id=?", id);
     this.emit({ type: "session", id: other.id });
     return other.id;
   }
@@ -467,9 +473,59 @@ export class Store {
     this.run("update or replace called_off set session_id=? where session_id=?", to, id);
     const its = (q: string) => `replace(replace(${q}, '"to_session":${id},', '"to_session":${to},'), '"to_session":${id}}', '"to_session":${to}}')`; this.run("update msg set who=? where who=?", `s${to}`, `s${id}`); this.run("update build set to_session=? where to_session=?", to, id);
     this.run(`update page set talk=replace(talk, '"who":"s${id}"', '"who":"s${to}"') where talk like '%"who":"s${id}"%'`); for (const [t, q] of [["comment", "undo_to"], ["page", "undo_to"], ["decision", "data"]] as const) this.run(`update ${t} set ${q}=${its(q)} where ${q} like '%"to_session":${id}%'`);
-    for (const t of ["knew", "named", "visit"]) { this.run(`update or ignore ${t} set session_id=? where session_id=?`, to, id); this.run(`delete from ${t} where session_id=?`, id); }
+    this.run("update or replace thread set session_id=? where session_id=?", to, id); for (const t of ["knew", "named", "visit"]) { this.run(`update or ignore ${t} set session_id=? where session_id=?`, to, id); this.run(`delete from ${t} where session_id=?`, id); }
   }
   endSession(id: number) { this.run("update session set ended=? where id=?", Date.now(), id); this.emit({ type: "session", id }); }
+  /** The T3 Code thread it works in, as its hook says each time. Null: none. Whoever had that thread before isn't there any more, and is returned. False: this comes too late, from a program that another one came after. */
+  inThread(id: number, now: { thread: string; pid: number; since: number } | null): number | null | false {
+    if (now && this.isPast(id, now)) return false; const had = now ? this.threadsOf(id, now) : [], key = this.program; if (this.retired.size > 10_000) this.retired.clear(); if (now) for (const h of had) if (key(h.session_id, h) !== key(id, now)) this.retired.add(key(h.session_id, h));
+    this.run("delete from thread where session_id=? or id=?", id, now?.thread ?? null); if (now) this.run("insert into thread values(?,?,?,?)", id, now.thread, now.pid, now.since);
+    const other = had.find(h => h.session_id !== id); if (!other) return null; this.endSession(other.session_id); return other.session_id;
+  }
+  private threadsOf(id: number, now: { thread: string }) { return this.all<{ session_id: number; id: string; pid: number; since: number }>("select * from thread where id=? or session_id=?", now.thread, id); }
+  private program = (session: number, p: { pid: number; since: number }) => `${session} ${p.pid} ${p.since}`;
+  /** Another program came after this one, in its thread or for its session. */
+  isPast(id: number, now: { thread: string; pid: number; since: number }): boolean { return this.threadsOf(id, now).some(h => h.since > now.since) || this.isRetired(id, now); }
+  isRetired(id: number, p: { pid: number; since: number }) { return this.retired.has(this.program(id, p)); }
+  /** Programs that another one came after. Two can start in the same second, so when they began doesn't always tell. */ private retired = new Set<string>();
+  programOf(id: number) { return this.get<{ pid: number; since: number }>("select pid, since from thread where session_id=?", id); }
+  /** What is said there, whatever else about it changes. */
+  private saidIn(x: Comment | Page): string { return "board_id" in x && "talk" in x ? JSON.stringify([x.build_id, x.rev, (JSON.parse(x.talk) as Said[]).map(m => m.text)]) : JSON.stringify([(x as Comment).asked_at, this.messages((x as Comment).id).map(m => [m.id, m.text])]); }
+  /** It is being sent to a thread. Said before that begins, and returns which try this is. */
+  going(session: number, cs: Comment[], ps: Page[]): string {
+    this.run("delete from going where (kind='comment' and id not in (select id from comment)) or (kind='page' and id not in (select board_id from page))"); /* What is taken back or answered can be undone, and then it is as unsure as before. */ const mine = crypto.randomUUID();
+    for (const c of cs) this.run("insert or replace into going values('comment',?,?,?,?,0)", c.id, session, this.saidIn(c), mine); for (const p of ps) this.run("insert or replace into going values('page',?,?,?,?,0)", p.board_id, session, this.saidIn(p), mine); return mine;
+  }
+  /** It is known what came of that try. */
+  went(mine: string) { this.run("delete from going where try=?", mine); }
+  /** Nobody will know. It counts as handed over, as its agent may be at work on it, and only the page says that it may not be. */
+  unsure(mine: string) { this.run("update going set unsure=1 where try=?", mine); }
+  /** That thread may have it already, just so, and it isn't to go there again. */
+  isGoing(x: Comment | Page, session: number): boolean { return !!this.tryOf(x, session); }
+  private tryOf(x: Comment | Page, session: number) { const page = "talk" in x; return this.get<{ unsure: number }>("select unsure from going where kind=? and id=? and session_id=? and said=?", page ? "page" : "comment", page ? x.board_id : (x as Comment).id, session, this.saidIn(x)); }
+  /** What came of that try is here, and nothing that it says is different by now, though it may have been for a moment. So it was handed over as it is. */
+  asSent<T extends Comment | Page>(xs: T[], session: number): T[] { return xs.map(t => { const x = "talk" in t ? this.page(t.board_id) : this.things("comment", t.id); return x && x.state === "sent" && x.to_session === session && this.isGoing(x, session) ? { ...t, updated: x.updated } : t; }); }
+  isMaybe(x: Comment | Page): boolean { return x.state === "sent" && x.handed_at !== null && x.to_session !== null && !!this.tryOf(x, x.to_session)?.unsure; }
+  private things(kind: string, id: number) { return kind === "page" ? this.page(id) : this.get<Comment>("select * from comment where id=?", id); }
+  maybes(session: number): { kind: "comment" | "page"; id: number }[] { return this.all<{ kind: "comment" | "page"; id: number }>("select kind, id from going where session_id=? and unsure=1", session).filter(g => { const x = this.things(g.kind, g.id); return !!x && x.to_session === session && this.isMaybe(x); }); }
+  isUnsettled(session: number | null): boolean { return !!this.get("select 1 from going where unsure=0 and (?1 is null or session_id=?1)", session) || (session !== null && this.backAgain(session).some(x => x.length > 0)); }
+  /** It says again what its agent may have from before, after it said something else for a while. */
+  private backAgain(session: number): [Told[], Page[]] { const is = (x: Comment | Page) => x.handed_at === null && this.isGoing(x, session); return [this.waitingFor(session).filter(is), this.toBuild(session).filter(is)]; }
+  /** What was being sent when this service stopped, or couldn't save what came of it. Its agent may have it, as it was then. */
+  settle(session: number | null) {
+    for (const g of this.all<{ kind: string; id: number; session_id: number; said: string; try: string }>("select * from going where unsure=0 and (?1 is null or session_id=?1)", session)) {
+      const x = this.things(g.kind, g.id), same = !!x && x.state === "sent" && x.to_session === g.session_id && g.said === this.saidIn(x), as = { to_session: g.session_id, updated: same ? x.updated : -1 };
+      if (g.kind === "page") this.gotPages([{ ...x, board_id: g.id, build_id: JSON.parse(g.said)[0], ...as } as Page]);
+      else if (x) { const then = new Map(JSON.parse(g.said)[1] as [number, string][]), ms = this.messages(g.id).flatMap(m => (then.has(m.id) ? [{ ...m, text: then.get(m.id)! }] : [])); this.handed([{ ...(x as Comment), ...as, last: Math.max(0, ...then.keys()) }], { words: new Map([[g.id, ms]]), since: this.asks_ }); }
+      this.unsure(g.try);
+    }
+    if (session !== null) { const [cs, ps] = this.backAgain(session); this.handed(cs); this.gotPages(ps); }
+  }
+  /** What goes out this time, the same on every Mac. */
+  timeOf(c: Pick<Comment, "id" | "asked_at">): string { return new Bun.CryptoHasher("sha256").update(JSON.stringify([c.asked_at, this.messages(c.id).map(m => m.text)])).digest("hex").slice(0, 16); }
+  /** Something waits for an agent in T3 Code. One that just started again, and isn't known yet, may be the one. */
+  waitsInT3(): boolean { return !!this.get("select 1 from thread t where t.session_id in (select to_session from comment where state='sent' and (handed_at is null or id in (select id from going where kind='comment')) union select to_session from page where state='sent' and (handed_at is null or board_id in (select id from going where kind='page')))"); }
+  threadOf(id: number): string | null { return this.get<{ id: string }>("select t.id from thread t join session s on s.id=t.session_id where s.id=? and s.ended is null and s.id not in (select session_id from afar)", id)?.id ?? null; }
   /** Being seen is worth remembering but not worth a disk write each time. */
   touch(id: number, at = Date.now()) { if (at > (this.seenAt.get(id) ?? 0)) this.seenAt.set(id, at); }
   lastSeen(s: Session) { return Math.max(s.seen, this.seenAt.get(s.id) ?? 0); }
@@ -1321,6 +1377,8 @@ export class Store {
   keepsWords(c: Pick<Comment, "state" | "handed_at" | "undo_to" | "to_session">) { return c.to_session !== null && (!this.editable(c) || c.undo_to !== null); }
   /** The person sent it out again, and this agent hasn't read it since. What it answers is about what it read before, so it gets this first. */
   unread(c: Comment, session: number) { return c.state === "sent" && c.handed_at === null && c.to_session === session && (c.undo_to !== null || this.hasRead(c.id, session)); }
+  /** Somebody else has this, and what comes of an answer depends on who it is from. */
+  dependsOnWho(c: Comment, session: number): boolean { if (c.to_session === null || c.to_session === session) return false; const known = "select id from session where harness='claude' and ext_id is not null and id not in (select session_id from afar)"; return (this.unread(c, c.to_session) && !!this.get(`select 1 where ?1 in (${known})`, c.to_session)) || !!this.get(`select 1 from passed where comment_id=? and session_id in (${known})`, c.id); }
   /** Kept together, so they are undone together too. */
   keepResult(...cs: Comment[]): { decision: number } {
     if (!cs.length) throw new UserError("There is no result to keep yet.");
@@ -1384,7 +1442,7 @@ export class Store {
   }
 
   /** The person hands boards to an agent to build. The rest are noted as left out, so only a later change offers them again. */
-  handOver(design: Design, a: { boards: string[]; to: number; note?: string }) {
+  handOver(design: Design, a: { boards: string[]; to: number; note?: string }, /** Its agent may have it or not, also one on another Mac. */ unsure = (p: Page) => this.isMaybe(p)) {
     this.mustBeHere(design.project_id, design.id);
     const all = this.boards(design.id), want = new Set(a.boards), n = all.filter(b => want.has(b.slug)).length;
     if (!n || n < want.size) throw new UserError(n ? "One of those boards isn’t there any more. Look again, then send." : "Pick at least one board to build.");
@@ -1394,12 +1452,19 @@ export class Store {
     for (const b of all) {
       const p = this.page(b.id);
       if (!want.has(b.slug)) { if (!p) { this.addPage(b.id, "out", b.rev); out.push(b.id); } continue; }
-      this.run("delete from called_off where board_id=? and session_id=?", b.id, a.to);
+      this.run("delete from called_off where board_id=? and session_id=?", b.id, a.to); if (p?.state === "sent" && (p.handed_at === null || unsure(p))) this.keepsSaid(p, build);
       if (p) this.putPage(p, { build_id: build, to_session: a.to, state: "sent", rev: b.rev, talk: "[]", said: null, handed_at: null, undo_to: JSON.stringify({ ...p, undo_to: null } satisfies Page) });
       else this.putPage(this.addPage(b.id, "sent", b.rev, build, a.to), { undo_to: "null" });
     }
     return { boards: n, decision: this.decide(design.id, all.find(b => want.has(b.slug))!.id, "build", { build, out } satisfies Built) };
   }
+  /** The person's answer didn't go out yet, or may not have arrived. Handing the page over again begins its talk anew, so it is kept here. */
+  private keepsSaid(p: Page, build: number) {
+    const said = [this.before(p), ...(JSON.parse(p.talk) as Said[]).filter(m => m.text).map(m => `  ${m.who === "you" ? "Answer" : "Question"}: ${m.text.replaceAll("\n", "\n  ")}`)].filter(Boolean).join("\n");
+    this.run("delete from before where board_id not in (select id from board)"); if (said) this.run("insert into before values(?,?,?)", build, p.board_id, said);
+  }
+  /** What was asked and answered about a page before it was handed over this time, if its agent may not have that. */
+  before(p: Pick<Page, "build_id" | "board_id">): string { return this.get<{ said: string }>("select said from before where build_id=? and board_id=?", p.build_id, p.board_id)?.said ?? ""; }
   /**
    * Takes back what was handed over and isn't built yet, or only that of one build. Those boards are as they were before, and
    * an agent that knows of them is told to stop. What is built stays.

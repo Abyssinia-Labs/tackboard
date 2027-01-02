@@ -4,6 +4,7 @@
  */
 import type { Caller, Ear, State, Welcome } from "../caller";
 import { UserError, VERSION } from "../config";
+import type { Held } from "../deliver";
 import type { Hub } from "../hub";
 import { Awake } from "../phones/awake";
 import type { Both } from "../phones/both";
@@ -26,7 +27,7 @@ import { Reach } from "./reach";
 import { type Repo, repoOf } from "./repo";
 import type { Part, Shared } from "./shared";
 
-export type Host = { /** The same phones on each. */ phones?: Both; store: Store; shared: Shared; name(): string; /** Which computer this is. */ mark: string; /** Where images are kept. */ images: string; /** Images are here now that these boards were waiting for. */ came(hashes: string[]): void; /** What others lock things for this Mac with. */ key(): Promise<Pair>; changed(): void; /** Whether that agent would get something at once. */ takes(session: number): boolean; /** Why it didn't the last time. */ failed(session: number): string | null; /** Something about a comment or a page changed that isn't in the store. */ told(id: string): void; /** These agents may get what they wait for now. */ again(sessions: number[]): void; /** This Mac has left a group. */ leave(g: { group: string; me: string; token: string }): void };
+export type Host = { /** The same phones on each. */ phones?: Both; store: Store; shared: Shared; name(): string; /** Which computer this is. */ mark: string; /** Where images are kept. */ images: string; /** Images are here now that these boards were waiting for. */ came(hashes: string[]): void; /** What others lock things for this Mac with. */ key(): Promise<Pair>; changed(): void; /** Whether that agent would get something at once. */ takes(session: number): boolean; /** Why it didn't the last time. */ failed(session: number): string | null; /** How it gets things, and why it doesn't now. */ by?(session: number): { via: "t3" | null; held: Held | null }; /** What it may have, and nobody knows: a comment, or a page by its board. */ maybe?(session: number): { kind: "comment" | "page"; id: number }[]; /** Something about a comment or a page changed that isn't in the store. */ told(id: string): void; /** These agents may get what they wait for now. */ again(sessions: number[]): void; /** This Mac has left a group. */ leave(g: { group: string; me: string; token: string }): void };
 type Unasked = ToRelayFromMac extends infer M ? (M extends { q: number } ? Omit<M, "q"> : never) : never;
 type Answer = Extract<FromRelay, { q: number }>;
 const AWAY = "The server that brings your Macs together can’t be reached. Check that this Mac is online.";

@@ -67,7 +67,7 @@ export function allowed({ store, acts, numbers, ...at }: Service): (what: unknow
     // What a phone can't decide, it can't undo either.
     undo: async b => { const d = store.get<{ kind: string }>("select kind from decision where id=?", number(b.id) ?? 0); if (!d || !UNDOES.includes(d.kind)) throw new UserError(REFUSED); return act("undo", { id: number(b.id) }); },
     send: b => { const of = list(b.to)?.flatMap(p => (Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [[p[0], p[1]]] : [])); if (!of) throw new UserError("Choose who gets this first."); return act("send", { design: word(b.design), to: of }); },
-    give: b => act("give", { id: number(b.id), to: number(b.to) }),
+    give: b => act("give", { id: number(b.id), to: number(b.to), ...(b.again !== undefined && { again: word(b.again) ?? "" }) }),
   };
   return async (what, b, own = true) => { if (typeof what !== "string" || !ASKS.has(what)) throw new UserError(REFUSED); /* Never only some of them. */ for (const x of [b?.boards, b?.on]) if (Array.isArray(x) && x.length > MOST_BOARDS) throw new UserError(TOO_MANY); return can[what as Ask](numbers.asked(what as Ask, b && typeof b === "object" ? b : {}, own)); };
 }

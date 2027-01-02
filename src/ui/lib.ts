@@ -5,10 +5,10 @@ import { type Unsent, way } from "./wire";
 import { KIND, type Paint, type Seen, kindOf, tidy } from "../two";
 
 type Raw = ReturnType<Store["view"]>;
-export type Who = Raw["sessions"][number] & { now: boolean; failed: string | null; /** The other Mac it works on. `on`: it is awake. */ mac?: { name: string; on: boolean; ours: boolean } | null };
-export type View = Omit<Raw, "sessions"> & { sessions: Who[]; /** The name of the Mac this comes from, while there are others. */ mac?: string | null; /** Comments that may have gone to an agent on another Mac meanwhile. */ unsure?: number[] };
+export type Who = Raw["sessions"][number] & { now: boolean; failed: string | null; /** It works in T3 Code, where a comment goes to its thread. */ via?: "t3" | null; /** And why it doesn't get one now. */ held?: "busy" | "asks" | "closed" | null; /** The other Mac it works on. `on`: it is awake. */ mac?: { name: string; on: boolean; ours: boolean } | null };
+export type View = Omit<Raw, "sessions" | "pages"> & { sessions: Who[]; pages: (Raw["pages"][number] & { /** T3 Code may have given it to its agent, and didn’t say. */ maybe?: boolean })[]; /** The name of the Mac this comes from, while there are others. */ mac?: string | null; /** Comments that may have gone to an agent on another Mac meanwhile. */ unsure?: number[] };
 export type Board = View["boards"][number];
-export type Comment = View["comments"][number] & { /** Written on this phone a moment ago, and its Mac hasn't answered yet. */ going?: boolean; /** And it may have it, so it can only be sent until then. */ fixed?: boolean };
+export type Comment = View["comments"][number] & { /** T3 Code may have given it to its agent, and didn’t say. What went out then, to say which time is meant. */ maybe?: string; /** Written on this phone a moment ago, and its Mac hasn't answered yet. */ going?: boolean; /** And it may have it, so it can only be sent until then. */ fixed?: boolean };
 export type Variant = View["variants"][number];
 export type Overview = ReturnType<Store["overview"]>;
 export type Box = { x: number; y: number; w: number; h: number };
@@ -65,14 +65,16 @@ export const ago = (at: number) => { const m = Math.round((Date.now() - at) / 6e
 /** Working here a moment ago: it looks again soon, also while it is busy with a comment and nothing listens for it. */
 const HERE = 10 * 6e4, GONE = 2 * 864e5;
 export type Reach = "now" | "soon" | "later" | "failed" | "gone";
+/** It works in a thread that takes a message at any time. */
+const isThread = (s: Who) => s.harness === "codex" || s.via === "t3";
 /**
  * The one rule for who a comment can get to: at once, soon, when it next looks, perhaps (the last try failed), or not at all.
- * A Codex thread takes a message however old it is, so for Codex only a recent visit says that somebody is there.
+ * A thread takes a message however old it is, so for Codex and T3 Code only a recent visit says that somebody is there.
  */
 export function reachOf(s: Who | undefined, at = Date.now()): Reach {
   if (!s || s.ended || (s.mac && !s.mac.ours)) return "gone"; const away = at - s.seen;
-  if (s.now && (s.harness !== "codex" || away < GONE)) return "now";
-  return away >= GONE ? "gone" : s.failed ? "failed" : away < HERE ? "soon" : "later";
+  if (s.now && (!isThread(s) || away < GONE)) return "now";
+  return away >= GONE ? "gone" : s.failed || s.held === "closed" ? "failed" : away < HERE ? "soon" : "later";
 }
 const NEAR: Record<Reach, number> = { now: 0, soon: 1, later: 2, failed: 3, gone: 4 };
 /** The sessions a comment can go to: those that get it first come first, then whoever was here last. */
@@ -144,14 +146,18 @@ export function newsOf(n: number, updated: number, boards: number): { is: "new" 
 /** The same as one number, for the button that leads through them. `picked`: somebody said which ones to look at. */
 export const toSee = (all: number, updated: number, picked = false) => (picked ? `${all} to look at` : !updated ? count(all, "new board") : updated === all ? count(all, "updated board") : `${all} new or updated`);
 
-export type Mate = { id: number; /** Whose agent, for its logo. */ kind: string; name: string; task: string | null; seen: number; here: boolean; /** Whether a comment gets to it. */ reach: string; lost: boolean };
+export type Mate = { id: number; /** Whose agent, for its logo. */ kind: string; name: string; task: string | null; seen: number; here: boolean; /** Whether a comment gets to it. */ reach: string; lost: boolean; /** What keeps it from being reached, if that is known. */ off?: string };
 const REACH: Record<Reach, string> = { now: "Gets a comment at once", soon: "Sees a comment when it next looks", later: "Sees a comment when it next looks", failed: "Couldn’t be reached last time", gone: "Closed" };
+/** The same for an agent in T3 Code, where something else may be in between. */
+export const reachIn = (s: Who, r: Reach, words = REACH) => (s.via !== "t3" || (r !== "now" && r !== "failed") ? words[r] : s.held === "closed" ? `${words === REACH ? "Gets a comment" : "Gets it"} when T3 Code is open` : r === "failed" ? words[r] : s.held === "asks" ? "Waits for your answer in T3 Code" : `${words === REACH ? "Gets a comment" : "Gets it"} in T3 Code`);
+/** And where it is chosen who gets one. */
+export const GETS: Record<Reach, string> = { now: "Gets it now", soon: "Sees it when it next looks", later: "Sees it when it next looks", failed: "Couldn’t be reached last time", gone: "Closed" };
 /** The agents of this design: those here now, then whoever was here in the last two days. Who a comment can get to is `reachOf`'s to say. */
 export function crewOf(sessions: Who[], now = Date.now()): Mate[] {
   return sessions.map((s): Mate => {
     const r = reachOf(s, now);
-    // Codex can be handed a comment at any time, so for Codex `now` doesn't mean that it's here.
-    return { id: s.id, kind: makerOf(s.harness), name: agentName(s.harness).replace(/^./, c => c.toUpperCase()), task: s.task, seen: s.seen, lost: r === "gone" || r === "failed", here: r !== "gone" && !asleepOn(s) && (now - s.seen < HERE || (s.now && s.harness !== "codex")), reach: asleepOn(s) ? `${asleepOn(s)} is asleep` : s.mac && r !== "gone" ? `${REACH[r]}, on ${s.mac.name}` : REACH[r] };
+    // A thread can be handed a comment at any time, so for one `now` doesn't mean that it's here.
+    return { id: s.id, kind: makerOf(s.harness), name: agentName(s.harness).replace(/^./, c => c.toUpperCase()), task: s.task, seen: s.seen, lost: r === "gone" || r === "failed", ...(r === "failed" && s.held === "closed" ? { off: "T3 Code is closed" } : {}), here: r !== "gone" && !asleepOn(s) && (now - s.seen < HERE || (s.now && !isThread(s))), reach: asleepOn(s) ? `${asleepOn(s)} is asleep` : s.mac && r !== "gone" ? `${reachIn(s, r)}, on ${s.mac.name}` : reachIn(s, r) };
   }).filter(m => m.here || now - m.seen < GONE).sort((a, b) => Number(b.here) - Number(a.here) || b.seen - a.seen);
 }
 /** Agents in a few words, and whose they are, for their logos. */
@@ -159,7 +165,7 @@ export type Line = { who: string; when: string; kinds: string[] };
 /** Whose agents these are, each once. */
 export const kindsOf = (v: Sessions, ids: (number | null)[]) => [...new Set(ids.flatMap(id => { const s = v.sessions.find(s => s.id === id); return s ? [makerOf(s.harness)] : []; }))];
 export function crewLine(crew: Mate[]): Line | null {
-  const first = crew[0]; if (!first) return null; if (!first.here) return { who: first.name, when: first.lost ? "Can’t be reached" : ago(first.seen), kinds: [first.kind] };
+  const first = crew[0]; if (!first) return null; if (!first.here) return { who: first.name, when: first.lost ? first.off ?? "Can’t be reached" : ago(first.seen), kinds: [first.kind] };
   const n = new Map<string, number>(); for (const m of crew) if (m.here) n.set(m.name, (n.get(m.name) ?? 0) + 1);
   return { who: n.size > 2 ? `${crew.filter(m => m.here).length} agents` : [...n].map(([name, k]) => (k > 1 ? `${name} ×${k}` : name)).join(", "), when: "Here now", kinds: [...new Set(crew.filter(m => m.here).map(m => m.kind))] };
 }
@@ -169,21 +175,24 @@ export function reachLine(v: Sessions, to: number | null, at = Date.now()): stri
   const live = reachable(v, at); if (to === null) return live.length ? "Only you see this." : "No agent is here to get this. It’s kept as a note, and you can give it to one later.";
   const s = v.sessions.find(s => s.id === to), r = reachOf(s, at), off = asleepOn(s); if (off && r !== "gone") return `${off} is asleep. It gets this when that Mac is awake.`;
   switch (r) {
-    case "now": return null;
+    case "now": return s?.held === "asks" ? "It waits for your answer in T3 Code, and gets this after that." : null;
     case "soon": return "It’s here, and sees this when it next looks.";
     case "later": return `${NEAR[reachOf(live[0], at)] > NEAR.soon ? "No agent can get this right now. " : ""}It sees this when it next looks.`;
-    case "failed": return "It couldn’t be reached last time. It gets this when it next uses Tackboard.";
+    case "failed": return s?.held === "closed" ? "T3 Code is closed. It gets this when that’s open again." : s?.via === "t3" ? "It couldn’t be reached last time. Tackboard tries again by itself." : "It couldn’t be reached last time. It gets this when it next uses Tackboard.";
     case "gone": return "That session isn’t here any more. Choose who gets this.";
   }
 }
 /** What became of a comment that was sent: the words after the agent's name. `stuck`: it won't be picked up as things are. */
-export function fateOf(c: Pick<Comment, "state" | "handed_at">, s: Who | undefined, at = Date.now()): { says: string; stuck: boolean } {
+export function fateOf(c: Pick<Comment, "state" | "handed_at"> & { maybe?: string | boolean }, s: Who | undefined, at = Date.now()): { says: string; stuck: boolean } {
   const r = reachOf(s, at), safe = "Your comment is safe here.", took = c.state === "working";
   if (r === "gone") return { stuck: true, says: !s ? `isn’t here any more. ${safe}` : s.ended ? (took ? `closed before it finished. ${safe}` : `is closed. ${safe}`) : `${took ? "was on it, but " : ""}hasn’t been here since ${when(s.seen)}. ${safe}` };
   const off = asleepOn(s); if (off) return { stuck: true, says: took || c.handed_at ? `has this, and ${off} is asleep. ${safe}` : `gets this when ${off} is awake.` };
   if (took) return { says: "is on it.", stuck: false };
+  if (c.maybe) return { says: "may have this already. T3 Code didn’t say.", stuck: true };
   if (c.handed_at) return { says: "has this.", stuck: false };
-  return r === "failed" ? { says: "couldn’t be reached. It gets this when it next uses Tackboard.", stuck: true } : { says: r === "now" ? "is getting this." : "sees this when it next looks.", stuck: false };
+  if (s?.held === "closed" && r === "failed") return { says: "gets this when T3 Code is open again.", stuck: true };
+  if (r === "now" && s?.held) return s.held === "asks" ? { says: "gets this once you’ve answered it in T3 Code.", stuck: true } : { says: "gets this when it next looks, or once its turn is over.", stuck: false };
+  return r === "failed" ? { says: `couldn’t be reached. ${s?.via === "t3" ? "Tackboard tries again by itself." : "It gets this when it next uses Tackboard."}`, stuck: true } : { says: r === "now" ? "is getting this." : "sees this when it next looks.", stuck: false };
 }
 /** Who a comment goes to unless the person says otherwise: whoever drew this board if it's here, else whoever gets it first. */
 export function defaultTo(v: Sessions, b: { by: number | null }, at = Date.now()): number | null {
